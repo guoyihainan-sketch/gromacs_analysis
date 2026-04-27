@@ -1,86 +1,51 @@
 # MD Analysis Agent – Natural Language Interface for GROMACS
 
-Python 3.10+ | MIT License
+Agent providing natural language interface for MD trajectory analysis built on GROMACS (RMSD, RMSF), LangChain, RAG and local LLMs.
 
-MD Analysis Agent is a natural language driven tool that wraps GROMACS (RMSD and RMSF) into an intelligent assistant. It uses LangChain, RAG, and local LLMs (e.g. Qwen2.5) to let researchers analyse MD trajectories without memorising complex gmx commands.
+## Features
 
-More analysis functions (e.g. hydrogen bonds, radius of gyration, PCA) will be added in future releases.
+- Natural language input: "analyse trajectory ./md.xtc and topology ./topol.tpr" – paths extracted automatically.
+- RAG FAQ: Built‑in knowledge base for RMSD, RMSF etc. Ask "What is RMSD?" and get answer.
+- Double‑layer parallelism: ThreadPoolExecutor for batches + GROMACS OpenMP under the hood.
+- Privacy‑first: Run everything locally with Ollama (qwen2.5:7b), optional DeepSeek API.
+- Two interfaces: Clean CLI (command history) and Gradio web UI (--ui).
 
-Core Features
+## Quick start
 
-Natural Language Input
-Simply type "analyse trajectory ./md.xtc and topology ./topol.tpr". Paths are automatically extracted (supports quotes, spaces, relative/absolute paths).
+    pip install -r requirements.txt
+    cp .env.example .env               # edit paths / model
+    python app.py                      # CLI
+    # python app.py --ui               # optional web UI
 
-RAG Knowledge Base
-Built in FAQ for MD concepts (RMSD, RMSF, contact frequency). Ask "What is RMSD?" and get an instant answer.
-
-Double Layer Parallelism
-Top layer: ThreadPoolExecutor for batch processing of multiple (trajectory, topology) pairs.
-Bottom layer: GROMACS itself uses OpenMP (‑ntomp) to efficiently use CPU cores.
-
-Privacy First
-Run everything locally with Ollama (qwen2.5:7b), or optionally switch to DeepSeek API. Your unpublished protein data never leaves your server.
-
-Two Interfaces
-Clean CLI (with command history) and Gradio web UI (--ui flag).
-
-Quick Start
-
-1. Install dependencies
-pip install -r requirements.txt
-
-2. Configure environment
-cp .env.example .env
-Edit .env to set your LLM_MODEL, paths, etc.
-
-3. Run the agent
-CLI mode (recommended for servers):
-python app.py
-
-Web UI (interactive browser interface):
-python app.py --ui
-
-Important: Make sure Ollama is running (ollama serve > /dev/null 2>&1 &) and the model (e.g. qwen2.5:7b) is pulled before starting the agent.
-
-Usage Examples
+## Usage examples
 
 Knowledge Q&A
->>> What is RMSD?
-RMSD (Root Mean Square Deviation) measures structural deviation from a reference. Lower values mean closer structures...
+
+    >>> What is RMSD?
+    RMSD (Root Mean Square Deviation) measures structural deviation from a reference. Lower values mean closer structures...
 
 Single analysis
->>> analyse trajectory ./md.xtc and topology ./topol.tpr
-The agent will calculate RMSD and RMSF in parallel and generate a plain text report.
 
-Batch analysis (auto paired)
->>> analyse trajectory ./traj1.xtc ./traj2.xtc and topology ./top1.tpr ./top2.tpr
-Each pair is processed concurrently using the thread pool.
+    >>> analyse trajectory ./md.xtc and topology ./topol.tpr
+    The agent will calculate RMSD and RMSF in parallel and generate a plain‑text report.
 
-Project Structure (simplified)
+Batch analysis (auto‑paired)
 
-app.py                 Main entry (CLI and Web)
-tools/                 RMSD and RMSF tools (LangChain @tool)
-rag/                   RAG knowledge base + Chroma vector store
-utils/                 Report generator, path parser, etc.
-scripts/               Your GROMACS wrapper scripts (to be added)
-requirements.txt
-.env.example
+    >>> analyse trajectory ./a.xtc ./b.xtc and topology ./a.tpr ./b.tpr
+    Each pair is processed concurrently using the thread pool.
 
-Contributing & Roadmap
+## Project layout
 
-Currently implemented: RMSD, RMSF, RAG QA, batch parallel analysis.
+    app.py                 main entry (CLI + web)
+    tools/                 RMSD / RMSF wrappers (LangChain @tool)
+    rag/                   knowledge base + Chroma vector store
+    utils/                 report generator, path parser, etc.
+    scripts/               real GROMACS wrappers (to be filled)
 
-Planned (complex analysis):
-Hydrogen bond analysis
-Radius of gyration
-Principal component analysis (PCA)
-Free energy landscape (FEL)
-Contributions are welcome.
+## Roadmap (complex analysis planned)
 
-License
+Hydrogen bonds, radius of gyration, PCA, free energy landscape … contributions welcome.
 
-MIT – feel free to use, modify, and distribute with appropriate credit.
+## License
 
-Acknowledgements
-
-Built on LangChain, Ollama, GROMACS, and Gradio.
+MIT – free to use, modify, distribute with appropriate credit.
