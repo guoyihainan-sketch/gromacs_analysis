@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import logging
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,19 @@ run_app = typer.Typer(
 )
 
 _logger = logging.getLogger("gmx_agent.cli.run")
+
+
+@dataclass(frozen=True)
+class _StartedRun:
+    """Everything known once `create_run_directory()` has succeeded.
+
+    Bundled into one value so a single `is not None` check narrows all
+    three fields, instead of separate `Optional` locals plus `assert`s.
+    """
+
+    run_dir: Path
+    created_at: str
+    backend: Backend
 
 
 def _validate_capabilities(skill_cls: type[Skill[Any]], backend: Backend) -> None:
@@ -75,9 +89,7 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         # point (bad params, unresolvable backend, missing capability) must
         # create nothing on disk -- see the invariant documented in
         # core/run_directory.py.
-        run_dir: Path | None = None
-        created_at: str | None = None
-        backend: Backend | None = None
+        started: _StartedRun | None = None
         start = time.monotonic()
         try:
             params = params_model(**kwargs)
@@ -86,6 +98,7 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
             run_dir, created_at = create_run_directory(
                 state.settings.run_root, trace_id=state.trace_id
             )
+            started = _StartedRun(run_dir=run_dir, created_at=created_at, backend=backend)
             write_plan(run_dir, trace_id=state.trace_id, skill_names=[skill_cls.name])
             skill_ctx = SkillContext(
                 backend=backend,
@@ -97,29 +110,27 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
             _logger.info("running skill '%s' on backend '%s'", skill_cls.name, backend.name)
             result = skill_cls().run(skill_ctx, params)
         except Exception as exc:  # classified and reported at this CLI boundary
-            if run_dir is not None:
-                assert created_at is not None
-                assert backend is not None
+            if started is not None:
                 error = classify(exc)
                 # inputs are empty here: they ride on SkillResult.input_files,
                 # and there is no SkillResult on a failed run -- accepted as
                 # honest for this ticket, see core/run_directory.py.
                 write_manifest(
-                    run_dir,
+                    started.run_dir,
                     trace_id=state.trace_id,
                     tool_version=tool_version(),
                     settings=state.settings,
                     input_files=[],
-                    created_at=created_at,
+                    created_at=started.created_at,
                 )
                 write_trace(
-                    run_dir,
+                    started.run_dir,
                     trace_id=state.trace_id,
                     steps=[
                         TraceStep(
                             skill=skill_cls.name,
                             status=SkillStatus.FAILED.value,
-                            backend=backend.name,
+                            backend=started.backend.name,
                             duration_s=time.monotonic() - start,
                             cache_hit=False,
                             warnings=[],
@@ -128,11 +139,10 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
                         )
                     ],
                 )
-                write_report_placeholder(run_dir, trace_id=state.trace_id)
+                write_report_placeholder(started.run_dir, trace_id=state.trace_id)
             report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
             return
-        assert run_dir is not None
-        assert created_at is not None
+        run_dir = started.run_dir
         _logger.info(
             "skill '%s' completed in %.3fs (backend '%s')",
             result.skill,
@@ -145,7 +155,7 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
             tool_version=tool_version(),
             settings=state.settings,
             input_files=result.input_files,
-            created_at=created_at,
+            created_at=started.created_at,
         )
         write_trace(
             run_dir,
