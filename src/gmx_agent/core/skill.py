@@ -40,26 +40,31 @@ class MetricKind(StrEnum):
     FLOAT = "float"
     COUNT = "count"
     BOOLEAN = "boolean"
+    TEXT = "text"
 
 
 @dataclass(frozen=True)
 class Metric:
     """A single reported value: enough type information to render itself.
 
-    `unit` is empty for `COUNT` and `BOOLEAN` kinds, whose rendering does not
-    need one.
+    `unit` is empty for `COUNT`, `BOOLEAN`, and `TEXT` kinds, whose
+    rendering does not need one. `value` is `str` only for `TEXT` (e.g. a
+    skill summarizing a list of ranges as prose); every other kind holds a
+    `float`.
     """
 
-    value: float
+    value: float | str
     unit: str = ""
     kind: MetricKind = MetricKind.FLOAT
 
     def render(self) -> str:
+        if self.kind is MetricKind.TEXT:
+            return str(self.value)
         if self.kind is MetricKind.BOOLEAN:
             return "yes" if self.value else "no"
         if self.kind is MetricKind.COUNT:
             return str(int(self.value))
-        return f"{self.value:.6f} {self.unit}"
+        return f"{float(self.value):.6f} {self.unit}"
 
 
 @dataclass(frozen=True)

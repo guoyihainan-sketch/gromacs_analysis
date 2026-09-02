@@ -1,0 +1,68 @@
+"""The `gmxa skills list` / `gmxa skills show <name>` command group.
+
+Both commands read the registry (`skills/registry.py`) and each skill's
+parsed `SKILL.md` manifest (`core/manifest.py`); neither touches a backend
+or creates a run directory, so unlike `gmxa run <skill>` these never fail on
+a missing dataset.
+"""
+
+from __future__ import annotations
+
+import typer
+from pydantic_core import PydanticUndefined
+
+from gmx_agent.cli.errors import report_and_exit
+from gmx_agent.cli.state import AppState
+from gmx_agent.core.manifest import load_manifest_for_skill
+from gmx_agent.skills.registry import all_skills, get_skill
+
+skills_app = typer.Typer(
+    no_args_is_help=True,
+    help="Inspect the registered analysis skills.",
+)
+
+
+@skills_app.command("list")
+def list_skills(ctx: typer.Context) -> None:
+    """List every registered skill, its summary, and its validation status."""
+    state: AppState = ctx.obj
+    try:
+        for name, skill_cls in sorted(all_skills().items()):
+            manifest = load_manifest_for_skill(skill_cls)
+            typer.echo(f"{name}\t{manifest.summary}\t[{manifest.validation}]")
+    except Exception as exc:
+        report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
+
+
+@skills_app.command("show")
+def show_skill(ctx: typer.Context, name: str) -> None:
+    """Show one skill's description and parameter table."""
+    state: AppState = ctx.obj
+    try:
+        skill_cls = get_skill(name)
+        manifest = load_manifest_for_skill(skill_cls)
+
+        # `manifest.body` is the markdown after the frontmatter, which by
+        # convention already opens with its own `# <name>` heading -- so
+        # only fall back to printing one here when the body is empty.
+        if manifest.body:
+            typer.echo(manifest.body)
+        else:
+            typer.echo(f"# {name}")
+            typer.echo("")
+            typer.echo(skill_cls.description)
+        typer.echo("")
+        typer.echo(f"requires: {', '.join(manifest.requires) or '(none)'}")
+        typer.echo(f"produces: {', '.join(manifest.produces) or '(none)'}")
+        typer.echo(f"validation: {manifest.validation}")
+        typer.echo("")
+        typer.echo("Parameters:")
+        for field_name, field_info in skill_cls.Params.model_fields.items():
+            default = None if field_info.default is PydanticUndefined else field_info.default
+            cli_flag = f"--{field_name.replace('_', '-')}"
+            typer.echo(f"  {cli_flag} (default: {default!r}): {field_info.description}")
+    except Exception as exc:
+        report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
+
+
+__all__ = ["skills_app"]

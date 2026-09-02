@@ -13,3 +13,4 @@ from enum import StrEnum
 
 class Capability(StrEnum):
     RMSD = "rmsd"
+    RMSF = "rmsf"

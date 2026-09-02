@@ -1,9 +1,9 @@
 """Backend abstraction: a compute engine that declares what it can do.
 
-Only the RMSD-relevant surface exists for this ticket. The `gmx` subprocess
-backend (ticket 10) and richer per-analysis interfaces (RMSF, PCA; ticket 05)
-extend this ABC without needing to change it, since each capability gets its
-own method rather than one grab-bag `compute()` call.
+Each capability gets its own method rather than one grab-bag `compute()`
+call. RMSD and RMSF (ticket 05) live here; the `gmx` subprocess backend
+(ticket 10) and richer per-analysis interfaces (PCA, ...) extend this ABC
+without needing to change it further.
 """
 
 from __future__ import annotations
@@ -27,6 +27,18 @@ class RmsdBackendResult:
     rmsd_nm: list[float]
 
 
+@dataclass(frozen=True)
+class RmsfBackendResult:
+    """Per-residue RMS fluctuation, already normalized to nm and aggregated
+    by residue id (duplicate resids within the selection -- e.g. a
+    multi-atom-per-residue selection -- are averaged together, so the two
+    lists are always the same length and `resids` has no repeats).
+    """
+
+    resids: list[int]
+    rmsf_nm: list[float]
+
+
 class Backend(ABC):
     name: ClassVar[str]
     capabilities: ClassVar[frozenset[Capability]]
@@ -35,3 +47,8 @@ class Backend(ABC):
     def compute_rmsd(
         self, topology: Path, trajectory: Path, selection: str
     ) -> RmsdBackendResult: ...
+
+    @abstractmethod
+    def compute_rmsf(
+        self, topology: Path, trajectory: Path, selection: str
+    ) -> RmsfBackendResult: ...

@@ -1,0 +1,55 @@
+"""MDAnalysisBackend.compute_rmsf seam: same translation boundary as
+compute_rmsd (selection errors -> UserInputError), plus the Å -> nm
+conversion and per-residue aggregation this method adds.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+from gmx_agent.core.errors import UserInputError
+
+pytest.importorskip("MDAnalysisTests")
+
+
+def test_compute_rmsf_returns_one_value_per_residue_in_nm_range() -> None:
+    from MDAnalysis.tests.datafiles import DCD, PSF
+
+    backend = MDAnalysisBackend()
+
+    result = backend.compute_rmsf(
+        topology=Path(PSF), trajectory=Path(DCD), selection="protein and name CA"
+    )
+
+    assert len(result.resids) == len(result.rmsf_nm)
+    assert result.resids == sorted(result.resids)
+    assert result.resids == sorted(set(result.resids))  # no duplicate resids
+    # MDAnalysis reports RMSF in angstrom; a correctly-converted nm value for
+    # this system's CA fluctuations is well under 5 nm (an un-converted
+    # angstrom value would be ~10x larger).
+    assert all(0.0 <= value < 5.0 for value in result.rmsf_nm)
+
+
+def test_compute_rmsf_bad_selection_syntax_is_reported_as_actionable_user_input_error() -> None:
+    from MDAnalysis.tests.datafiles import DCD, PSF
+
+    backend = MDAnalysisBackend()
+
+    with pytest.raises(UserInputError, match="--selection"):
+        backend.compute_rmsf(
+            topology=Path(PSF),
+            trajectory=Path(DCD),
+            selection="totally not valid @@@ syntax(((",
+        )
+
+
+def test_compute_rmsf_selection_matching_no_atoms_is_actionable_user_input_error() -> None:
+    from MDAnalysis.tests.datafiles import DCD, PSF
+
+    backend = MDAnalysisBackend()
+
+    with pytest.raises(UserInputError, match="matched no atoms"):
+        backend.compute_rmsf(
+            topology=Path(PSF), trajectory=Path(DCD), selection="resname DOES_NOT_EXIST"
+        )

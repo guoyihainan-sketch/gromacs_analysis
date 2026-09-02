@@ -7,6 +7,7 @@ requires-python = ">=3.11,<3.14"
 dependencies = [
     "mdanalysis>=2.10.0",
     "pydantic-settings>=2.15.0",
+    "pyyaml>=6.0",
     "typer>=0.12",
 ]
 
@@ -27,6 +28,7 @@ dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "ruff>=0.6",
+    "types-PyYAML>=6.0",
 ]
 test = [
     "mdanalysistests>=2.10.0",

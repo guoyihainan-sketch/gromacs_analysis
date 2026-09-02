@@ -9,6 +9,7 @@ import typer
 import gmx_agent.skills  # noqa: F401  -- import side effect: registers built-in skills
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run import register_skill_commands, run_app
+from gmx_agent.cli.skills import skills_app
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import load_settings
 from gmx_agent.core.logging_setup import configure_logging, set_trace_id
@@ -18,6 +19,7 @@ app = typer.Typer(no_args_is_help=True, add_completion=False)
 
 register_skill_commands()
 app.add_typer(run_app, name="run")
+app.add_typer(skills_app, name="skills")
 
 
 def _version_callback(show_version: bool) -> None:
@@ -76,12 +78,6 @@ def plan() -> None:
 def chat() -> None:
     """Start an interactive analysis session (not implemented yet)."""
     _not_implemented("chat")
-
-
-@app.command()
-def skills() -> None:
-    """List available analysis skills (not implemented yet)."""
-    _not_implemented("skills")
 
 
 @app.command()

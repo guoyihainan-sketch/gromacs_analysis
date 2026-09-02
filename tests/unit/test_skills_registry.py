@@ -1,0 +1,75 @@
+"""Registry seam: `register`/`all_skills`/`get_skill`, independent of how a
+skill was discovered.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from pydantic import BaseModel
+
+import gmx_agent.skills.registry as registry_module
+from gmx_agent.core.errors import InternalError, UserInputError
+from gmx_agent.core.skill import Skill, SkillContext, SkillResult
+from gmx_agent.skills.registry import all_skills, get_skill, register
+
+
+class _Params(BaseModel):
+    pass
+
+
+def _make_toy_skill(name: str) -> type[Skill[Any]]:
+    class _Toy(Skill[_Params]):
+        pass
+
+    _Toy.name = name
+    _Toy.description = "toy"
+    _Toy.requires = ()
+    _Toy.produces = ()
+    _Toy.Params = _Params
+    _Toy.required_capabilities = frozenset()
+
+    def run(self: Any, ctx: SkillContext, params: _Params) -> SkillResult:
+        raise NotImplementedError
+
+    _Toy.run = run  # type: ignore[method-assign]
+    return _Toy
+
+
+@pytest.fixture
+def _restore_registry() -> Iterator[None]:
+    before = dict(registry_module._REGISTRY)
+    try:
+        yield
+    finally:
+        registry_module._REGISTRY.clear()
+        registry_module._REGISTRY.update(before)
+
+
+def test_register_makes_a_skill_visible_via_all_skills(_restore_registry: None) -> None:
+    toy = _make_toy_skill("toy-registry-test")
+
+    register(toy)
+
+    assert all_skills()["toy-registry-test"] is toy
+
+
+def test_register_duplicate_name_raises_internal_error(_restore_registry: None) -> None:
+    register(_make_toy_skill("dup-registry-test"))
+
+    with pytest.raises(InternalError, match="duplicate"):
+        register(_make_toy_skill("dup-registry-test"))
+
+
+def test_get_skill_returns_the_registered_class(_restore_registry: None) -> None:
+    toy = _make_toy_skill("get-skill-test")
+    register(toy)
+
+    assert get_skill("get-skill-test") is toy
+
+
+def test_get_skill_unknown_name_lists_known_skills() -> None:
+    with pytest.raises(UserInputError, match="rmsd"):
+        get_skill("does-not-exist")
