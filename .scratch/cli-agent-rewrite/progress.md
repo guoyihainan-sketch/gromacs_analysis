@@ -27,9 +27,9 @@
 
 ### 当前接手点（2026-09-02 13:47 更新，代码为准）
 
-01–09、21 号票均已落地并合并到 `rewrite/cli-agent` 主线；05 号票尚未经复核（进入下一批批量复核，见「执行模式变更」）。合并树上独立重跑 CI 全六步全绿。
+01–09、12、13、14、21 号票均已落地并合并到 `rewrite/cli-agent` 主线（HEAD `f4f082a`）；05/06/07/08/09/12/13/14/21 尚未经复核（进入下一批批量复核，见「执行模式变更」）。合并树上独立重跑 CI 全六步全绿（214 passed，94.65%）。四条回归锚点（rmsd/rmsf/gyrate/hbond，另 pca 有实测但非正式锚点）逐位核对通过。
 
-**下一步：派 08 号票（DAG 编排与跨任务并行）**——前置 05+06 已落地，是六层串行链的关键一环。08 落地后即可铺 12/13/14（09 已落地，三张并行）与 20（07+06 都已落地，不再阻塞）。同时正在跑一轮集成修复处理合并暴露的两处语义冲突（见下）。
+**下一步：15、16、20 三票前置已全部满足，可铺满这一层**（10 号票用户手动派出，进行中，不在此列）。详见「12/13/08 落地记录」末尾「铺下一层」小节。08 已落地，07/06/08 三方在 `core/skill.py` 的字段/枚举追加均已 3-way 自动合并无损。
 
 ## 执行模式变更（用户裁定，2026-09-02 13:47，与上文「执行协议」冲突处以本段为准）
 
@@ -86,6 +86,28 @@
 - 架构选择：PCA **没有**走 `Backend.compute_pca` 这条路，技能内部直接调用 `MDAnalysis.analysis.pca.PCA`，因为 PCA 需要全轨迹协方差统计，和 rmsd/rmsf 逐帧后端方法的形状不对称。`core/capability.py` 未新增枚举成员。
 - PCA 实测数值（`protein and name CA`，AdK 轨迹，`--n-components 10`）：`cumulated_variance` 前三分量 0.892400 / 0.950081 / 0.965196——**不是正式回归锚点**（未经编排者独立用 MDAnalysis 直算复现，只是 agent 自报+编排者复核过合并树上能复现同一份自报数值），如果后续票据要拿它当锚点，先补一次独立复现。
 
+## 12/13/08 落地记录（同一批，2026-09-02 14:2x）
+
+三者按顺序 12 → 13 → 08 合并，每次合并后编排者独立重跑 CI 全六步 + 三条既有回归锚点（rmsd/rmsf，14 落地后还有 pca）+ 新增技能的 `--demo` 实测输出核对。
+
+- **12（hbond）**：隔离分支 `ea828a2` → 合并 `d566e81`，**无文本冲突**（此时 13 尚未合并，`backends/base.py` 等文件上只有 12 的追加）。CI 全绿：185 passed，95.56% 覆盖率。`describe_inputs()`、`nm_to_angstrom()` seam 均已正确实现（编排者 `grep` 独立核验）。`gmxa run hbond --demo` 实测：`hbond_mean=110.795918`、`max=129`、`min=91`、`std=6.670005`、`n_frames=98`，高频配对榜首 `ARG71-ASP76 (188)`。**`Capability.HBOND`**、**`Backend.compute_hbonds(topology, trajectory, *, distance_cutoff_nm=0.3, angle_cutoff_deg=150.0, top_n_pairs=5) -> HbondBackendResult`**（`hbond_count: list[int]`, `top_pairs: tuple[HbondPairRanking, ...]`）、`produces = ("timeseries", "pair_rankings")`。阈值默认值出处：MDAnalysis `HydrogenBondAnalysis` 自身默认值（`d_a_cutoff=3.0 Å`、`d_h_a_angle_cutoff=150°`）。
+- **13（gyrate）**：隔离分支 `877f78b` → 合并 `bc9988f`，与 12 在 `backends/base.py`/`backends/mdanalysis_backend.py`/`core/capability.py` 三处**纯追加式文本冲突**（各自新增枚举成员/抽象方法/`capabilities` frozenset 条目），编排者手工合并（保留双方内容，`capabilities` 合成含全部四个成员的单个 frozenset）。CI 全绿：201 passed，95.70%。**自实现的可并行分析类** `backends/gyrate_analysis.py::GyrateAnalysis(AnalysisBase)`：`_analysis_algorithm_is_parallelizable = True`，`get_supported_backends() -> ("serial", "multiprocessing", "dask")`，`_prepare/_single_frame/_conclude` 三段式，`_get_aggregator()` 用 `ResultsGroup.ndarray_vstack` 聚合 `rg`/`gyration_eigenvalues`；模块级 `merge_gyrate_chunk_results(chunk_results) -> tuple[np.ndarray, np.ndarray]` 供测试/外部聚合调用。**`Capability.GYRATE`**、**`Backend.compute_gyrate(topology, trajectory, selection) -> GyrateBackendResult`**（`gyrate_nm`, `axis1_nm <= axis2_nm <= axis3_nm`，均为特征值升序排列后的平方根，已转纳米）、`produces` 复用 `"timeseries"`（`producer="gyrate"` 消歧）。`gmxa run gyrate --demo` 实测：`gyrate_mean=1.812329 nm`、三轴均值 `0.781858/0.971337/1.312757 nm`、`n_frames=98`。串行/分块聚合数值一致性经 `np.allclose` 验证（3 段切分 vs 整段串行，最大差 0.0）。
+- **08（DAG 编排）**：隔离分支 `acda9de` → 合并 `f4f082a`，与 12/13/14 **无冲突**（`core/skill.py` 三方各自新增不同字段/枚举值，git 3-way 合并自动处理干净）。CI 全绿：214 passed，94.65%。**落地的磁盘/接口契约**：
+  - `core/dag.py`：`build_execution_plan(targets: Sequence[str], *, get_skill: Callable[[str], type[Skill]]) -> ExecutionPlan`；`ExecutionPlan(targets, layers: tuple[tuple[str,...],...], steps: tuple[PlanStep,...])`；`PlanStep(skill, requires, auto_added)`。DFS 环检测，`InternalError` 消息形如 `"dependency cycle detected: a -> b -> c -> a"`（编排者读代码独立确认逻辑正确：`stack` 追踪当前递归路径，命中已在栈内的节点即报环，路径含完整闭环）。分层算法是标准的"最长路径深度"拓扑分层（`depth[name] = 1 + max(depth[dep] for dep in deps)`），同层可并行。
+  - `core/orchestrator.py`：`ProcessPoolExecutor` 执行同层步骤，子进程入口显式 `set_trace_id(trace_id)`；`--workers N` 覆盖默认并行度 `min(cpu_count, 本层步骤数)`。
+  - `plan.json` 新形状（编排者用 `gmxa run rmsd rmsf --demo` 实测验证，字段与下方一致）：`{trace_id, targets: [...], layers: [[...]], steps: [{skill, requires, auto_added, layer}]}`。
+  - 新增 `SkillStatus.BLOCKED`：下游因上游失败被跳过（区别于 06 号票 cache 命中的 `SKIPPED`）。
+  - **CLI 语法**：`gmxa run rmsd rmsf --demo`（多技能，同名参数字段——如两者都有的 `--demo`/`--selection`——合并成一份输入应用到 DAG 里的每个技能）；`gmxa run rmsd --demo`（单技能，行为不变，路径统一走同一个 DAG 核心，DAG 退化成单节点）。
+  - 编排者实测 `gmxa run rmsd rmsf --demo`：两个技能各自在独立子进程执行（各自打印一次 MDAnalysis 的 `DCDReader` DeprecationWarning，证明确实是两个进程而非同进程顺序调用），数值与既有回归锚点逐位一致。
+- 三条既有回归锚点（rmsd、rmsf）在 12→13→08 每一步合并后均重新核对，全部逐位一致；14 号票的 `pca --demo` 在 08 合并后也未受影响（08 未碰 `skills/pca/`）。
+- 清理：`ticket/08-dag-orchestration`、`ticket/12-hbond-skill`、`ticket/13-gyrate-skill` 对应的三个隔离 worktree 已在合并确认后用 `git worktree remove --force` + `git branch -d` 清理。
+
+### 铺下一层：15、16、20 前置已全部满足
+
+- **15（自由能景观与依赖自动补全实证）**：前置 08+09+14 均已落地。这是账本记录的串行链关键节点（`05→08→15→18→19→26`），`run fel` 应能通过 08 的依赖自动补全机制自动先跑 `pca`（消费 14 号票落地的 `pca_projection` 产物种类）。**优先派**。
+- **16（帧级并行与支持矩阵守护）**：前置 12+13 已落地。12（hbond）声明 `supports_frame_parallel=True`（但未接入真正并行执行——留给本票）；13（gyrate）自实现的 `GyrateAnalysis` 已声明 `_analysis_algorithm_is_parallelizable=True` 且提供了聚合逻辑，本票要把它接进 `--frame-parallel` 这个真实开关；14（pca）已声明 `supports_frame_parallel=False` 且有降级告警路径可参照。本票还需要"支持矩阵以表格形式写入项目文档，守护测试断言与文档一致"——这条建议独立成一个小步骤，别漏。
+- **20（终端富文本与中英切换）**：此前因与 08 重度改写 `cli/run.py` 冲突而暂缓，现在 08 已合并落地，`cli/run.py` 的最终形状已稳定，可以派了。
+
 ## 指针
 
 | 内容 | 位置 |
@@ -115,12 +137,12 @@
 | 05 | 可插拔性实证（rmsf + skills 命令） | **landed, 待批量复核** | commit A `e005822` + commit B `31588b6` |
 | 06 | 缓存与断点续跑 | **landed, 待批量复核** | 隔离分支 `c4b9cdd` + 合并 `6e036d9` |
 | 07 | 配置分层与 config show | **landed, 待批量复核** | 隔离分支 `8c6e8a0` + 合并 `6522924` |
-| 08 | DAG 编排与跨任务并行 | **wip** | `best-of-n-runner` 已派出，隔离分支 `ticket/08-dag-orchestration` |
+| 08 | DAG 编排与跨任务并行 | **landed, 待批量复核** | 隔离分支 `acda9de` + 合并 `f4f082a` |
 | 09 | 单位契约与 PBC 检查 | **landed, 待批量复核** | 隔离分支 `4e9d579` + 合并 `04e78b7` |
 | 10 | GROMACS 后端与索引组解析 | **wip（用户手动派出）** | 前置 05+09 已满足；派票 prompt 已交给用户在独立会话/worktree 里跑，分支约定为 `ticket/10-gmx-backend`。**编排者不要重复派这张票**，等分支出现后按常规流程独立验证再合并 |
 | 11 | 后端优雅降级 | todo | |
-| 12 | 氢键 | **wip** | `best-of-n-runner` 已派出，隔离分支 `ticket/12-hbond-skill` |
-| 13 | 回旋半径（自实现可并行类） | **wip** | `best-of-n-runner` 已派出，隔离分支 `ticket/13-gyrate-skill` |
+| 12 | 氢键 | **landed, 待批量复核** | 隔离分支 `ea828a2` + 合并 `d566e81` |
+| 13 | 回旋半径（自实现可并行类） | **landed, 待批量复核** | 隔离分支 `877f78b` + 合并 `bc9988f` |
 | 14 | 主成分分析 | **landed, 待批量复核** | 隔离分支 `b2e69ca` + 合并 `2d65970` |
 | 15 | 自由能景观与依赖自动补全实证 | todo | |
 | 16 | 帧级并行与支持矩阵守护 | todo | |
