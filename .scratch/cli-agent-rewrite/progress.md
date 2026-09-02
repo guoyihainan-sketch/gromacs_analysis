@@ -102,6 +102,18 @@
 - 三条既有回归锚点（rmsd、rmsf）在 12→13→08 每一步合并后均重新核对，全部逐位一致；14 号票的 `pca --demo` 在 08 合并后也未受影响（08 未碰 `skills/pca/`）。
 - 清理：`ticket/08-dag-orchestration`、`ticket/12-hbond-skill`、`ticket/13-gyrate-skill` 对应的三个隔离 worktree 已在合并确认后用 `git worktree remove --force` + `git branch -d` 清理。
 
+### 15/16/20 派出记录（2026-09-02 14:4x，本轮）
+
+三者已用 `best-of-n-runner`（`composer-2.5-fast`）并行派出，各自隔离 worktree/分支：`ticket/15-fel-skill`、`ticket/16-frame-parallel-support-matrix`、`ticket/20-rich-terminal-i18n`。派票时做出的、子 agent prompt 里已写死的关键裁定（供合并时核对）：
+
+- **15 号票发现并修复了一个真实的架构缺口**：08 号票的跨层执行（`cli/run.py::_execute_plan` + `core/orchestrator.py`）从未让 `ArtifactStore` 跨层存活——`pca` 和 `fel` 必然分属不同 DAG 层，之前没有任何票据需要消费另一个技能的产物，所以这个缺口一直是潜伏的。已要求 15 号票修复：`WorkerPayload` 加 `upstream_artifacts` 字段，`_execute_plan` 维护跨层累积的 `accumulated_artifacts` 列表并回填进下一层的 `ArtifactStore`/`WorkerPayload`。**这是本轮最值得在合并时重点复核的改动**。
+- 15 号票还被要求：`FelParams` 复制 `PcaParams` 的 `trajectory`/`topology`/`demo`/`selection` 四个字段（同名字段透传机制，否则 `gmxa run fel --demo` 单技能子命令拿不到 `--demo`）；修 `tests/unit/test_unit_contract.py::_skill_supports_demo`，排除 `requires` 非空的技能（否则 `fel` 会被直调断言撞见它必然抛的 `UserInputError`，且其 kJ/mol 指标会撞上「每个带单位 FLOAT 指标必须是 nm」断言——账本此前已预判这条风险，现在用排除法而非放宽断言解决）；`find_free_energy_basins` 用 `scipy.ndimage.label`，`scipy` 已确认是 `mdanalysis` 的声明依赖（`Requires-Dist` 含 `scipy>=1.5.0`），要求提升为本项目显式直接依赖。
+- **16 号票用一个运行期全局标志取代了 14 号票 PCA 已落地的 per-param 占位信号**：新增 `SkillContext.frame_parallel: bool`（`cli/run.py` 新 CLI flag `--frame-parallel/--no-frame-parallel` 驱动），并要求把 `PcaParams.request_frame_parallel` 迁移掉（该字段删除，改读 `ctx.frame_parallel`）——这是对已落地文件的一次预期内收口，不是复核意外。`Backend.compute_rmsd/compute_hbonds/compute_gyrate` 三个方法加 `frame_parallel`/`n_workers` 关键字参数，`compute_rmsf` 明确不动。`rmsf` 补上 `supports_frame_parallel = False` 声明（此前该文件完全没声明，静默继承了错误的默认值 `True`）。新增支持矩阵守护测试遍历 `all_skills()`，缺技能报错而非静默跳过。矩阵表要求原样写进 `README.md`。
+- **20 号票的范围收得很紧**：只许碰 `cli/run.py` 的 `_print_result`/`_summarize_and_exit`/`_run_targets` 里包裹 `_execute_plan(...)` 调用的那一行（一个 spinner 罩住整次 DAG 执行，不做逐步实时进度——因为逐步进度需要改 `_execute_plan` 内部，会和 15/16 正面冲突），以及 `cli/errors.py` 的一行。新增 `core/i18n.py`（`Locale` 枚举 + 双语字典 + `translate()`/`resolve_locale()`），`config/settings.py` 加 `lang` 字段（沿用既有五层配置模式，走 `GMXA_` 前缀，不需要手写环境变量读取代码）。
+- **已预判的合并冲突面**：`cli/run.py` 被三者同时触碰（15 改 `_execute_plan` 内部的产物累积逻辑；16 改 `_common_run_parameters`/`_run_targets`/`_execute_plan` 的 `frame_parallel` 穿线；20 只改 `_print_result`/`_summarize_and_exit`/`_run_targets` 里包裹执行调用那一行）——已在三份 prompt 里明确划出互不重叠的函数级归属，但仍需在合并时逐一核对是否真的无语义重叠（尤其 15 与 16 都改 `_execute_plan` 与 `core/orchestrator.py` 的 `WorkerPayload`/`execute_plan_layer` 签名，可能是三个不同新字段的纯加法冲突，也可能不是——不要假设，逐行核对）。`core/skill.py`：16 加 `SkillContext.frame_parallel` 字段，若 15 没碰这个文件应该是干净的单向修改。
+- 合并顺序裁定：**15 → 16 → 20**（15 是串行链关键节点且改动风险最高，优先落地并复核；16 次之；20 改动面最小、风险最低，最后合并，此时前两者对 `cli/run.py` 的改动已经稳定，20 的合并冲突面最小）。
+- 三者完成后：逐一按「派票 prompt 模板」的回报要求核验（commit SHA、磁盘契约原文、六步 CI 结果、回归锚点数值），合并前重点读 diff 找「15/16 都改 `WorkerPayload`」「16 改了 pca 已落地的 `request_frame_parallel` 字段，需确认没有第四方引用这个字段名」这两类耦合，合并后独立重跑 CI 全六步 + 六条回归锚点（rmsd/rmsf/gyrate/hbond/pca + 新增的 fel）。
+
 ### 铺下一层：15、16、20 前置已全部满足
 
 - **15（自由能景观与依赖自动补全实证）**：前置 08+09+14 均已落地。这是账本记录的串行链关键节点（`05→08→15→18→19→26`），`run fel` 应能通过 08 的依赖自动补全机制自动先跑 `pca`（消费 14 号票落地的 `pca_projection` 产物种类）。**优先派**。
@@ -275,6 +287,11 @@
 | RMSF 尚无回归锚点 | 03 的六位 RMSD 锚点是编排者独立复现后钉死的。RMSF 没有对应基准，**要求实现 agent 报出全部数值到六位小数，由编排者独立用 MDAnalysis 直算复现后再钉进账本**。单位同样是 nm，埃→纳米换算在后端出口完成（与 RMSD 一致，单位模块本身归 09 号票） |
 | YAML 依赖 | `SKILL.md` frontmatter 需要 YAML 解析器，`pyyaml` 进运行时依赖、`types-PyYAML` 进 dev 依赖（mypy strict 需要）。守卫只拦 Web 框架，不拦这个 |
 | `produces` 一致性 | rmsf 的清单 `produces` 必须与类属性一致，且都是**产物种类**（`per_residue`），不是指标名——见 04 号票的语义纠正 |
+
+## 交接检查（2026-09-02 14:4x，本轮开工前核验）
+
+- `git branch -a`：ticket 10（GROMACS 后端，用户在另一会话手动派出）对应的分支 `ticket/10-gmx-backend` **在本仓库尚不存在**（只有本地 `rewrite/cli-agent` 与 `remotes/origin/master`）。它可能在另一台机器/另一个未同步的 worktree 里，本会话未创建、未触碰，按账本裁定不重复派发。下一个接手者请先重新确认它是否已经出现。
+- **下方「合并后仍未闭合的缺口」记录的 RMSF 缺 PBC 检查问题，核验后确认依然存在，且已扩散**：逐一读过 `skills/{rmsd,rmsf,hbond,gyrate,pca}/skill.py`，目前**只有 `rmsd` 调用 `ctx.backend.check_pbc(...)`**——`rmsf`、`hbond`、`gyrate`、`pca` 全部没有调用，与账本当时的预言（「12、13、14 号票还有四次机会忘掉同一件事」）完全应验。本轮派出的 15/16/20 三票均未要求触碰这个问题（16 号票 prompt 明确写了「不要给 rmsf 加 PBC 检查，这是另一个独立缺口，本票不管」，避免范围混杂）。**这是目前最高优先级的技术债**，建议在 15/16/20 合并稳定后立即作为独立一轮处理，方案沿用账本原有建议：单一收口处（`Skill` 模板方法或 `cli/run.py` 执行前置逻辑），配一条遍历全部已注册技能、对越界轨迹断言告警产生的守护测试，不要逐技能补调用。
 
 ## 合并后仍未闭合的缺口（下一个会话的第一件事）
 
