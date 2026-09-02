@@ -87,6 +87,7 @@ class SkillContext:
     run_dir: Path
     artifacts: ArtifactStore
     strict_hash: bool = False
+    frame_parallel: bool = False
 
 
 @dataclass

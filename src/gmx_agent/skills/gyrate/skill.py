@@ -107,7 +107,11 @@ class GyrateSkill(Skill[GyrateParams]):
         topology, trajectory = _resolve_input_paths(params)
 
         backend_result = ctx.backend.compute_gyrate(
-            topology=topology, trajectory=trajectory, selection=params.selection
+            topology=topology,
+            trajectory=trajectory,
+            selection=params.selection,
+            frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
+            n_workers=None,
         )
         gyrate_nm = backend_result.gyrate_nm
         axis1_nm = backend_result.axis1_nm

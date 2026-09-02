@@ -78,7 +78,13 @@ class Backend(ABC):
 
     @abstractmethod
     def compute_rmsd(
-        self, topology: Path, trajectory: Path, selection: str
+        self,
+        topology: Path,
+        trajectory: Path,
+        selection: str,
+        *,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
     ) -> RmsdBackendResult: ...
 
     @abstractmethod
@@ -95,11 +101,19 @@ class Backend(ABC):
         distance_cutoff_nm: float = 0.3,
         angle_cutoff_deg: float = 150.0,
         top_n_pairs: int = 5,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
     ) -> HbondBackendResult: ...
 
     @abstractmethod
     def compute_gyrate(
-        self, topology: Path, trajectory: Path, selection: str
+        self,
+        topology: Path,
+        trajectory: Path,
+        selection: str,
+        *,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
     ) -> GyrateBackendResult: ...
 
     def check_pbc(self, topology: Path, trajectory: Path, selection: str = "all") -> list[str]:

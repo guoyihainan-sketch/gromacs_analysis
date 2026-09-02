@@ -144,6 +144,8 @@ class HbondSkill(Skill[HbondParams]):
             distance_cutoff_nm=params.distance_cutoff_nm,
             angle_cutoff_deg=params.angle_cutoff_deg,
             top_n_pairs=params.top_n_pairs,
+            frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
+            n_workers=None,
         )
         hbond_count = backend_result.hbond_count
         top_pairs = backend_result.top_pairs
