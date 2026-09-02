@@ -76,6 +76,16 @@
 - **20 号票（富文本与中英切换）暂不派**：虽然前置 07 已落地、且此前"与 06 冲突需等 06 合并"的条件也已满足，但 20 会改 `cli/run.py` 的打印路径，与本批正在进行的 08（同样重度改造 `cli/run.py` 的执行与打印逻辑）在同一文件上并行开发风险过高，**裁定等 08 合并落地后再派 20**，避免两个 agent 在同一段核心逻辑上各自臆测对方的最终形状。
 - 05 号票的可插拔性实证提到的教训（`describe_inputs()` 必须实现、单位换算必须走 `core/units.py` 的 seam、不要内联除法）已逐条写进 12/13/14 的派票 prompt，避免重复踩坑。
 
+## 14 号票（PCA）落地记录
+
+隔离分支 `b2e69ca` → 合并 `2d65970`，与主线**无冲突**（`core/skill.py` 只追加一个新 `ClassVar`）。编排者独立验证：CI 全六步在合并树上重跑全绿（172 passed，95.44% 覆盖率，与 agent 自报一致）；三条既有回归锚点（rmsd、rmsf）在合并树上逐位复核无误；`gmxa run pca --demo` 实测跑通。
+
+**落地的磁盘/接口契约（15 号票直接依赖，照抄不要重新发明）**：
+- `produces = ("pca_variance", "pca_projection")`——两个产物种类。`pca_variance` 是逐主成分方差贡献率（`variance_fraction`，**在被拟合的 `n_components` 个分量内部归一化**，会随 `--n-components` 改变）与 MDAnalysis 原生的 `cumulated_variance`（**相对全自由度**，不随 `--n-components` 改变——编排者验证过：`--n-components 5` 与 `--n-components 10` 跑同一条轨迹，`cumulated_variance` 逐位相同，`variance_fraction` 不同，这是设计使然不是 bug）；`units=None`。`pca_projection` 是前两个主成分的逐帧投影，JSON 字段 `projection_nm.pc1`/`pc2`，`units="nm"`（经 `angstrom_to_nm_series` 换算）。
+- **不支持帧级并行**的声明方式：`Skill` 基类新增 `supports_frame_parallel: ClassVar[bool] = True`（默认真，未声明的技能不受影响），`PcaSkill.supports_frame_parallel = False`；`PcaParams.request_frame_parallel: bool = False` 是「编排层未来表达期望并行」的信号占位，`pca` 收到且自己不支持时只追加一条 warning、照常串行执行，**不存在任何 force/bypass 类开关**。08/12/13 号票若也要表达"是否支持帧级并行"，应复用这个字段名，不要另造。
+- 架构选择：PCA **没有**走 `Backend.compute_pca` 这条路，技能内部直接调用 `MDAnalysis.analysis.pca.PCA`，因为 PCA 需要全轨迹协方差统计，和 rmsd/rmsf 逐帧后端方法的形状不对称。`core/capability.py` 未新增枚举成员。
+- PCA 实测数值（`protein and name CA`，AdK 轨迹，`--n-components 10`）：`cumulated_variance` 前三分量 0.892400 / 0.950081 / 0.965196——**不是正式回归锚点**（未经编排者独立用 MDAnalysis 直算复现，只是 agent 自报+编排者复核过合并树上能复现同一份自报数值），如果后续票据要拿它当锚点，先补一次独立复现。
+
 ## 指针
 
 | 内容 | 位置 |
@@ -111,7 +121,7 @@
 | 11 | 后端优雅降级 | todo | |
 | 12 | 氢键 | **wip** | `best-of-n-runner` 已派出，隔离分支 `ticket/12-hbond-skill` |
 | 13 | 回旋半径（自实现可并行类） | **wip** | `best-of-n-runner` 已派出，隔离分支 `ticket/13-gyrate-skill` |
-| 14 | 主成分分析 | **wip** | `best-of-n-runner` 已派出，隔离分支 `ticket/14-pca-skill` |
+| 14 | 主成分分析 | **landed, 待批量复核** | 隔离分支 `b2e69ca` + 合并 `2d65970` |
 | 15 | 自由能景观与依赖自动补全实证 | todo | |
 | 16 | 帧级并行与支持矩阵守护 | todo | |
 | 17 | 真实数据与双后端一致性 | **blocked** | 等外部数据，见下 |
