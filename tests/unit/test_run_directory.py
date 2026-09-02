@@ -83,6 +83,66 @@ def test_write_plan_contains_skill_steps(tmp_path: Path) -> None:
     assert data["steps"] == [{"skill": "rmsd"}]
 
 
+def test_write_trace_records_step_fingerprint_and_resumed_from(tmp_path: Path) -> None:
+    step = TraceStep(
+        skill="rmsd",
+        status="skipped",
+        backend="mdanalysis",
+        duration_s=0.0,
+        cache_hit=True,
+        warnings=[],
+        artifacts=[],
+        fingerprint="abc123",
+    )
+
+    path = write_trace(
+        tmp_path,
+        trace_id="new-trace",
+        steps=[step],
+        resumed_from="old-trace",
+    )
+
+    data = json.loads(path.read_text())
+    assert data["trace_id"] == "new-trace"
+    assert data["resumed_from"] == "old-trace"
+    assert data["steps"][0]["fingerprint"] == "abc123"
+    assert data["steps"][0]["status"] == "skipped"
+    assert data["steps"][0]["cache_hit"] is True
+    assert data["steps"][0]["duration_s"] == 0.0
+
+
+def test_read_trace_round_trips_fingerprint_and_resumed_from(tmp_path: Path) -> None:
+    artifact = Artifact(
+        kind="timeseries",
+        path=Path("artifacts/rmsd/rmsd_timeseries.json"),
+        producer="rmsd",
+        units="nm",
+        meta={"n_frames": 98},
+        fingerprint="deadbeef",
+    )
+    step = TraceStep(
+        skill="rmsd",
+        status="ok",
+        backend="mdanalysis",
+        duration_s=0.123,
+        cache_hit=False,
+        warnings=[],
+        artifacts=[artifact],
+        fingerprint="step-fp",
+        metrics={"n_frames": {"value": 98.0, "unit": "", "kind": "count"}},
+    )
+    write_trace(tmp_path, trace_id="abc123", steps=[step], resumed_from=None)
+
+    from gmx_agent.core.run_directory import read_trace
+
+    record = read_trace(tmp_path)
+    assert record.trace_id == "abc123"
+    assert record.resumed_from is None
+    assert record.steps[0].fingerprint == "step-fp"
+    assert record.steps[0].metrics["n_frames"]["value"] == 98.0
+    assert record.steps[0].artifacts[0].fingerprint == "deadbeef"
+
+
 def test_write_trace_contains_per_step_timing_backend_and_artifacts(tmp_path: Path) -> None:
     artifact = Artifact(
         kind="timeseries",
