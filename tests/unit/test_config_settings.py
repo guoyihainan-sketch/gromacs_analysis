@@ -1,21 +1,35 @@
-"""Config resolution seam: the resolved Settings object given environment inputs.
+"""Config resolution seam: five-layer Settings plus layer-attributed errors.
 
-The full five-layer precedence chain (CLI > env > project file > user file >
-defaults) is ticket 07's. This only confirms the slice ticket 03 needs: code
-defaults, and environment-variable overrides via pydantic-settings.
+Precedence, highest first: CLI > environment > project file > user file >
+code defaults. Tests isolate every file layer under tmp_path so they never
+touch a real ~/.gmx-agent/ or a real cwd gmxa.toml.
 """
 
 from pathlib import Path
 
 import pytest
 
-from gmx_agent.config.settings import LogLevel, Settings, load_settings
+from gmx_agent.config.settings import (
+    LogLevel,
+    Settings,
+    load_settings,
+    resolve_settings,
+)
 from gmx_agent.core.errors import UserInputError
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("GMXA_LOG_LEVEL", "GMXA_DEFAULT_BACKEND", "GMXA_RUN_ROOT"):
+def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    for key in (
+        "GMXA_LOG_LEVEL",
+        "GMXA_LOG_FILE",
+        "GMXA_DEFAULT_BACKEND",
+        "GMXA_RUN_ROOT",
+    ):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -59,3 +73,115 @@ def test_load_settings_translates_bad_env_var_into_actionable_user_input_error(
     assert "\n" not in message  # single line
     assert "input_type=" not in message  # no pydantic internals
     assert "errors.pydantic.dev" not in message  # no pydantic docs URL
+
+
+def _write_toml(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+
+
+def test_highest_layer_wins_when_all_five_set_the_same_key_then_fallbacks_unwind(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    user_file = Path.home() / ".gmx-agent" / "gmxa.toml"
+    project_file = Path.cwd() / "gmxa.toml"
+    _write_toml(user_file, 'default_backend = "user-backend"\n')
+    _write_toml(project_file, 'default_backend = "project-backend"\n')
+    monkeypatch.setenv("GMXA_DEFAULT_BACKEND", "env-backend")
+
+    resolved = resolve_settings(cli_overrides={"default_backend": "cli-backend"})
+    assert resolved.settings.default_backend == "cli-backend"
+    assert resolved.sources["default_backend"].layer == "cli"
+
+    resolved = resolve_settings()
+    assert resolved.settings.default_backend == "env-backend"
+    assert resolved.sources["default_backend"].layer == "environment"
+    assert resolved.sources["default_backend"].origin == "GMXA_DEFAULT_BACKEND"
+
+    monkeypatch.delenv("GMXA_DEFAULT_BACKEND")
+    resolved = resolve_settings()
+    assert resolved.settings.default_backend == "project-backend"
+    assert resolved.sources["default_backend"].layer == "project"
+    assert resolved.sources["default_backend"].origin == str(project_file)
+
+    project_file.unlink()
+    resolved = resolve_settings()
+    assert resolved.settings.default_backend == "user-backend"
+    assert resolved.sources["default_backend"].layer == "user"
+    assert resolved.sources["default_backend"].origin == str(user_file)
+
+    user_file.unlink()
+    resolved = resolve_settings()
+    assert resolved.settings.default_backend == "mdanalysis"
+    assert resolved.sources["default_backend"].layer == "defaults"
+    assert load_settings().default_backend == "mdanalysis"
+
+
+def test_malformed_project_file_names_the_file_and_key() -> None:
+    path = Path.cwd() / "gmxa.toml"
+    _write_toml(path, 'log_level = "NOT_A_LEVEL"\n')
+
+    with pytest.raises(UserInputError) as exc_info:
+        load_settings()
+
+    message = str(exc_info.value)
+    assert str(path) in message
+    assert "log_level" in message
+    assert "NOT_A_LEVEL" in message
+    assert "GMXA_LOG_LEVEL" not in message
+    assert "\n" not in message
+    assert "errors.pydantic.dev" not in message
+
+
+def test_malformed_user_file_names_the_file_and_key() -> None:
+    path = Path.home() / ".gmx-agent" / "gmxa.toml"
+    _write_toml(path, 'log_level = "NOT_A_LEVEL"\n')
+
+    with pytest.raises(UserInputError) as exc_info:
+        load_settings()
+
+    message = str(exc_info.value)
+    assert str(path) in message
+    assert "log_level" in message
+    assert "NOT_A_LEVEL" in message
+    assert "GMXA_LOG_LEVEL" not in message
+
+
+def test_malformed_cli_override_names_the_cli_key() -> None:
+    with pytest.raises(UserInputError) as exc_info:
+        load_settings(cli_overrides={"log_level": "NOT_A_LEVEL"})
+
+    message = str(exc_info.value)
+    assert "CLI" in message
+    assert "log_level" in message
+    assert "NOT_A_LEVEL" in message
+    assert "GMXA_LOG_LEVEL" not in message
+
+
+def test_unknown_cli_override_is_rejected() -> None:
+    with pytest.raises(UserInputError) as exc_info:
+        load_settings(cli_overrides={"workers": "4"})
+
+    assert "workers" in str(exc_info.value)
+    assert "CLI" in str(exc_info.value)
+
+
+def test_unknown_toml_keys_are_ignored() -> None:
+    _write_toml(Path.cwd() / "gmxa.toml", 'workers = 8\ndefault_backend = "from-file"\n')
+
+    settings = load_settings()
+
+    assert settings.default_backend == "from-file"
+    assert not hasattr(settings, "workers")
+
+
+def test_invalid_toml_syntax_names_the_project_file() -> None:
+    path = Path.cwd() / "gmxa.toml"
+    _write_toml(path, "log_level = [unterminated\n")
+
+    with pytest.raises(UserInputError) as exc_info:
+        load_settings()
+
+    message = str(exc_info.value)
+    assert str(path) in message
+    assert "TOML" in message

@@ -1,0 +1,25 @@
+# Copy to gmxa.toml in the project root (or merge the keys you want).
+# Search order, highest first:
+#   CLI (--set KEY=VALUE on `gmxa config show`, and future command flags)
+#   environment variables GMXA_*
+#   this project file (./gmxa.toml)
+#   user file (~/.gmx-agent/gmxa.toml)
+#   code defaults (shown next to each key)
+#
+# Keys not listed here keep the value from the next layer down.
+# Unknown keys are ignored.
+
+# Minimum level written to the log file and shown on the terminal.
+# log_level = "INFO"
+
+# JSON-lines log file. Default is ~/.gmx-agent/gmx-agent.log (under the
+# same directory as the user config file).
+# log_file = "gmx-agent.log"
+
+# Compute backend a skill runs on when it does not pin one.
+# Default: "mdanalysis" -- the only backend that needs no external binaries.
+# default_backend = "mdanalysis"
+
+# Directory under which each `gmxa run <skill>` creates a timestamped run
+# directory. Default is the relative path "runs" (next to the project).
+# run_root = "runs"
