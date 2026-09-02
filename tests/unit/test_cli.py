@@ -25,7 +25,7 @@ def test_help_lists_all_placeholder_subcommands() -> None:
         assert subcommand in result.stdout
 
 
-@pytest.mark.parametrize("subcommand", ["plan", "chat", "skills", "benchmark", "config"])
+@pytest.mark.parametrize("subcommand", ["plan", "chat", "skills", "benchmark"])
 def test_placeholder_subcommand_exits_nonzero_with_human_readable_message(
     subcommand: str,
 ) -> None:

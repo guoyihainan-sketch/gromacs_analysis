@@ -1,30 +1,38 @@
 """Process-wide configuration, loaded via pydantic-settings.
 
 Business code must never read `os.environ` directly (enforced by ticket 02's
-boundary guard); it goes through this object instead. The full five-layer
-precedence chain (CLI > env > project file > user file > code defaults) and
-`gmxa config show` are ticket 07's. This ticket wires only two of those
-layers -- environment variables and code defaults -- enough to run the tracer
-bullet.
+boundary guard); it goes through this object instead.
+
+Five-layer precedence, highest first: CLI > environment > project file
+(`./gmxa.toml`) > user file (`~/.gmx-agent/gmxa.toml`) > code defaults.
 
 `load_settings()` is the seam callers should use instead of `Settings()`
-directly: it translates pydantic's `ValidationError` into an actionable,
-single-line `UserInputError` naming the environment variable the user
-actually set, the same "translate at the boundary where the library is
-already imported" pattern used for MDAnalysis in `backends/mdanalysis_backend`.
-That translation belongs here, not at the call site, because the env prefix
-it needs (`model_config["env_prefix"]`) is this model's own knowledge.
+directly: it merges the five layers and translates pydantic's
+`ValidationError` into an actionable, single-line `UserInputError`
+attributed to the layer that supplied the bad value. That translation
+belongs here, not at the call site. Must not depend on logging: this can
+run before `configure_logging()`, or be the very reason it never runs.
 """
 
 from __future__ import annotations
 
+import os
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gmx_agent.core.errors import UserInputError
+
+PROJECT_CONFIG_FILENAME = "gmxa.toml"
+USER_CONFIG_DIRNAME = ".gmx-agent"
+USER_CONFIG_FILENAME = "gmxa.toml"
+ENV_PREFIX = "GMXA_"
 
 
 class LogLevel(StrEnum):
@@ -34,12 +42,28 @@ class LogLevel(StrEnum):
     ERROR = "ERROR"
 
 
+class ConfigLayer(StrEnum):
+    CLI = "cli"
+    ENVIRONMENT = "environment"
+    PROJECT = "project"
+    USER = "user"
+    DEFAULTS = "defaults"
+
+
 def _default_log_file() -> Path:
-    return Path.home() / ".gmx-agent" / "gmx-agent.log"
+    return Path.home() / USER_CONFIG_DIRNAME / "gmx-agent.log"
+
+
+def project_config_path() -> Path:
+    return Path.cwd() / PROJECT_CONFIG_FILENAME
+
+
+def user_config_path() -> Path:
+    return Path.home() / USER_CONFIG_DIRNAME / USER_CONFIG_FILENAME
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="GMXA_", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix=ENV_PREFIX, extra="ignore")
 
     log_level: LogLevel = Field(
         default=LogLevel.INFO,
@@ -68,36 +92,168 @@ class Settings(BaseSettings):
     )
 
 
+@dataclass(frozen=True)
+class SettingSource:
+    layer: str
+    origin: str
+
+
+@dataclass(frozen=True)
+class ResolvedSettings:
+    settings: Settings
+    sources: dict[str, SettingSource]
+
+
+def _code_defaults() -> dict[str, Any]:
+    return {
+        name: field.get_default(call_default_factory=True)
+        for name, field in Settings.model_fields.items()
+    }
+
+
 def _env_var_name(field_name: str) -> str:
-    # pydantic-settings matches env vars case-insensitively as
-    # env_prefix + field_name; every Settings field today is a flat scalar,
-    # so `error["loc"][0]` is reliably that field's own name (never a nested
-    # path). Uppercased purely for display, matching the convention used in
-    # this project's README/help text for how to set an env var.
-    env_prefix = str(Settings.model_config.get("env_prefix", ""))
-    return f"{env_prefix}{field_name}".upper()
+    return f"{ENV_PREFIX}{field_name}".upper()
 
 
-def _describe_validation_error(exc: ValidationError) -> str:
-    """One line of prose per malformed setting, naming the env var, not the
-    pydantic field name -- and never pydantic's own rendered `str(exc)`,
-    which carries an error-code URL and internal type/input_type debug noise
-    a user has no use for.
+def _read_env_layer() -> dict[str, tuple[str, str]]:
+    """field_name -> (env var name as set, raw value)."""
+    wanted = {_env_var_name(name): name for name in Settings.model_fields}
+    found: dict[str, tuple[str, str]] = {}
+    for key, value in os.environ.items():
+        field_name = wanted.get(key.upper())
+        if field_name is not None:
+            found[field_name] = (key, value)
+    return found
+
+
+def _read_toml_file(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        with path.open("rb") as handle:
+            loaded = tomllib.load(handle)
+    except tomllib.TOMLDecodeError as exc:
+        raise UserInputError(f"Invalid configuration - {path} is not valid TOML: {exc}") from exc
+    if not isinstance(loaded, dict):
+        raise UserInputError(
+            f"Invalid configuration - {path} must contain a TOML table at the top level"
+        )
+    return {key: value for key, value in loaded.items() if key in Settings.model_fields}
+
+
+def _validate_mapping(data: dict[str, Any]) -> Settings:
+    # Supply every field so BaseSettings does not re-apply the environment
+    # on top of a partial mapping (which would mis-attribute errors).
+    return Settings.model_validate({**_code_defaults(), **data})
+
+
+def _describe_validation_error(
+    exc: ValidationError, *, layer: ConfigLayer, origin_for: dict[str, str]
+) -> str:
+    """One line of prose per malformed setting, naming the layer it came
+    from -- never pydantic's own rendered `str(exc)`, which carries an
+    error-code URL and internal type/input_type debug noise.
     """
     descriptions = []
     for error in exc.errors():
         field_name = str(error["loc"][0]) if error["loc"] else "<unknown>"
-        env_var = _env_var_name(field_name)
-        descriptions.append(f"{env_var}={error['input']!r}: {error['msg']}")
+        origin = origin_for.get(field_name, origin_for.get("<layer>", layer.value))
+        if layer is ConfigLayer.ENVIRONMENT:
+            label = f"{origin}={error['input']!r}"
+        elif layer is ConfigLayer.CLI:
+            label = f"CLI {field_name}={error['input']!r}"
+        elif layer is ConfigLayer.DEFAULTS:
+            label = f"code default {field_name}={error['input']!r}"
+        else:
+            label = f"{origin} key {field_name}={error['input']!r}"
+        descriptions.append(f"{label}: {error['msg']}")
     return "Invalid configuration - " + "; ".join(descriptions)
 
 
-def load_settings() -> Settings:
-    """Construct `Settings`, translating a raw `ValidationError` into an
-    actionable `UserInputError`. Must not depend on logging: this can run
-    before `configure_logging()`, or be the very reason it never runs.
-    """
+def _validate_layer(
+    data: dict[str, Any], *, layer: ConfigLayer, origin_for: dict[str, str]
+) -> None:
+    if not data:
+        return
     try:
-        return Settings()
+        _validate_mapping(data)
     except ValidationError as exc:
-        raise UserInputError(_describe_validation_error(exc)) from exc
+        raise UserInputError(
+            _describe_validation_error(exc, layer=layer, origin_for=origin_for)
+        ) from exc
+
+
+def resolve_settings(*, cli_overrides: Mapping[str, Any] | None = None) -> ResolvedSettings:
+    """Merge the five layers and record which layer supplied each field."""
+    defaults = _code_defaults()
+    _validate_layer(
+        defaults,
+        layer=ConfigLayer.DEFAULTS,
+        origin_for={name: "code" for name in defaults},
+    )
+
+    user_path = user_config_path()
+    user_values = _read_toml_file(user_path)
+    _validate_layer(
+        user_values,
+        layer=ConfigLayer.USER,
+        origin_for={name: str(user_path) for name in user_values},
+    )
+
+    project_path = project_config_path()
+    project_values = _read_toml_file(project_path)
+    _validate_layer(
+        project_values,
+        layer=ConfigLayer.PROJECT,
+        origin_for={name: str(project_path) for name in project_values},
+    )
+
+    env_found = _read_env_layer()
+    env_values = {name: raw for name, (_var, raw) in env_found.items()}
+    _validate_layer(
+        env_values,
+        layer=ConfigLayer.ENVIRONMENT,
+        origin_for={name: var for name, (var, _raw) in env_found.items()},
+    )
+
+    cli_values = dict(cli_overrides) if cli_overrides else {}
+    unknown = sorted(name for name in cli_values if name not in Settings.model_fields)
+    if unknown:
+        raise UserInputError("Invalid configuration - CLI unknown setting " + ", ".join(unknown))
+    _validate_layer(
+        cli_values,
+        layer=ConfigLayer.CLI,
+        origin_for={name: "cli" for name in cli_values},
+    )
+
+    merged = dict(defaults)
+    sources = {name: SettingSource(ConfigLayer.DEFAULTS, "code") for name in defaults}
+    for name, value in user_values.items():
+        merged[name] = value
+        sources[name] = SettingSource(ConfigLayer.USER, str(user_path))
+    for name, value in project_values.items():
+        merged[name] = value
+        sources[name] = SettingSource(ConfigLayer.PROJECT, str(project_path))
+    for name, (var, raw) in env_found.items():
+        merged[name] = raw
+        sources[name] = SettingSource(ConfigLayer.ENVIRONMENT, var)
+    for name, value in cli_values.items():
+        merged[name] = value
+        sources[name] = SettingSource(ConfigLayer.CLI, name)
+
+    try:
+        settings = _validate_mapping(merged)
+    except ValidationError as exc:
+        raise UserInputError(
+            _describe_validation_error(
+                exc, layer=ConfigLayer.DEFAULTS, origin_for={"<layer>": "merged"}
+            )
+        ) from exc
+    return ResolvedSettings(settings=settings, sources=sources)
+
+
+def load_settings(*, cli_overrides: Mapping[str, Any] | None = None) -> Settings:
+    """Construct `Settings` from the five-layer chain, translating a raw
+    `ValidationError` into an actionable `UserInputError`.
+    """
+    return resolve_settings(cli_overrides=cli_overrides).settings

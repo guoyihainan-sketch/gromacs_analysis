@@ -42,6 +42,9 @@ runs/
 *.pem
 *.key
 
+# Local project config; the commented example stays in tree
+gmxa.toml
+
 # Tool caches
 .pytest_cache/
 .mypy_cache/

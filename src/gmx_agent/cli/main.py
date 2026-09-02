@@ -7,6 +7,7 @@ import uuid
 import typer
 
 import gmx_agent.skills  # noqa: F401  -- import side effect: registers built-in skills
+from gmx_agent.cli.config import config_app
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run import register_skill_commands, run_app
 from gmx_agent.cli.state import AppState
@@ -18,6 +19,7 @@ app = typer.Typer(no_args_is_help=True, add_completion=False)
 
 register_skill_commands()
 app.add_typer(run_app, name="run")
+app.add_typer(config_app, name="config", help="Inspect gmx-agent configuration.")
 
 
 def _version_callback(show_version: bool) -> None:
@@ -88,9 +90,3 @@ def skills() -> None:
 def benchmark() -> None:
     """Benchmark backend performance (not implemented yet)."""
     _not_implemented("benchmark")
-
-
-@app.command()
-def config() -> None:
-    """Inspect or edit gmx-agent configuration (not implemented yet)."""
-    _not_implemented("config")
