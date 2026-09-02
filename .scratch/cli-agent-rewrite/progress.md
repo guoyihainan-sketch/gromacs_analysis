@@ -15,7 +15,9 @@
 
 01–03 号票已完成、复核、合并，本地模拟 CI 全序列六步全绿，工作树干净，HEAD 在 `rewrite/cli-agent`。
 
-**下一步：派 04 号票（run 目录与元数据）。**
+**04 号票实现 agent 已派出（`claude-sonnet-5-thinking-medium`，`tdd` + `implement`）。下一步：agent 回报后按「有真实逻辑但非算法类」派单轴 Spec 复核，落地修复轮，再更新本文件。**
+
+派 04 时一并做出的裁定（见下方「04 号票派票裁定」表，复核者必须读，否则会把票据明文要求的东西当越界预建删掉）。
 
 排序裁定：04 与 05 的前置都已满足，但**串行执行、04 先行**。理由是两者都要重写 `cli/run.py`（04 改结果产出契约，05 加第二个技能与 `skills` 命令），并行必冲突；且让 05 的新技能直接继承 04 定好的产出形状，比事后适配便宜。
 
@@ -46,7 +48,7 @@
 | 01 | 项目骨架与可安装性 | **done** | `2809c60` + 修复轮 `b5c2e6f` |
 | 02 | 边界守卫 CI | **done** | `342ad68` + 修复轮 `a3307cc`，已合并（`4c6d3a5`）+ 合并后修复 `9b850fe` |
 | 03 | 示踪弹 `run rmsd --demo` | **done** | `66fbb99` + 修复轮 `61ac53b` + 补修 `78b2bb3`。两轴复核 10 项发现全部落地 |
-| 04 | run 目录与元数据 | todo | |
+| 04 | run 目录与元数据 | **wip** | 实现 agent 已派出 |
 | 05 | 可插拔性实证（rmsf + skills 命令） | todo | |
 | 06 | 缓存与断点续跑 | todo | |
 | 07 | 配置分层与 config show | todo | |
@@ -118,6 +120,22 @@
 | 03 两轴复核的取舍 | **删**（越界预建）：`Settings.workers`（08 号票所有）、`skills/registry.get`（无调用方）。**留**（票据契约明文要求，虽暂无消费方）：`RetryPolicy`、`LLMError`、`SkillResult` 的 `status`/`warnings`/`cache_hit`。**留但去重**：`backends/registry.py`——它是 `default_backend` 之所以是真配置项而非硬编码 import 的原因 |
 | 指标类型契约现在就改 | `metrics: dict[str, float]` 迫使打印层靠硬编码指标名反推被丢掉的类型（`"rmsd_converged"` 在两个文件里各写一遍）。趁只有一个技能时改；等六个技能加报告层都继承了这个形状再改，代价高一个量级 |
 | 示踪弹基准数值（回归锚点） | 03 号票用 MDAnalysis 自带 AdK 轨迹（PSF/DCD，98 帧），默认选择 `protein and name CA`。编排者独立用 MDAnalysis 直算复现全部六位小数：mean 0.437884 nm、max 0.683341 nm、min 0.0、std 0.203347、98 帧。**埃→纳米换算已验证**。后续任何票据若改动 RMSD 路径，这组数字必须不变 |
+
+## 04 号票派票裁定
+
+票据正文只说「产物携带六项信息」「run 目录含四份元数据」，没说这些字段的语义归谁、边界画在哪。以下是派票时定的，写在这里是为了让复核者与 05、06、08、18 的执行者看到同一份口径：
+
+| 裁定 | 内容 |
+|---|---|
+| `produces` 的语义纠正 | 03 号票把 `RmsdSkill.produces` 写成了六个**指标名**（`rmsd_mean` 等），但 PRD FR-ART/DAG 全篇把 `produces` 当**产物种类**（`timeseries`/`per_residue`/`pca_projection`/…）用，DAG 的依赖解析与 `ArtifactStore.get(kind, ...)` 都指向后者。04 号票纠正为产物种类。**必须在 04 落地**：05 号票要校验声明式清单的 `produces` 与类属性一致，08 号票要靠它连依赖边——晚改一票就要同时改清单、校验器和图构建 |
+| `Artifact.fingerprint` 与 06 号票的步骤指纹是**两个**东西 | 04 的 `Artifact.fingerprint` = 产物文件内容的 sha256，用途是「diff 两个 run 目录」；06 的步骤指纹 = sha256(输入文件标识 + params + skill.version + backend.name)，用途是失效判断，存在执行轨迹/缓存里，**不写进 `Artifact`**。两者混用会让缓存在产物文件被无关地重写（时间戳、浮点尾数）时误判失效 |
+| `ArtifactStore.get` 保留 | 04 之后到 15 号票（fel 读 pca 产物）之前没有真实消费方。按 03 号票两轴复核确立的口径——**票据契约明文要求的留，无出处的预建删**——「未指定 producer 则报内部错误」是 04 验收项原文，保留不算越界 |
+| run 目录根路径 | `Settings.run_root`，默认 `Path("runs")`（cwd 相对，照 PRD 字面），`GMXA_RUN_ROOT` 可覆盖。绝对路径默认值会撞 02 号票的 absolute-path-literal 守卫，且让「diff 两个 run 目录」这个核心用例远离项目目录 |
+| 只有 `gmxa run <skill>` 建 run 目录 | `plan`/`config`/`skills` 等占位命令不建，理由同「占位命令不带 trace_id」 |
+| 输入不搬进 `SkillContext` | PRD 的 `SkillContext` 含 `trajectory`/`topology`，但 04 不搬：rmsd 的 `--demo` 解析逻辑在技能自己手里，搬了要连带定义「谁负责解析 demo 数据」。04 只加 `run_dir` 与 `artifacts`。**遗留给 08 号票**：多技能共享同一条轨迹时才真正需要，届时 05 的 rmsf 也要一起改 |
+| `n_workers`/`frame_parallel` 不加 | PRD 的 `SkillContext` 里有，但归 08 与 16 号票（同 03 删 `Settings.workers` 的理由） |
+| rmsd 只落一件产物 | 04 落 kind 为 `timeseries` 的机器可读结果对象（JSON）。**带单位后缀表头的原始数据表格与图归 18 号票**——现在写 CSV 会预先占用 18 的表头契约 |
+| 03 的 stdout 输出不动 | 六位回归锚点、指标渲染格式原样保留，只增加一行 run 目录路径。既有 CLI 测试必须继续通过 |
 
 ## 环境陷阱
 
