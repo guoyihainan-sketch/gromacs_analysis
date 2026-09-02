@@ -20,8 +20,8 @@ from gmx_agent.core.capability import Capability
 class RmsdBackendResult:
     """RMSD per frame, already normalized to the framework's internal unit (nm).
 
-    The units module proper is ticket 09's; this backend does the Å -> nm
-    conversion itself so no wrong number ships before that lands.
+    The units module (``gmx_agent.core.units``) is the single named seam for
+    Å -> nm conversion; backends route exports through it.
     """
 
     rmsd_nm: list[float]
@@ -52,3 +52,8 @@ class Backend(ABC):
     def compute_rmsf(
         self, topology: Path, trajectory: Path, selection: str
     ) -> RmsfBackendResult: ...
+
+    def check_pbc(self, topology: Path, trajectory: Path, selection: str = "all") -> list[str]:
+        """Return heuristic PBC warnings for a trajectory; empty by default."""
+        _ = (topology, trajectory, selection)
+        return []

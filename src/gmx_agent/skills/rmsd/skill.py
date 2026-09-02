@@ -124,6 +124,8 @@ class RmsdSkill(Skill[RmsdParams]):
         start = time.monotonic()
         topology, trajectory = _resolve_input_paths(params)
 
+        pbc_warnings = ctx.backend.check_pbc(topology=topology, trajectory=trajectory)
+
         backend_result = ctx.backend.compute_rmsd(
             topology=topology, trajectory=trajectory, selection=params.selection
         )
@@ -156,7 +158,7 @@ class RmsdSkill(Skill[RmsdParams]):
             skill=self.name,
             status=SkillStatus.OK,
             metrics=metrics,
-            warnings=[],
+            warnings=pbc_warnings,
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,
