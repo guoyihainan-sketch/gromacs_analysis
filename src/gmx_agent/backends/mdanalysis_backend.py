@@ -15,7 +15,13 @@ import numpy as np
 from MDAnalysis.analysis import rms
 from MDAnalysis.exceptions import SelectionError
 
-from gmx_agent.backends.base import Backend, RmsdBackendResult, RmsfBackendResult
+from gmx_agent.backends.base import (
+    Backend,
+    GyrateBackendResult,
+    RmsdBackendResult,
+    RmsfBackendResult,
+)
+from gmx_agent.backends.gyrate_analysis import GyrateAnalysis
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.pbc import check_pbc_heuristic, format_pbc_warning
@@ -41,7 +47,7 @@ def _select_atoms_or_raise(universe: mda.Universe, selection: str) -> mda.AtomGr
 
 class MDAnalysisBackend(Backend):
     name = "mdanalysis"
-    capabilities = frozenset({Capability.RMSD, Capability.RMSF})
+    capabilities = frozenset({Capability.RMSD, Capability.RMSF, Capability.GYRATE})
 
     def compute_rmsd(self, topology: Path, trajectory: Path, selection: str) -> RmsdBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
@@ -75,6 +81,27 @@ class MDAnalysisBackend(Backend):
         ordered_resids = sorted(per_residue)
         rmsf_nm = [statistics.fmean(per_residue[resid]) for resid in ordered_resids]
         return RmsfBackendResult(resids=ordered_resids, rmsf_nm=rmsf_nm)
+
+    def compute_gyrate(
+        self, topology: Path, trajectory: Path, selection: str
+    ) -> GyrateBackendResult:
+        universe = mda.Universe(str(topology), str(trajectory))
+        atomgroup = _select_atoms_or_raise(universe, selection)
+
+        analysis = GyrateAnalysis(atomgroup)
+        analysis.run()
+
+        gyrate_nm = angstrom_to_nm_series(list(analysis.results.rg[:, 0]))
+        axis_components_angstrom = np.sqrt(analysis.results.gyration_eigenvalues)
+        axis1_nm = angstrom_to_nm_series(list(axis_components_angstrom[:, 0]))
+        axis2_nm = angstrom_to_nm_series(list(axis_components_angstrom[:, 1]))
+        axis3_nm = angstrom_to_nm_series(list(axis_components_angstrom[:, 2]))
+        return GyrateBackendResult(
+            gyrate_nm=gyrate_nm,
+            axis1_nm=axis1_nm,
+            axis2_nm=axis2_nm,
+            axis3_nm=axis3_nm,
+        )
 
     def check_pbc(self, topology: Path, trajectory: Path, selection: str = "all") -> list[str]:
         universe = mda.Universe(str(topology), str(trajectory))
