@@ -8,18 +8,31 @@ backend arrives in ticket 10 as an alternative, not a replacement.
 from __future__ import annotations
 
 import statistics
+from collections import Counter
 from pathlib import Path
 
 import MDAnalysis as mda  # noqa: N813 -- "mda" is MDAnalysis's own documented import convention
 import numpy as np
 from MDAnalysis.analysis import rms
+from MDAnalysis.analysis.hydrogenbonds import HydrogenBondAnalysis
 from MDAnalysis.exceptions import SelectionError
 
-from gmx_agent.backends.base import Backend, RmsdBackendResult, RmsfBackendResult
+from gmx_agent.backends.base import (
+    Backend,
+    HbondBackendResult,
+    HbondPairRanking,
+    RmsdBackendResult,
+    RmsfBackendResult,
+)
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.pbc import check_pbc_heuristic, format_pbc_warning
-from gmx_agent.core.units import ANGSTROM_PER_NM, angstrom_to_nm, angstrom_to_nm_series
+from gmx_agent.core.units import (
+    ANGSTROM_PER_NM,
+    angstrom_to_nm,
+    angstrom_to_nm_series,
+    nm_to_angstrom,
+)
 
 
 def _select_atoms_or_raise(universe: mda.Universe, selection: str) -> mda.AtomGroup:
@@ -41,7 +54,7 @@ def _select_atoms_or_raise(universe: mda.Universe, selection: str) -> mda.AtomGr
 
 class MDAnalysisBackend(Backend):
     name = "mdanalysis"
-    capabilities = frozenset({Capability.RMSD, Capability.RMSF})
+    capabilities = frozenset({Capability.RMSD, Capability.RMSF, Capability.HBOND})
 
     def compute_rmsd(self, topology: Path, trajectory: Path, selection: str) -> RmsdBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
@@ -75,6 +88,62 @@ class MDAnalysisBackend(Backend):
         ordered_resids = sorted(per_residue)
         rmsf_nm = [statistics.fmean(per_residue[resid]) for resid in ordered_resids]
         return RmsfBackendResult(resids=ordered_resids, rmsf_nm=rmsf_nm)
+
+    def compute_hbonds(
+        self,
+        topology: Path,
+        trajectory: Path,
+        *,
+        distance_cutoff_nm: float = 0.3,
+        angle_cutoff_deg: float = 150.0,
+        top_n_pairs: int = 5,
+    ) -> HbondBackendResult:
+        universe = mda.Universe(str(topology), str(trajectory))
+        n_frames = universe.trajectory.n_frames
+
+        analysis = HydrogenBondAnalysis(
+            universe,
+            d_a_cutoff=nm_to_angstrom(distance_cutoff_nm),
+            d_h_a_angle_cutoff=angle_cutoff_deg,
+        )
+        analysis.run()
+
+        hbonds = analysis.results.hbonds
+        counts = [0] * n_frames
+        pair_counter: Counter[tuple[str, int, str, int]] = Counter()
+
+        for row in hbonds:
+            frame = int(row[0])
+            donor_idx = int(row[1])
+            acceptor_idx = int(row[3])
+            counts[frame] += 1
+            donor_atom = universe.atoms[donor_idx]
+            acceptor_atom = universe.atoms[acceptor_idx]
+            pair_counter[
+                (
+                    donor_atom.resname,
+                    int(donor_atom.resid),
+                    acceptor_atom.resname,
+                    int(acceptor_atom.resid),
+                )
+            ] += 1
+
+        top_pairs = tuple(
+            HbondPairRanking(
+                donor_resname=donor_resname,
+                donor_resid=donor_resid,
+                acceptor_resname=acceptor_resname,
+                acceptor_resid=acceptor_resid,
+                occurrence_count=count,
+            )
+            for (
+                donor_resname,
+                donor_resid,
+                acceptor_resname,
+                acceptor_resid,
+            ), count in pair_counter.most_common(top_n_pairs)
+        )
+        return HbondBackendResult(hbond_count=counts, top_pairs=top_pairs)
 
     def check_pbc(self, topology: Path, trajectory: Path, selection: str = "all") -> list[str]:
         universe = mda.Universe(str(topology), str(trajectory))
