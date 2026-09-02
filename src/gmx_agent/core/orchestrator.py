@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from gmx_agent.backends.registry import resolve_backend
 from gmx_agent.config.settings import Settings
-from gmx_agent.core.artifact import ArtifactStore, InputFile
+from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.dag import ExecutionPlan
 from gmx_agent.core.errors import GmxAgentError, classify
 from gmx_agent.core.fingerprint import (
@@ -38,6 +38,7 @@ class WorkerPayload:
     backend_name: str
     settings_dict: dict[str, Any]
     strict_hash: bool
+    upstream_artifacts: tuple[Artifact, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -68,12 +69,15 @@ def _run_skill_worker(payload: WorkerPayload) -> StepExecution:
     skill_cls = get_skill(payload.skill_name)
     params = skill_cls.Params.model_validate(payload.params_dict)
     run_dir = Path(payload.run_dir)
+    artifact_store = ArtifactStore()
+    for artifact in payload.upstream_artifacts:
+        artifact_store.add(artifact)
     skill_ctx = SkillContext(
         backend=backend,
         settings=settings,
         trace_id=payload.trace_id,
         run_dir=run_dir,
-        artifacts=ArtifactStore(),
+        artifacts=artifact_store,
         strict_hash=payload.strict_hash,
     )
     skill = skill_cls()
@@ -122,6 +126,7 @@ def execute_plan_layer(
     strict_hash: bool,
     max_workers: int,
     executor_factory: ExecutorFactory | None = None,
+    upstream_artifacts: Sequence[Artifact] = (),
 ) -> list[StepExecution]:
     if not layer:
         return []
@@ -135,6 +140,7 @@ def execute_plan_layer(
             backend_name=backend_name,
             settings_dict=settings_dict,
             strict_hash=strict_hash,
+            upstream_artifacts=tuple(upstream_artifacts),
         )
         for name in layer
     ]
