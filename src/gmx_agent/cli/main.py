@@ -1,12 +1,24 @@
 """Typer entry point for the `gmxa` console script."""
 
+from __future__ import annotations
+
+import uuid
 from importlib import metadata as importlib_metadata
 
 import typer
 
+import gmx_agent.skills  # noqa: F401  -- import side effect: registers built-in skills
+from gmx_agent.cli.run import register_skill_commands, run_app
+from gmx_agent.cli.state import AppState
+from gmx_agent.config.settings import Settings
+from gmx_agent.core.logging_setup import configure_logging, set_trace_id
+
 PACKAGE_NAME = "gmx-agent"
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
+
+register_skill_commands()
+app.add_typer(run_app, name="run")
 
 
 def _version_callback(show_version: bool) -> None:
@@ -17,6 +29,7 @@ def _version_callback(show_version: bool) -> None:
 
 @app.callback()
 def main(
+    ctx: typer.Context,
     version: bool = typer.Option(
         False,
         "--version",
@@ -24,19 +37,23 @@ def main(
         is_eager=True,
         help="Show the gmx-agent version and exit.",
     ),
+    verbose: bool = typer.Option(
+        False,
+        "--verbose",
+        help="On error, print the full traceback instead of a one-line summary.",
+    ),
 ) -> None:
     """gmx-agent: CLI-first GROMACS trajectory analysis agent."""
+    settings = Settings()
+    trace_id = uuid.uuid4().hex[:12]
+    set_trace_id(trace_id)
+    configure_logging(settings)
+    ctx.obj = AppState(settings=settings, trace_id=trace_id, verbose=verbose)
 
 
 def _not_implemented(command: str) -> None:
     typer.echo(f"'{command}' is not implemented yet.", err=True)
     raise typer.Exit(code=1)
-
-
-@app.command()
-def run() -> None:
-    """Run an analysis skill against a trajectory (not implemented yet)."""
-    _not_implemented("run")
 
 
 @app.command()

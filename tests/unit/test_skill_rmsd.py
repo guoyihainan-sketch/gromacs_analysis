@@ -1,0 +1,76 @@
+"""Skill.run() contract seam: call run() with a constructed context and params,
+assert on the returned SkillResult. Public interface only.
+
+The demo trajectory is MDAnalysis's own bundled AdK dataset (PSF/DCD, from the
+MDAnalysisTests package). Two of the assertions below are independent of this
+module's own arithmetic:
+
+- `n_frames == 98` is a documented fact about that fixture (MDAnalysis's own
+  test suite / user guide), not something this code computes.
+- `rmsd_min` is ~0 nm because RMSD of a frame against itself is exactly zero
+  by definition, and frame 0 (compared to the frame-0 reference) is the global
+  minimum for this trajectory -- true regardless of how the RMSD math is
+  implemented.
+
+`rmsd_mean`/`rmsd_max`/`rmsd_std` are checked against literals obtained by
+running MDAnalysis's own `analysis.rms.RMSD` directly in an independent
+script (the same approach as MDAnalysis's official RMSD user-guide tutorial),
+not by re-deriving the numbers from this codebase.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+from gmx_agent.config.settings import Settings
+from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.skill import SkillContext, SkillStatus
+from gmx_agent.skills.rmsd import RmsdParams, RmsdSkill
+
+pytest.importorskip("MDAnalysisTests")
+
+
+@pytest.fixture
+def ctx() -> SkillContext:
+    return SkillContext(backend=MDAnalysisBackend(), settings=Settings(), trace_id="test-trace")
+
+
+def test_demo_run_reports_correct_units_and_hand_checked_values(ctx: SkillContext) -> None:
+    result = RmsdSkill().run(ctx, RmsdParams(demo=True))
+
+    assert result.skill == "rmsd"
+    assert result.status == SkillStatus.OK
+    assert result.backend_used == "mdanalysis"
+    assert result.cache_hit is False
+    assert result.duration_s > 0
+
+    assert result.units["rmsd_mean"] == "nm"
+    assert result.units["rmsd_max"] == "nm"
+    assert result.units["rmsd_min"] == "nm"
+    assert result.units["rmsd_std"] == "nm"
+
+    assert result.metrics["n_frames"] == 98  # independent literal: fixed size of the fixture
+    assert result.metrics["rmsd_min"] == pytest.approx(0.0, abs=1e-4)  # frame vs. itself is 0
+
+    # Hand-checked against an independent, direct MDAnalysis computation (not this module).
+    assert result.metrics["rmsd_mean"] == pytest.approx(0.43788399, abs=1e-4)
+    assert result.metrics["rmsd_max"] == pytest.approx(0.68334149, abs=1e-4)
+    assert result.metrics["rmsd_std"] == pytest.approx(0.20334734, abs=1e-4)
+
+
+def test_missing_trajectory_path_raises_actionable_user_input_error(
+    ctx: SkillContext, tmp_path: Path
+) -> None:
+    missing = tmp_path / "does-not-exist.xtc"
+    params = RmsdParams(trajectory=missing, topology=missing)
+
+    with pytest.raises(UserInputError, match="not found"):
+        RmsdSkill().run(ctx, params)
+
+
+def test_demo_without_trajectory_or_topology_and_without_demo_flag_is_user_error(
+    ctx: SkillContext,
+) -> None:
+    with pytest.raises(UserInputError):
+        RmsdSkill().run(ctx, RmsdParams())

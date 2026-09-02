@@ -5,6 +5,8 @@ description = "CLI-first GROMACS molecular-dynamics trajectory analysis agent fr
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
+    "mdanalysis>=2.10.0",
+    "pydantic-settings>=2.15.0",
     "typer>=0.12",
 ]
 
@@ -26,6 +28,12 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.6",
 ]
+test = [
+    "mdanalysistests>=2.10.0",
+]
+
+[tool.uv]
+default-groups = ["dev", "test"]
 
 [tool.ruff]
 line-length = 100
@@ -41,12 +49,19 @@ python_version = "3.11"
 strict = true
 files = ["src"]
 
+[[tool.mypy.overrides]]
+module = ["MDAnalysis", "MDAnalysis.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
     "requires_data: test needs real trajectory/reference data on disk (deselected by default)",
 ]
-addopts = "-m 'not requires_data'"
+addopts = "-m 'not requires_data' --cov=gmx_agent --cov-report=term-missing"
 
 [tool.coverage.run]
 source = ["src/gmx_agent"]
+
+[tool.coverage.report]
+fail_under = 80
