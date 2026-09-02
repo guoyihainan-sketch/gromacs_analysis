@@ -101,10 +101,35 @@ def write_manifest(
     return path
 
 
-def write_plan(run_dir: Path, *, trace_id: str, skill_names: Sequence[str]) -> Path:
+@dataclass(frozen=True)
+class PlanStepRecord:
+    skill: str
+    requires: tuple[str, ...]
+    auto_added: bool
+    layer: int
+
+
+def write_plan(
+    run_dir: Path,
+    *,
+    trace_id: str,
+    targets: Sequence[str],
+    layers: Sequence[Sequence[str]],
+    steps: Sequence[PlanStepRecord],
+) -> Path:
     payload = {
         "trace_id": trace_id,
-        "steps": [{"skill": name} for name in skill_names],
+        "targets": list(targets),
+        "layers": [list(layer) for layer in layers],
+        "steps": [
+            {
+                "skill": step.skill,
+                "requires": list(step.requires),
+                "auto_added": step.auto_added,
+                "layer": step.layer,
+            }
+            for step in steps
+        ],
     }
     path = run_dir / PLAN_FILENAME
     path.write_text(json.dumps(payload, indent=2))
@@ -272,6 +297,7 @@ __all__ = [
     "REPORT_FILENAME",
     "TRACE_FILENAME",
     "ManifestRecord",
+    "PlanStepRecord",
     "TraceRecord",
     "TraceStep",
     "create_run_directory",

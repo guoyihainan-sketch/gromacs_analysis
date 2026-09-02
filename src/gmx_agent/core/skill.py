@@ -33,6 +33,7 @@ class SkillStatus(StrEnum):
     OK = "ok"
     FAILED = "failed"
     SKIPPED = "skipped"
+    BLOCKED = "blocked"
 
 
 class MetricKind(StrEnum):
