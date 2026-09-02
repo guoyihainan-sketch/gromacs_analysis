@@ -60,7 +60,12 @@
 | 09 要把埃→纳米换算收成单一 seam，`compute_rmsf` 内联换算 | **确认命中**：`compute_rmsf` 仍是 `float(value_angstrom) / ANGSTROM_PER_NM` 内联除法，未走 `core.units.angstrom_to_nm()`。09 的单位契约测试运行时遍历了 `compute_*` 方法而非枚举 rmsd，只是它只断言量级（< 5.0），数值恰好没暴露这个问题 | 同上，已派修复轮，数值不变（等价换算） |
 | 05 把 `skills/rmsd.py` 移成 `skills/rmsd/skill.py`，06/09 都在旧路径改过这个文件 | **确认无损**：合并后的 `skills/rmsd/skill.py` 同时含 06 的 `describe_inputs()` 与 09 的 `check_pbc` 调用/`pbc_warnings` 注入 | 无需处置，记录在案 |
 
-集成修复轮 agent 的回报（commit SHA、修复代码原文、独立验证结论）待补——**下一个接手会话若看到这一段仍是「待补」，先查 `git log` 确认该 commit 是否已存在，账本可能落后于代码**。
+**集成修复轮已落地并经编排者独立验证（`af9f718`）**：
+- 修复项 1：`RmsfSkill.describe_inputs()` 已加上，`run()` 与 `describe_inputs()` 共用新提取的 `_resolve_input_paths()`。编排者独立核验：`grep` 确认方法存在，全量测试含新增断言（`--demo` 与两个不同真实文件得到不同 `InputFile`；仅换轨迹文件时 `compute_step_fingerprint()` 结果不同）通过。
+- 修复项 2：`compute_rmsf` 改为调用 `angstrom_to_nm()`，不再内联除法；`ANGSTROM_PER_NM` 因 `check_pbc` 仍直接用它而保留 import。编排者独立 `grep` 核验。
+- 检查项 3：`skills/rmsd/skill.py` 独立读取确认 06 的 `describe_inputs()` 与 09 的 `pbc_warnings`/`check_pbc` 均在，重命名合并无损。
+- 合并树 CI 全六步编排者独立重跑，全绿：161 passed，覆盖率 95.67%。两条回归锚点（rmsd/rmsf）编排者独立跑 `uv run gmxa run <skill> --demo` 复核，逐位吻合。
+- 提交带外事故：该 agent 与编排者共享同一主工作树（编排者当时正提交 `progress.md` 的账本更新），两次改动被打包进同一个 commit（`af9f718`，标题沿用编排者的账本 commit message，正文由 agent 追加了技术细节）。**内容本身无损**——编排者已逐项核对 diff、独立重跑 CI 与回归锚点确认无误——但这是本轮執行模式（agent 与编排者可能短暂共享主工作树）暴露的一个操作卫生问题：**日后凡是要求实现 agent「直接在主工作树里改」的派票，编排者必须避免在该 agent 运行期间对主工作树做任何 `git add`/`git commit`，哪怕只是文档提交**，否则会产生这种归属混乱的 commit（这次侥幸无损，不代表下次也无损）。
 
 ## 08/12/13/14 并行派出记录（2026-09-02，同批）
 
