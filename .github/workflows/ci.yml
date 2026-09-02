@@ -40,8 +40,11 @@ jobs:
       - name: boundary guard
         run: uv run python scripts/boundary_guard.py src tests pyproject.toml
 
+      # --no-cov because pyproject's addopts measure gmx_agent coverage against
+      # an 80% gate; this suite tests the guard script, touches no package code,
+      # and would otherwise fail the build at 0% despite every test passing.
       - name: boundary guard self-tests
-        run: uv run pytest scripts/tests -q
+        run: uv run pytest scripts/tests -q --no-cov
 
       # requires_data tests are deselected by default (see pyproject.toml
       # addopts); this must not install GROMACS, start an LLM service, or
