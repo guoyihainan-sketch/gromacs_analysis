@@ -7,7 +7,8 @@ defaults, and environment-variable overrides via pydantic-settings.
 
 import pytest
 
-from gmx_agent.config.settings import LogLevel, Settings
+from gmx_agent.config.settings import LogLevel, Settings, load_settings
+from gmx_agent.core.errors import UserInputError
 
 
 @pytest.fixture(autouse=True)
@@ -29,3 +30,19 @@ def test_environment_variable_overrides_the_code_default(monkeypatch: pytest.Mon
     settings = Settings()
 
     assert settings.log_level == LogLevel.DEBUG
+
+
+def test_load_settings_translates_bad_env_var_into_actionable_user_input_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GMXA_LOG_LEVEL", "NOT_A_LEVEL")
+
+    with pytest.raises(UserInputError) as exc_info:
+        load_settings()
+
+    message = str(exc_info.value)
+    assert "GMXA_LOG_LEVEL" in message  # the env var the user set, not the field name
+    assert "NOT_A_LEVEL" in message  # what they supplied
+    assert "\n" not in message  # single line
+    assert "input_type=" not in message  # no pydantic internals
+    assert "errors.pydantic.dev" not in message  # no pydantic docs URL

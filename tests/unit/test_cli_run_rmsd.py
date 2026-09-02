@@ -96,7 +96,7 @@ def test_run_rmsd_shows_traceback_only_with_verbose_after_the_subcommand() -> No
 def test_bad_settings_env_var_fails_with_prose_and_trace_id_no_traceback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Settings() itself is constructed in the root callback, before
+    # load_settings() itself is constructed in the root callback, before
     # configure_logging() runs -- a failure here must still get the same
     # one-line-prose-plus-trace-id treatment as any other error, even though
     # no logger exists yet to report it through.
@@ -107,3 +107,23 @@ def test_bad_settings_env_var_fails_with_prose_and_trace_id_no_traceback(
     assert result.exit_code != 0
     assert "trace_id" in result.output
     assert "Traceback" not in result.output
+
+
+def test_bad_settings_env_var_message_names_the_env_var_with_no_pydantic_internals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Guards against regressing to pydantic's raw ValidationError dump: the
+    # user must see the *environment variable* they set (not the internal
+    # field name `log_level`), and never pydantic's error-code URL or
+    # type=/input_type= debug noise, all on a single line.
+    monkeypatch.setenv("GMXA_LOG_LEVEL", "NOT_A_LEVEL")
+
+    result = runner.invoke(app, ["run", "rmsd", "--demo"])
+
+    assert result.exit_code != 0
+    stderr_lines = [line for line in result.output.splitlines() if line.strip()]
+    assert len(stderr_lines) == 1
+    assert "GMXA_LOG_LEVEL" in result.output
+    assert "NOT_A_LEVEL" in result.output
+    assert "input_type=" not in result.output
+    assert "errors.pydantic.dev" not in result.output

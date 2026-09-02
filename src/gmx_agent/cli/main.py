@@ -11,7 +11,7 @@ import gmx_agent.skills  # noqa: F401  -- import side effect: registers built-in
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run import register_skill_commands, run_app
 from gmx_agent.cli.state import AppState
-from gmx_agent.config.settings import Settings
+from gmx_agent.config.settings import load_settings
 from gmx_agent.core.logging_setup import configure_logging, set_trace_id
 
 PACKAGE_NAME = "gmx-agent"
@@ -45,16 +45,17 @@ def main(
     ),
 ) -> None:
     """gmx-agent: CLI-first GROMACS trajectory analysis agent."""
-    # Generate the trace id first so a failing Settings() still has one to
-    # report. Everything below can fail -- Settings() on a bad env var,
-    # configure_logging() on an unwritable log directory -- and none of it
-    # may be reported via the logger, since the logger may not exist yet or
-    # may be exactly what is broken. report_and_exit() below is called with
-    # no logger for that reason.
+    # Generate the trace id first so a failing load_settings() still has one
+    # to report. Everything below can fail -- load_settings() on a bad env
+    # var (translated to a one-line UserInputError there, not pydantic's raw
+    # ValidationError dump), configure_logging() on an unwritable log
+    # directory -- and none of it may be reported via the logger, since the
+    # logger may not exist yet or may be exactly what is broken.
+    # report_and_exit() below is called with no logger for that reason.
     trace_id = uuid.uuid4().hex[:12]
     set_trace_id(trace_id)
     try:
-        settings = Settings()
+        settings = load_settings()
         configure_logging(settings)
     except Exception as exc:
         report_and_exit(exc, trace_id=trace_id, verbose=verbose)
