@@ -1,0 +1,129 @@
+"""Artifact: a produced file's disk address plus enough metadata to identify
+and diff it, without ever holding the file's data in memory across skills.
+
+`Artifact.fingerprint` is the sha256 of the artifact *file's own content*.
+Its only job is letting two run directories be diffed at the artifact level.
+It is unrelated to (and must never be confused with) a later ticket's step
+fingerprint -- `sha256(input file identity + params + skill.version +
+backend.name)`, used for cache invalidation and stored in the execution
+trace, not on `Artifact`. Conflating the two would make the cache think an
+artifact changed just because its file was rewritten byte-for-byte (a new
+timestamp, different floating-point tail) with no real input change.
+
+`ArtifactStore` is the run-scoped registry a `SkillContext` carries: skills
+`add()` what they produce, and any skill (in a later, DAG-aware ticket) can
+`get()` an upstream artifact by kind. Two skills may produce the same kind;
+`get()` without `producer=` then raises rather than silently picking one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from gmx_agent.core.errors import InternalError
+
+
+@dataclass(frozen=True)
+class Artifact:
+    kind: str
+    path: Path  # relative to the owning run directory
+    producer: str  # name of the skill that produced it
+    units: str | None
+    meta: dict[str, Any]
+    fingerprint: str  # sha256 of the artifact file's own content
+
+
+@dataclass(frozen=True)
+class InputFile:
+    """Identity of a resolved input file, for the manifest's input snapshot.
+
+    `path` is absolute: the manifest must let a user locate exactly which
+    file on disk a run consumed, regardless of the cwd it was invoked from.
+    """
+
+    path: Path
+    size_bytes: int
+    mtime_ns: int
+
+
+def describe_input_file(path: Path) -> InputFile:
+    stat = path.stat()
+    return InputFile(path=path.resolve(), size_bytes=stat.st_size, mtime_ns=stat.st_mtime_ns)
+
+
+class ArtifactStore:
+    """Run-scoped registry of produced artifacts, keyed by kind and producer.
+
+    Only stores `Artifact` records (paths + metadata), never artifact file
+    contents -- see FR-ART-1: the run directory on disk is the sole source of
+    truth, not an in-memory cache that could disagree with it.
+    """
+
+    def __init__(self) -> None:
+        self._artifacts: list[Artifact] = []
+
+    def add(self, artifact: Artifact) -> None:
+        self._artifacts.append(artifact)
+
+    def get(self, kind: str, *, producer: str | None = None) -> Artifact:
+        matches = [a for a in self._artifacts if a.kind == kind]
+        if producer is not None:
+            matches = [a for a in matches if a.producer == producer]
+            if not matches:
+                raise InternalError(f"no artifact of kind '{kind}' from producer '{producer}'")
+            return matches[0]
+        if not matches:
+            raise InternalError(f"no artifact of kind '{kind}'")
+        if len(matches) > 1:
+            producers = ", ".join(sorted(a.producer for a in matches))
+            raise InternalError(
+                f"multiple producers of artifact kind '{kind}' ({producers}); "
+                "specify producer= to disambiguate"
+            )
+        return matches[0]
+
+    def all(self) -> list[Artifact]:
+        return list(self._artifacts)
+
+
+def write_json_artifact(
+    run_dir: Path,
+    *,
+    kind: str,
+    producer: str,
+    relative_path: Path,
+    payload: Any,
+    units: str | None = None,
+    meta: dict[str, Any] | None = None,
+) -> Artifact:
+    """Write `payload` as JSON under `run_dir / relative_path` and return the
+    `Artifact` describing it, fingerprint included. The file is the artifact;
+    this is the one place that turns in-memory results into the on-disk
+    record `ArtifactStore` and the run directory metadata point at.
+    """
+    full_path = run_dir / relative_path
+    full_path.parent.mkdir(parents=True, exist_ok=True)
+    content = json.dumps(payload, indent=2).encode("utf-8")
+    full_path.write_bytes(content)
+    fingerprint = hashlib.sha256(content).hexdigest()
+    return Artifact(
+        kind=kind,
+        path=relative_path,
+        producer=producer,
+        units=units,
+        meta=meta or {},
+        fingerprint=fingerprint,
+    )
+
+
+__all__ = [
+    "Artifact",
+    "ArtifactStore",
+    "InputFile",
+    "describe_input_file",
+    "write_json_artifact",
+]

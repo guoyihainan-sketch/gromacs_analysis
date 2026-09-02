@@ -56,6 +56,16 @@ class Settings(BaseSettings):
             "'mdanalysis', the only backend that requires no external binaries."
         ),
     )
+    run_root: Path = Field(
+        default=Path("runs"),
+        description=(
+            "Directory under which each `gmxa run <skill>` invocation creates its own "
+            "timestamped run directory. Default: 'runs', relative to the current working "
+            "directory, so a project's run directories live next to it for diffing. An "
+            "absolute default would also violate the project's no-hardcoded-absolute-path "
+            "boundary rule."
+        ),
+    )
 
 
 def _env_var_name(field_name: str) -> str:

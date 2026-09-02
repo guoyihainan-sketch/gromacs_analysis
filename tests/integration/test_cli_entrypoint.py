@@ -8,6 +8,7 @@ project's entry-point metadata, not just an importable Python function.
 import shutil
 import subprocess
 from importlib import metadata as importlib_metadata
+from pathlib import Path
 
 import pytest
 
@@ -44,13 +45,20 @@ def test_installed_entrypoint_help_exits_zero() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_installed_entrypoint_run_rmsd_demo_prints_summary_statistics() -> None:
+def test_installed_entrypoint_run_rmsd_demo_prints_summary_statistics(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The demo end-to-end path through the real installed executable: no GROMACS,
     no Ollama, no user-supplied data, exercised as a real subprocess rather than
     Typer's in-process CliRunner.
     """
     pytest.importorskip("MDAnalysisTests")
 
+    # subprocess.run() with no `env=` inherits the current process environment,
+    # which monkeypatch.setenv has already modified in place -- this avoids a
+    # direct os.environ read here, which the boundary guard forbids outside
+    # the config module.
+    monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs"))
     result = subprocess.run(
         [_gmxa_executable(), "run", "rmsd", "--demo"],
         capture_output=True,
@@ -61,3 +69,4 @@ def test_installed_entrypoint_run_rmsd_demo_prints_summary_statistics() -> None:
     assert result.returncode == 0, result.stderr
     assert "rmsd_mean" in result.stdout
     assert "n_frames" in result.stdout
+    assert "run directory" in result.stdout

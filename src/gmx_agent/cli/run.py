@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import inspect
 import logging
+from importlib import metadata as importlib_metadata
+from pathlib import Path
 from typing import Any
 
 import typer
@@ -18,9 +20,20 @@ from gmx_agent.backends.registry import resolve_backend
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.params import build_params_signature
 from gmx_agent.cli.state import AppState
+from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.errors import BackendError
+from gmx_agent.core.run_directory import (
+    TraceStep,
+    create_run_directory,
+    write_manifest,
+    write_plan,
+    write_report_placeholder,
+    write_trace,
+)
 from gmx_agent.core.skill import Skill, SkillContext, SkillResult
 from gmx_agent.skills.registry import all_skills
+
+_PACKAGE_NAME = "gmx-agent"
 
 run_app = typer.Typer(
     no_args_is_help=True,
@@ -39,7 +52,7 @@ def _validate_capabilities(skill_cls: type[Skill[Any]], backend: Backend) -> Non
         )
 
 
-def _print_result(result: SkillResult) -> None:
+def _print_result(result: SkillResult, run_dir: Path) -> None:
     # Every metric renders itself; the printer no longer needs to know any
     # metric's name or reconstruct its type from a unit string.
     typer.echo(f"{result.skill} ({result.backend_used} backend, {result.duration_s:.3f}s)")
@@ -47,6 +60,7 @@ def _print_result(result: SkillResult) -> None:
         typer.echo(f"  {metric_name}: {metric.render()}")
     for warning in result.warnings:
         typer.echo(f"warning: {warning}", err=True)
+    typer.echo(f"run directory: {run_dir}")
 
 
 def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
@@ -62,8 +76,14 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
             params = params_model(**kwargs)
             backend = resolve_backend(state.settings.default_backend)
             _validate_capabilities(skill_cls, backend)
+            run_dir = create_run_directory(state.settings.run_root, trace_id=state.trace_id)
+            write_plan(run_dir, trace_id=state.trace_id, skill_names=[skill_cls.name])
             skill_ctx = SkillContext(
-                backend=backend, settings=state.settings, trace_id=state.trace_id
+                backend=backend,
+                settings=state.settings,
+                trace_id=state.trace_id,
+                run_dir=run_dir,
+                artifacts=ArtifactStore(),
             )
             _logger.info("running skill '%s' on backend '%s'", skill_cls.name, backend.name)
             result = skill_cls().run(skill_ctx, params)
@@ -76,7 +96,30 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
             result.duration_s,
             result.backend_used,
         )
-        _print_result(result)
+        write_manifest(
+            run_dir,
+            trace_id=state.trace_id,
+            tool_version=importlib_metadata.version(_PACKAGE_NAME),
+            settings=state.settings,
+            input_files=result.input_files,
+        )
+        write_trace(
+            run_dir,
+            trace_id=state.trace_id,
+            steps=[
+                TraceStep(
+                    skill=result.skill,
+                    status=result.status.value,
+                    backend=result.backend_used,
+                    duration_s=result.duration_s,
+                    cache_hit=result.cache_hit,
+                    warnings=result.warnings,
+                    artifacts=result.artifacts,
+                )
+            ],
+        )
+        write_report_placeholder(run_dir, trace_id=state.trace_id)
+        _print_result(result, run_dir)
 
     context_parameter = inspect.Parameter(
         "ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context

@@ -12,6 +12,14 @@ pytest.importorskip("MDAnalysisTests")
 runner = CliRunner()
 
 
+@pytest.fixture(autouse=True)
+def _run_root_under_tmp_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # Every test here invokes `gmxa run rmsd`, which now creates a run
+    # directory. Without this, ticket 04's run directories would land under
+    # the repo's own cwd every time the test suite runs.
+    monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs"))
+
+
 def test_run_rmsd_demo_exits_zero_and_prints_summary_statistics() -> None:
     result = runner.invoke(app, ["run", "rmsd", "--demo"])
 

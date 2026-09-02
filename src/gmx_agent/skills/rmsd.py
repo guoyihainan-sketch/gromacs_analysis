@@ -13,6 +13,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from gmx_agent.core.artifact import describe_input_file, write_json_artifact
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
@@ -94,7 +95,11 @@ def _is_converged(rmsd_nm: list[float]) -> bool:
 class RmsdSkill(Skill[RmsdParams]):
     name = "rmsd"
     description = "Root-mean-square deviation of a trajectory against its first frame."
-    produces = ("rmsd_mean", "rmsd_max", "rmsd_min", "rmsd_std", "n_frames", "converged")
+    # `produces` is artifact *kinds*, not metric names (the PRD's DAG and
+    # ArtifactStore.get(kind, ...) both key on this). rmsd emits exactly one
+    # artifact here: the per-frame series as machine-readable JSON. The
+    # unit-suffixed CSV table and plots are ticket 18's.
+    produces = ("timeseries",)
     Params = RmsdParams
     required_capabilities = frozenset({Capability.RMSD})
 
@@ -117,6 +122,19 @@ class RmsdSkill(Skill[RmsdParams]):
         rmsd_nm = backend_result.rmsd_nm
         n_frames = len(rmsd_nm)
 
+        artifact = write_json_artifact(
+            ctx.run_dir,
+            kind="timeseries",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "rmsd_timeseries.json",
+            payload={"rmsd_nm": rmsd_nm},
+            units="nm",
+            meta={"n_frames": n_frames, "selection": params.selection},
+        )
+        ctx.artifacts.add(artifact)
+
+        input_files = [describe_input_file(topology), describe_input_file(trajectory)]
+
         metrics = {
             "rmsd_mean": Metric(statistics.fmean(rmsd_nm), unit="nm"),
             "rmsd_max": Metric(max(rmsd_nm), unit="nm"),
@@ -134,4 +152,6 @@ class RmsdSkill(Skill[RmsdParams]):
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,
+            artifacts=[artifact],
+            input_files=input_files,
         )

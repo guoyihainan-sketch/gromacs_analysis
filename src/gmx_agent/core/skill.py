@@ -18,12 +18,14 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import ClassVar, Generic, TypeVar
 
 from pydantic import BaseModel
 
 from gmx_agent.backends.base import Backend
 from gmx_agent.config.settings import Settings
+from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.capability import Capability
 
 
@@ -62,11 +64,21 @@ class Metric:
 
 @dataclass(frozen=True)
 class SkillContext:
-    """Everything a Skill needs to run that isn't its own parameters."""
+    """Everything a Skill needs to run that isn't its own parameters.
+
+    Deliberately does NOT carry `trajectory`/`topology` (unlike the PRD's
+    sketch): a skill resolves its own inputs from its own `Params` (rmsd's
+    `--demo` resolution lives in the skill, not here). Sharing an input
+    across skills that both need it is ticket 08's DAG problem. Likewise, no
+    `n_workers`/`frame_parallel` here -- those belong to the parallel
+    orchestration tickets (08, 16), not to this ticket's run-directory scope.
+    """
 
     backend: Backend
     settings: Settings
     trace_id: str
+    run_dir: Path
+    artifacts: ArtifactStore
 
 
 @dataclass
@@ -78,6 +90,11 @@ class SkillResult:
     duration_s: float = 0.0
     backend_used: str = ""
     cache_hit: bool = False
+    artifacts: list[Artifact] = field(default_factory=list)
+    # Absolute path + identity of every input file this run consumed, for the
+    # run directory's manifest. Populated by the skill because only it knows
+    # which files it actually resolved (e.g. after --demo resolution).
+    input_files: list[InputFile] = field(default_factory=list)
 
     @property
     def units(self) -> dict[str, str]:

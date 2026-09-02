@@ -24,6 +24,7 @@ import pytest
 
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.config.settings import Settings
+from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.rmsd import RmsdParams, RmsdSkill
@@ -32,8 +33,14 @@ pytest.importorskip("MDAnalysisTests")
 
 
 @pytest.fixture
-def ctx() -> SkillContext:
-    return SkillContext(backend=MDAnalysisBackend(), settings=Settings(), trace_id="test-trace")
+def ctx(tmp_path: Path) -> SkillContext:
+    return SkillContext(
+        backend=MDAnalysisBackend(),
+        settings=Settings(),
+        trace_id="test-trace",
+        run_dir=tmp_path,
+        artifacts=ArtifactStore(),
+    )
 
 
 def test_demo_run_reports_correct_units_and_hand_checked_values(ctx: SkillContext) -> None:
@@ -63,6 +70,32 @@ def test_demo_run_reports_correct_units_and_hand_checked_values(ctx: SkillContex
     assert result.metrics["rmsd_std"].value == pytest.approx(0.20334734, abs=1e-4)
 
     assert result.metrics["converged"].render() == "no"
+
+
+def test_demo_run_produces_one_timeseries_artifact_written_under_run_dir(
+    ctx: SkillContext,
+) -> None:
+    result = RmsdSkill().run(ctx, RmsdParams(demo=True))
+
+    assert len(result.artifacts) == 1
+    artifact = result.artifacts[0]
+    assert artifact.kind == "timeseries"
+    assert artifact.producer == "rmsd"
+    assert artifact.units == "nm"
+    assert (ctx.run_dir / artifact.path).exists()
+
+    # ArtifactStore is the same object the skill was handed via ctx --
+    # producing an artifact must register it there too.
+    assert ctx.artifacts.get("timeseries") is artifact
+
+
+def test_demo_run_reports_input_files_with_absolute_paths(ctx: SkillContext) -> None:
+    result = RmsdSkill().run(ctx, RmsdParams(demo=True))
+
+    assert len(result.input_files) == 2
+    for input_file in result.input_files:
+        assert input_file.path.is_absolute()
+        assert input_file.size_bytes > 0
 
 
 def test_missing_trajectory_path_raises_actionable_user_input_error(

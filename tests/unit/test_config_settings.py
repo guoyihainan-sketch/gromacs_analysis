@@ -5,6 +5,8 @@ defaults) is ticket 07's. This only confirms the slice ticket 03 needs: code
 defaults, and environment-variable overrides via pydantic-settings.
 """
 
+from pathlib import Path
+
 import pytest
 
 from gmx_agent.config.settings import LogLevel, Settings, load_settings
@@ -13,7 +15,7 @@ from gmx_agent.core.errors import UserInputError
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("GMXA_LOG_LEVEL", "GMXA_DEFAULT_BACKEND"):
+    for key in ("GMXA_LOG_LEVEL", "GMXA_DEFAULT_BACKEND", "GMXA_RUN_ROOT"):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -22,6 +24,17 @@ def test_defaults_apply_when_no_environment_variables_are_set() -> None:
 
     assert settings.log_level == LogLevel.INFO
     assert settings.default_backend == "mdanalysis"
+    assert settings.run_root == Path("runs")
+
+
+def test_run_root_environment_variable_overrides_the_code_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "custom-runs"))
+
+    settings = Settings()
+
+    assert settings.run_root == tmp_path / "custom-runs"
 
 
 def test_environment_variable_overrides_the_code_default(monkeypatch: pytest.MonkeyPatch) -> None:
