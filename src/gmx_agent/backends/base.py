@@ -58,6 +58,20 @@ class RmsfBackendResult:
     rmsf_nm: list[float]
 
 
+@dataclass(frozen=True)
+class GyrateBackendResult:
+    """Per-frame radius of gyration and principal-axis components in nm.
+
+    ``axis1_nm`` <= ``axis2_nm`` <= ``axis3_nm`` at every frame (sorted
+    eigenvalue square roots of the gyration tensor).
+    """
+
+    gyrate_nm: list[float]
+    axis1_nm: list[float]
+    axis2_nm: list[float]
+    axis3_nm: list[float]
+
+
 class Backend(ABC):
     name: ClassVar[str]
     capabilities: ClassVar[frozenset[Capability]]
@@ -82,6 +96,11 @@ class Backend(ABC):
         angle_cutoff_deg: float = 150.0,
         top_n_pairs: int = 5,
     ) -> HbondBackendResult: ...
+
+    @abstractmethod
+    def compute_gyrate(
+        self, topology: Path, trajectory: Path, selection: str
+    ) -> GyrateBackendResult: ...
 
     def check_pbc(self, topology: Path, trajectory: Path, selection: str = "all") -> list[str]:
         """Return heuristic PBC warnings for a trajectory; empty by default."""

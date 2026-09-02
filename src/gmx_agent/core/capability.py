@@ -15,3 +15,4 @@ class Capability(StrEnum):
     RMSD = "rmsd"
     RMSF = "rmsf"
     HBOND = "hbond"
+    GYRATE = "gyrate"
