@@ -90,6 +90,31 @@ class Settings(BaseSettings):
             "boundary rule."
         ),
     )
+    llm_base_url: str = Field(
+        default="http://127.0.0.1:11434",
+        description=(
+            "Base URL of the local Ollama HTTP API used by optional LLM features. "
+            "Default: http://127.0.0.1:11434 (Ollama's default listen address)."
+        ),
+    )
+    llm_model: str = Field(
+        default="llama3.2",
+        description=("Model name passed to Ollama for optional LLM features. Default: 'llama3.2'."),
+    )
+    llm_probe_timeout_s: float = Field(
+        default=2.0,
+        description=(
+            "Seconds to wait when probing Ollama availability before treating the "
+            "service as absent. Default: 2.0."
+        ),
+    )
+    llm_tags_path: str = Field(
+        default="api/tags",
+        description=(
+            "HTTP path appended to llm_base_url for the Ollama model-list probe. "
+            "Default: 'api/tags'."
+        ),
+    )
 
 
 @dataclass(frozen=True)

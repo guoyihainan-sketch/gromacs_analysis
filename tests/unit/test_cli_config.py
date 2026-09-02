@@ -21,6 +21,10 @@ def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
         "GMXA_LOG_FILE",
         "GMXA_DEFAULT_BACKEND",
         "GMXA_RUN_ROOT",
+        "GMXA_LLM_BASE_URL",
+        "GMXA_LLM_MODEL",
+        "GMXA_LLM_PROBE_TIMEOUT_S",
+        "GMXA_LLM_TAGS_PATH",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -30,7 +34,16 @@ def test_config_show_exits_zero_and_reports_key_value_and_source_layer() -> None
 
     assert result.exit_code == 0
     stdout = result.stdout
-    for key in ("log_level", "log_file", "default_backend", "run_root"):
+    for key in (
+        "log_level",
+        "log_file",
+        "default_backend",
+        "run_root",
+        "llm_base_url",
+        "llm_model",
+        "llm_probe_timeout_s",
+        "llm_tags_path",
+    ):
         assert f"{key}=" in stdout
     assert "source: defaults (code)" in stdout
     assert "log_level=INFO" in stdout
