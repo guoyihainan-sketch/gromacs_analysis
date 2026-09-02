@@ -51,7 +51,7 @@
 | 02 | 边界守卫 CI | **done** | `342ad68` + 修复轮 `a3307cc`，已合并（`4c6d3a5`）+ 合并后修复 `9b850fe` |
 | 03 | 示踪弹 `run rmsd --demo` | **done** | `66fbb99` + 修复轮 `61ac53b` + 补修 `78b2bb3`。两轴复核 10 项发现全部落地 |
 | 04 | run 目录与元数据 | **done** | `36108e5` + 修复轮 `171cfba` + 收尾 `0b03d3c`。单轴 Spec 复核 2 项 must-fix、3 项 should-fix 全部落地 |
-| 05 | 可插拔性实证（rmsf + skills 命令） | todo | |
+| 05 | 可插拔性实证（rmsf + skills 命令） | **wip** | 实现 agent 已派出 |
 | 06 | 缓存与断点续跑 | todo | |
 | 07 | 配置分层与 config show | todo | |
 | 08 | DAG 编排与跨任务并行 | todo | |
@@ -172,6 +172,17 @@
 - 新增 seam `SkillResult.input_files`：票据没点名，是为了在不把输入搬进 `SkillContext`（裁定 6）的前提下让技能告诉 manifest 它实际解析了哪些文件。**08 号票多技能执行时要重新审视这个 seam**
 - `core/version.py` 是包名与版本号的唯一出处（`PACKAGE_NAME` + `tool_version()`）。`cli/run.py` 不能反向 import `cli/main.py`——`main.py` 已经从 `run.py` import `register_skill_commands`，反向会成环
 - rmsd 落一件 `artifacts/rmsd/rmsd_timeseries.json`，kind `timeseries`，units `nm`
+
+## 05 号票派票裁定
+
+| 裁定 | 内容 |
+|---|---|
+| 「未修改任何既有框架文件」怎么可能成立 | 05 的验收项之一是「新增 RMSF 的过程中未修改任何既有框架文件（以 diff 审查为准）」，但同一张票又要求加 `skills list/show`（必改 `cli/main.py`）、entry point 发现通道（必改 `skills/registry.py`）、清单校验、以及 `Backend.compute_rmsf`（必改 `backends/base.py` 与 `mdanalysis_backend.py`）。**裁定该验收项的对象是 RMSF 自身，不是整票**，并要求**拆成两个 commit**：先框架能力（`skills` 命令、entry point 发现、清单校验、backend 方法、`Capability.RMSF`），再 RMSF 本体（**只含 `skills/rmsf/` 下的新文件，零既有文件改动**）。这样「未修改既有框架文件」变成可核验的事实——看第二个 commit 的 diff 即可，而不是一句自我声明 |
+| 可插拔性实证是**部分**的，31 号票才是终验 | RMSF 需要 `Backend.compute_rmsf`，所以「加一个技能不用碰框架」在 05 里只在「该能力已存在于后端」的前提下成立。真正的零框架改动终验是 31 号票的玩具能力（它不需要新后端方法）。**不要为了让 05 看起来更漂亮而把后端方法硬塞进技能目录** |
+| 柔性区段判据沿用旧项目 | PRD 明示 `find_flexible_regions` 逻辑可移植。旧实现在 `git show origin/master:utils/xvg_parser.py`（约 202 行起），默认 `threshold_percentile=75.0`。**移植而非重新发明**，并把「75 分位」这个默认值出处写进 `Field(description=...)`（FR-SKILL-6 要求每个默认值写明出处） |
+| RMSF 尚无回归锚点 | 03 的六位 RMSD 锚点是编排者独立复现后钉死的。RMSF 没有对应基准，**要求实现 agent 报出全部数值到六位小数，由编排者独立用 MDAnalysis 直算复现后再钉进账本**。单位同样是 nm，埃→纳米换算在后端出口完成（与 RMSD 一致，单位模块本身归 09 号票） |
+| YAML 依赖 | `SKILL.md` frontmatter 需要 YAML 解析器，`pyyaml` 进运行时依赖、`types-PyYAML` 进 dev 依赖（mypy strict 需要）。守卫只拦 Web 框架，不拦这个 |
+| `produces` 一致性 | rmsf 的清单 `produces` 必须与类属性一致，且都是**产物种类**（`per_residue`），不是指标名——见 04 号票的语义纠正 |
 
 ## 环境陷阱
 
