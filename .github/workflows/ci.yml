@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    # rewrite/cli-agent is where the CLI rewrite lands; master still holds the
+    # pre-rewrite project. Revisit if the rewrite branch is renamed or promoted.
+    branches: [master, rewrite/cli-agent]
   pull_request:
 
 jobs:

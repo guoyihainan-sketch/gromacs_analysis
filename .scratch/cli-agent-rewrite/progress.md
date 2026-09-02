@@ -11,6 +11,16 @@
 3. 按下方「执行协议」派子 agent。
 4. 每张票收尾后更新本文件的状态表与裁定记录，并提交。
 
+### 当前接手点
+
+01–03 号票已完成、复核、合并，本地模拟 CI 全序列六步全绿，工作树干净，HEAD 在 `rewrite/cli-agent`。
+
+**下一步：派 04 号票（run 目录与元数据）。**
+
+排序裁定：04 与 05 的前置都已满足，但**串行执行、04 先行**。理由是两者都要重写 `cli/run.py`（04 改结果产出契约，05 加第二个技能与 `skills` 命令），并行必冲突；且让 05 的新技能直接继承 04 定好的产出形状，比事后适配便宜。
+
+派 04 时必须抄进 prompt 的既有事实：`gmxa run rmsd --demo` 的六位回归锚点（见下方「执行期裁定」表）、结果目前只走 stdout 而 04 要引入 run 目录、`SkillResult.metrics` 现在是 `dict[str, Metric]` 且 `units` 是派生属性（不是第二个字典）、以及本文件「项目硬规则」相关的四条边界与守卫已在 CI 中生效。
+
 ## 指针
 
 | 内容 | 位置 |
@@ -25,7 +35,7 @@
 - 分支 `rewrite/cli-agent`，从**空历史**起的孤立分支
 - 远端 `origin` 指向老项目 `guoyihainan-sketch/gromacs_analysis`，其 `master` 与历史**原样保留，不得 force-push**
 - 本分支尚未推送
-- **待用户决策**：CI 的触发条件是 `push: branches: [master]` 与 `pull_request`。本项目在 `rewrite/cli-agent` 上开发，因此**推送本分支不会触发任何 CI**，只有开 PR 才会跑。分支策略（是否让本分支成为新主干、是否改名）属于用户决策，28 与 30 号票会再碰到，届时需同步修正触发条件
+- CI 触发条件已含 `rewrite/cli-agent`（用户裁定，`master` 保留旧项目）。**若本分支改名或升为主干，必须同步改 `.github/workflows/ci.yml` 的 `on.push.branches`**，否则推送静默不跑 CI。28 与 30 号票会再碰到
 
 ## 票据状态
 
