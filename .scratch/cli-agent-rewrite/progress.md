@@ -117,7 +117,7 @@
 | 07 | 配置分层与 config show | **landed, 待批量复核** | 隔离分支 `8c6e8a0` + 合并 `6522924` |
 | 08 | DAG 编排与跨任务并行 | **wip** | `best-of-n-runner` 已派出，隔离分支 `ticket/08-dag-orchestration` |
 | 09 | 单位契约与 PBC 检查 | **landed, 待批量复核** | 隔离分支 `4e9d579` + 合并 `04e78b7` |
-| 10 | GROMACS 后端与索引组解析 | todo | |
+| 10 | GROMACS 后端与索引组解析 | **wip（用户手动派出）** | 前置 05+09 已满足；派票 prompt 已交给用户在独立会话/worktree 里跑，分支约定为 `ticket/10-gmx-backend`。**编排者不要重复派这张票**，等分支出现后按常规流程独立验证再合并 |
 | 11 | 后端优雅降级 | todo | |
 | 12 | 氢键 | **wip** | `best-of-n-runner` 已派出，隔离分支 `ticket/12-hbond-skill` |
 | 13 | 回旋半径（自实现可并行类） | **wip** | `best-of-n-runner` 已派出，隔离分支 `ticket/13-gyrate-skill` |
