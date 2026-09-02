@@ -122,6 +122,10 @@ class Skill(ABC, Generic[ParamsT]):
     Params: ClassVar[type[BaseModel]]
     version: ClassVar[str] = "1"
     required_capabilities: ClassVar[frozenset[Capability]] = frozenset()
+    # Frame-level parallel execution (ticket 08/16) is opt-out per skill.
+    # Undeclared skills keep the default True so existing capabilities are
+    # unchanged when the orchestrator learns to request parallel runs.
+    supports_frame_parallel: ClassVar[bool] = True
 
     def describe_inputs(self, params: ParamsT, *, strict_hash: bool = False) -> list[InputFile]:
         """Resolved input identity for the step fingerprint, without computing.
