@@ -32,6 +32,7 @@ from gmx_agent.core.capability import Capability
 class SkillStatus(StrEnum):
     OK = "ok"
     FAILED = "failed"
+    SKIPPED = "skipped"
 
 
 class MetricKind(StrEnum):
@@ -79,6 +80,7 @@ class SkillContext:
     trace_id: str
     run_dir: Path
     artifacts: ArtifactStore
+    strict_hash: bool = False
 
 
 @dataclass
@@ -115,6 +117,15 @@ class Skill(ABC, Generic[ParamsT]):
     Params: ClassVar[type[BaseModel]]
     version: ClassVar[str] = "1"
     required_capabilities: ClassVar[frozenset[Capability]] = frozenset()
+
+    def describe_inputs(self, params: ParamsT, *, strict_hash: bool = False) -> list[InputFile]:
+        """Resolved input identity for the step fingerprint, without computing.
+
+        Default is empty: a skill that has not resolved files yet contributes
+        no input identity. Concrete skills override this so the CLI can hash
+        a step before deciding whether to skip it.
+        """
+        return []
 
     @abstractmethod
     def run(self, ctx: SkillContext, params: ParamsT) -> SkillResult: ...

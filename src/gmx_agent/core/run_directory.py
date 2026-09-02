@@ -34,9 +34,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, InputFile
+from gmx_agent.core.errors import UserInputError
 
 _TIMESTAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 _TRACE_ID_SHORT_CODE_LENGTH = 8
@@ -68,11 +70,14 @@ def create_run_directory(root: Path, trace_id: str) -> tuple[Path, str]:
 
 
 def _input_file_to_json(input_file: InputFile) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "path": str(input_file.path),
         "size_bytes": input_file.size_bytes,
         "mtime_ns": input_file.mtime_ns,
     }
+    if input_file.content_sha256 is not None:
+        payload["content_sha256"] = input_file.content_sha256
+    return payload
 
 
 def write_manifest(
@@ -120,6 +125,11 @@ class TraceStep:
     # `warnings`: ticket 19 renders warnings as their own report section, and
     # conflating an error with a warning would corrupt it.
     error: dict[str, str] | None = None
+    # Step fingerprint for cache invalidation (FR-ART-3). Not Artifact.fingerprint.
+    fingerprint: str = ""
+    # Serialized SkillResult.metrics so --resume can reprint a skipped step
+    # without re-entering the skill.
+    metrics: dict[str, dict[str, object]] | None = None
 
 
 def _artifact_to_json(artifact: Artifact) -> dict[str, object]:
@@ -143,17 +153,106 @@ def _trace_step_to_json(step: TraceStep) -> dict[str, object]:
         "warnings": list(step.warnings),
         "artifacts": [_artifact_to_json(a) for a in step.artifacts],
         "error": dict(step.error) if step.error is not None else None,
+        "fingerprint": step.fingerprint,
+        "metrics": step.metrics,
     }
 
 
-def write_trace(run_dir: Path, *, trace_id: str, steps: Sequence[TraceStep]) -> Path:
+def write_trace(
+    run_dir: Path,
+    *,
+    trace_id: str,
+    steps: Sequence[TraceStep],
+    resumed_from: str | None = None,
+) -> Path:
     payload = {
         "trace_id": trace_id,
+        "resumed_from": resumed_from,
         "steps": [_trace_step_to_json(step) for step in steps],
     }
     path = run_dir / TRACE_FILENAME
     path.write_text(json.dumps(payload, indent=2))
     return path
+
+
+def _artifact_from_json(raw: dict[str, Any]) -> Artifact:
+    return Artifact(
+        kind=str(raw["kind"]),
+        path=Path(str(raw["path"])),
+        producer=str(raw["producer"]),
+        units=raw["units"] if raw.get("units") is None else str(raw["units"]),
+        meta=dict(raw.get("meta") or {}),
+        fingerprint=str(raw["fingerprint"]),
+    )
+
+
+def _trace_step_from_json(raw: dict[str, Any]) -> TraceStep:
+    artifacts = [_artifact_from_json(a) for a in raw.get("artifacts") or []]
+    error = raw.get("error")
+    metrics = raw.get("metrics")
+    return TraceStep(
+        skill=str(raw["skill"]),
+        status=str(raw["status"]),
+        backend=str(raw["backend"]),
+        duration_s=float(raw["duration_s"]),
+        cache_hit=bool(raw["cache_hit"]),
+        warnings=list(raw.get("warnings") or []),
+        artifacts=artifacts,
+        error=dict(error) if error is not None else None,
+        fingerprint=str(raw.get("fingerprint") or ""),
+        metrics=dict(metrics) if metrics is not None else None,
+    )
+
+
+@dataclass(frozen=True)
+class TraceRecord:
+    trace_id: str
+    steps: list[TraceStep]
+    resumed_from: str | None = None
+
+
+def read_trace(run_dir: Path) -> TraceRecord:
+    path = run_dir / TRACE_FILENAME
+    if not path.is_file():
+        raise UserInputError(
+            f"--resume directory has no {TRACE_FILENAME}: {run_dir}. "
+            "Pass a run directory produced by a previous `gmxa run`."
+        )
+    data = json.loads(path.read_text())
+    resumed_from = data.get("resumed_from")
+    return TraceRecord(
+        trace_id=str(data["trace_id"]),
+        steps=[_trace_step_from_json(step) for step in data.get("steps") or []],
+        resumed_from=str(resumed_from) if resumed_from is not None else None,
+    )
+
+
+@dataclass(frozen=True)
+class ManifestRecord:
+    trace_id: str
+    created_at: str
+
+
+def read_manifest(run_dir: Path) -> ManifestRecord:
+    path = run_dir / MANIFEST_FILENAME
+    if not path.is_file():
+        raise UserInputError(
+            f"--resume directory has no {MANIFEST_FILENAME}: {run_dir}. "
+            "Pass a run directory produced by a previous `gmxa run`."
+        )
+    data = json.loads(path.read_text())
+    return ManifestRecord(trace_id=str(data["trace_id"]), created_at=str(data["created_at"]))
+
+
+def resolve_resume_directory(resume: Path) -> Path:
+    """The existing run directory to continue in -- never create a second one."""
+    run_dir = resume.expanduser().resolve()
+    if not run_dir.is_dir():
+        raise UserInputError(
+            f"--resume path is not an existing directory: {resume}. "
+            "Pass a run directory produced by a previous `gmxa run`."
+        )
+    return run_dir
 
 
 def write_report_placeholder(run_dir: Path, *, trace_id: str) -> Path:
@@ -172,8 +271,13 @@ __all__ = [
     "PLAN_FILENAME",
     "REPORT_FILENAME",
     "TRACE_FILENAME",
+    "ManifestRecord",
+    "TraceRecord",
     "TraceStep",
     "create_run_directory",
+    "read_manifest",
+    "read_trace",
+    "resolve_resume_directory",
     "write_manifest",
     "write_plan",
     "write_report_placeholder",

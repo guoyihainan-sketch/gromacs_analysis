@@ -39,8 +39,12 @@ class Artifact:
 
 @dataclass(frozen=True)
 class InputFile:
-    """Identity of a resolved input file, for the manifest's input snapshot.
+    """Identity of a resolved input file, for the manifest's input snapshot
+    and for the step fingerprint's "input file identity" (FR-ART-3).
 
+    Default identity is the `(path, size_bytes, mtime_ns)` triple.
+    `--strict-hash` fills `content_sha256` on the same type so both modes
+    agree on what "the same input" means -- they do not use a parallel type.
     `path` is absolute: the manifest must let a user locate exactly which
     file on disk a run consumed, regardless of the cwd it was invoked from.
     """
@@ -48,11 +52,19 @@ class InputFile:
     path: Path
     size_bytes: int
     mtime_ns: int
+    content_sha256: str | None = None
 
 
-def describe_input_file(path: Path) -> InputFile:
-    stat = path.stat()
-    return InputFile(path=path.resolve(), size_bytes=stat.st_size, mtime_ns=stat.st_mtime_ns)
+def describe_input_file(path: Path, *, strict_hash: bool = False) -> InputFile:
+    resolved = path.resolve()
+    stat = resolved.stat()
+    content_sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest() if strict_hash else None
+    return InputFile(
+        path=resolved,
+        size_bytes=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+        content_sha256=content_sha256,
+    )
 
 
 class ArtifactStore:
