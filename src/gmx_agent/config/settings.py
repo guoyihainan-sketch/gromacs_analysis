@@ -115,6 +115,14 @@ class Settings(BaseSettings):
             "Default: 'api/tags'."
         ),
     )
+    lang: str = Field(
+        default="auto",
+        description=(
+            "UI language for user-facing CLI strings: 'en', 'zh', or 'auto' (follow the "
+            "system locale, falling back to English if it cannot be determined). "
+            "Default: 'auto'. Override via GMXA_LANG or the 'lang' key in gmxa.toml."
+        ),
+    )
 
 
 @dataclass(frozen=True)
