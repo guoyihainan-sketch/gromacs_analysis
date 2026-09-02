@@ -11,7 +11,7 @@
 3. 按下方「执行协议」派子 agent。
 4. 每张票收尾后更新本文件的状态表与裁定记录，并提交。
 
-### 当前接手点
+### 当前接手点（2026-09-02 首次交接时的状态，供历史参照）
 
 01–04 号票已完成并复核，编排者在主树独立重跑 CI 全序列六步全绿（61 passed，覆盖率 97.73%），工作树干净，HEAD 在 `rewrite/cli-agent`（`0b03d3c`）。
 
@@ -24,6 +24,43 @@
 排序裁定：04 与 05 的前置都已满足，但**串行执行、04 先行**。理由是两者都要重写 `cli/run.py`（04 改结果产出契约，05 加第二个技能与 `skills` 命令），并行必冲突；且让 05 的新技能直接继承 04 定好的产出形状，比事后适配便宜。
 
 派 04 时必须抄进 prompt 的既有事实：`gmxa run rmsd --demo` 的六位回归锚点（见下方「执行期裁定」表）、结果目前只走 stdout 而 04 要引入 run 目录、`SkillResult.metrics` 现在是 `dict[str, Metric]` 且 `units` 是派生属性（不是第二个字典）、以及本文件「项目硬规则」相关的四条边界与守卫已在 CI 中生效。
+
+### 当前接手点（2026-09-02 13:47 更新，代码为准）
+
+01–09、21 号票均已落地并合并到 `rewrite/cli-agent` 主线；05 号票尚未经复核（进入下一批批量复核，见「执行模式变更」）。合并树上独立重跑 CI 全六步全绿。
+
+**下一步：派 08 号票（DAG 编排与跨任务并行）**——前置 05+06 已落地，是六层串行链的关键一环。08 落地后即可铺 12/13/14（09 已落地，三张并行）与 20（07+06 都已落地，不再阻塞）。同时正在跑一轮集成修复处理合并暴露的两处语义冲突（见下）。
+
+## 执行模式变更（用户裁定，2026-09-02 13:47，与上文「执行协议」冲突处以本段为准）
+
+- **实现**：切片用 `composer-2.5-fast`（此前用过 `cursor-grok-4.6-medium-fast`，两者都可，不再固定用 `claude-sonnet-5-thinking-medium`）。
+- **复核**：不再逐票复核，改为**每约 10 张票一次 `claude-opus-5-thinking-medium` 批量复核**，对齐已标注的算法密集检查点（08、10、15、16、23）。第一批批量复核覆盖 01–09（含 21），待 08 落地后一并进行。
+- **并行开发**：用 `best-of-n-runner` 子 agent 类型，每个切片一个**隔离 git worktree** 与独立分支。同一工作树内仍然绝对不得并行两个实现 agent。
+- 每份派票 prompt 必须写死**文件所有权**，并写明「若不碰他人文件就做不完，停下来报告，不要偷偷改」。
+- 目标：30+ 切片数小时内完成，但串行深度（05→08→15→18→19→26 与 09→14→15、16→27→29→30→31，约 6–7 层）决定墙钟下限；铺满每层宽度，不假装能突破依赖图。
+
+## 05/06/07/09/21 落地与合并记录（2026-09-02）
+
+交接时的状态：05 commit A 已在主线（`e005822`），commit B（rmsf 本体）staged 未提交；06/07/09/21 分别躺在隔离 worktree 的未合并分支上，均自报全绿但未经编排者独立验证。
+
+- **05 commit B**：staged 的六个文件（`skills/rmsf/{SKILL.md,__init__.py,skill.py}` + 三个测试文件）经编排者审查后判定完整、高质量，符合「零框架文件改动」的验收项（diff 只含新文件）。RMSF 回归锚点由编排者独立用 MDAnalysis 直算复现，与暂存代码报出的数值逐位吻合，见下方「执行期裁定」表新增行。本地 CI 六步全绿（104 passed，97.43%）后提交为 `31588b6`。
+- **合并顺序 07 → 06 → 09 → 21**，每次合并后在合并树上独立重跑 CI 全六步：
+  - 07（`6522924`）：`cli/main.py`、`tests/unit/test_cli.py` 两处文本冲突（都是新增子命令/参数化列表，各自补全即可），CI 全绿（113 passed，97.15%）
+  - 06（`6e036d9`）：git 自动完成 `skills/rmsd.py` → `skills/rmsd/skill.py` 的重命名合并，无冲突标记，人工确认没有静默丢改动（见下）
+  - 09（`04e78b7`）：`backends/base.py`、`backends/mdanalysis_backend.py` 两处文本冲突（都是新增方法 `check_pbc`，各自补全即可），CI 全绿（148 passed，96.65%）
+  - 21（`e88cb5c`）：`tests/unit/test_cli.py` 一处文本冲突（参数化列表因 `chat` 从占位变真实命令而变化），CI 全绿（159 passed，95.73%）
+- 合并后独立验证 RMSD 回归锚点：`uv run gmxa run rmsd --demo` 原样打印 `mean 0.437884 nm / max 0.683341 nm / min 0.000000 nm / std 0.203347 nm / 98 frames / converged: no`，未变。
+- 清理：`boundary-guard-a1b2c3d4` worktree（指向早已合并的 ticket-02）已用 `git worktree remove --force` 清掉，同名分支已删除。
+
+### 本轮合并暴露的语义冲突（派票前已预判，合并后逐条核验）
+
+| 冲突 | 核验结论 | 处置 |
+|---|---|---|
+| 06 给 `Skill` 契约加 `describe_inputs()`，05 的 `RmsfSkill` 看不见 | **确认命中**：`RmsfSkill` 未覆盖该方法，继承基类空实现，步骤指纹永远不含 rmsf 的输入文件身份 | 已派专门的集成修复轮 agent 处理，不在合并提交里顺手改 |
+| 09 要把埃→纳米换算收成单一 seam，`compute_rmsf` 内联换算 | **确认命中**：`compute_rmsf` 仍是 `float(value_angstrom) / ANGSTROM_PER_NM` 内联除法，未走 `core.units.angstrom_to_nm()`。09 的单位契约测试运行时遍历了 `compute_*` 方法而非枚举 rmsd，只是它只断言量级（< 5.0），数值恰好没暴露这个问题 | 同上，已派修复轮，数值不变（等价换算） |
+| 05 把 `skills/rmsd.py` 移成 `skills/rmsd/skill.py`，06/09 都在旧路径改过这个文件 | **确认无损**：合并后的 `skills/rmsd/skill.py` 同时含 06 的 `describe_inputs()` 与 09 的 `check_pbc` 调用/`pbc_warnings` 注入 | 无需处置，记录在案 |
+
+集成修复轮 agent 的回报（commit SHA、修复代码原文、独立验证结论）待补——**下一个接手会话若看到这一段仍是「待补」，先查 `git log` 确认该 commit 是否已存在，账本可能落后于代码**。
 
 ## 指针
 
@@ -51,11 +88,11 @@
 | 02 | 边界守卫 CI | **done** | `342ad68` + 修复轮 `a3307cc`，已合并（`4c6d3a5`）+ 合并后修复 `9b850fe` |
 | 03 | 示踪弹 `run rmsd --demo` | **done** | `66fbb99` + 修复轮 `61ac53b` + 补修 `78b2bb3`。两轴复核 10 项发现全部落地 |
 | 04 | run 目录与元数据 | **done** | `36108e5` + 修复轮 `171cfba` + 收尾 `0b03d3c`。单轴 Spec 复核 2 项 must-fix、3 项 should-fix 全部落地 |
-| 05 | 可插拔性实证（rmsf + skills 命令） | **wip** | 实现 agent 已派出 |
-| 06 | 缓存与断点续跑 | todo | |
-| 07 | 配置分层与 config show | todo | |
-| 08 | DAG 编排与跨任务并行 | todo | |
-| 09 | 单位契约与 PBC 检查 | todo | |
+| 05 | 可插拔性实证（rmsf + skills 命令） | **landed, 待批量复核** | commit A `e005822` + commit B `31588b6` |
+| 06 | 缓存与断点续跑 | **landed, 待批量复核** | 隔离分支 `c4b9cdd` + 合并 `6e036d9` |
+| 07 | 配置分层与 config show | **landed, 待批量复核** | 隔离分支 `8c6e8a0` + 合并 `6522924` |
+| 08 | DAG 编排与跨任务并行 | todo | 下一张待派，前置 05+06 已满足 |
+| 09 | 单位契约与 PBC 检查 | **landed, 待批量复核** | 隔离分支 `4e9d579` + 合并 `04e78b7` |
 | 10 | GROMACS 后端与索引组解析 | todo | |
 | 11 | 后端优雅降级 | todo | |
 | 12 | 氢键 | todo | |
@@ -67,7 +104,7 @@
 | 18 | 图表与三件产物 | todo | |
 | 19 | 汇总报告 | todo | |
 | 20 | 终端富文本与中英切换 | todo | |
-| 21 | 模型可选性与服务探测 | todo | |
+| 21 | 模型可选性与服务探测 | **landed, 待批量复核** | 隔离分支 `f943ad3`（基于 07 的 `8c6e8a0`）+ 合并 `e88cb5c` |
 | 22 | 计划文件通道与 dry-run | todo | |
 | 23 | 自然语言规划与闭环自校正 | todo | |
 | 24 | 会话状态与对话 | todo | |
@@ -133,6 +170,10 @@
 | 不动 `classify()` 的 `OSError` 映射 | 复核指出 run 目录名冲突会抛 `FileExistsError`，经 `classify()` 变成 `BackendError`（「后端失败」）——语义上应是 `InternalError`。但秒级时间戳加 8 位 trace 码使其基本不可达，改动会波及 03 号票的错误分类契约，**不动，仅记录** |
 | 不用裸 `assert` 做类型收窄 | 修复轮曾用三个 `assert x is not None` 收窄失败路径的三个 `Optional` 局部变量。`core/skill.py` 的 docstring 明文拒绝这种写法（`python -O` 会剥掉 `assert`）。虽非活 bug，但会被下一个读 `run.py` 的 agent 照抄，故改为单个私有 frozen dataclass `_StartedRun` 一次性赋值、一次 `is not None` 收窄全部字段（`0b03d3c`）。**src 下现在零 `assert`** |
 | 示踪弹基准数值（回归锚点） | 03 号票用 MDAnalysis 自带 AdK 轨迹（PSF/DCD，98 帧），默认选择 `protein and name CA`。编排者独立用 MDAnalysis 直算复现全部六位小数：mean 0.437884 nm、max 0.683341 nm、min 0.0、std 0.203347、98 帧，且 `converged: no`。**埃→纳米换算已验证**。后续任何票据若改动 RMSD 路径，这组数字必须不变。**`converged` 的布尔值也是锚点的一部分**：现有 CLI 测试只断言 `converged` 字样出现、不断言取值，派 04 时编排者把它误记为 `yes`，已按实测更正为 `no`（`_is_converged` 用后半段的变异系数判据，阈值 0.1） |
+| RMSF 回归锚点（05 号票，已钉死） | 同一条 AdK 轨迹（PSF/DCD），`protein and name CA` 选择（214 个残基，一残基一原子）。编排者独立用 `MDAnalysis.analysis.rms.RMSF` 直算复现：`n_residues=214`、`rmsf_mean=0.198534 nm`、`rmsf_max=0.555320 nm`、`rmsf_min=0.048781 nm`、`rmsf_std=0.125598 nm`；`find_flexible_regions`（75 分位阈值，`>=` 判据）复现出 `flexible_regions=[(33,59),(124,133),(140,157)]`，与暂存代码里的单测断言逐位吻合。后续任何票据若改动 RMSF 路径或 `find_flexible_regions` 的判据，这组数字必须不变 |
+| 07 号票偏离 PRD：用户配置目录 | PRD 写的是 `~/.config/gmxa/`，07 号票实现的是 `~/.gmx-agent/gmxa.toml`。**已裁定接受**：日志文件默认值已确立在 `~/.gmx-agent/`（03/04 号票落地时的既成事实），用户状态集中一个点目录比分散到 `~/.config/` 更好，不要求 07 改回去追平 PRD |
+| 06 号票扩展的磁盘契约 | `trace.json` 的每个 `step` 新增 `fingerprint`（**步骤指纹**，≠ `Artifact.fingerprint`）与 `metrics`（让 `--resume` 跳过时仍能重新打印结果而不重跑技能，副作用是 19 号票的报告可与 `trace.json` 交叉核对数值，正好对上它那条验收项）；run 级新增 `resumed_from`。步骤指纹 = `sha256(json.dumps(sort_keys=True, separators紧凑) of {backend, hash_mode, inputs[], params, skill_version})`；`--strict-hash` 把 `hash_mode` 置为 `content` 并用 `InputFile.content_sha256`（`InputFile` 上的变体字段，不是平行的新类型），`hash_mode` 本身也进哈希载荷，从而两种模式的指纹必然不同。06 还加了 `SkillStatus.SKIPPED`、`Skill.describe_inputs()`、`SkillContext.strict_hash`。详见 `src/gmx_agent/core/fingerprint.py` 与 `core/run_directory.py` |
+| 05 号票新增的模块 | `core/manifest.py`（SKILL.md YAML frontmatter 解析 + 清单/类属性一致性校验）、`skills/discovery.py`（两条发现通道：包内目录扫描 + 第三方 entry_points）、`cli/skills.py`（`skills list`/`show`）；`pyyaml` 进了运行时依赖 |
 
 ## 04 号票派票裁定
 
@@ -158,8 +199,9 @@
 <GMXA_RUN_ROOT|runs>/<YYYYmmddTHHMMSSZ>-<trace_id[:8]>/
 ├── manifest.json   {trace_id, tool_version, created_at, config, inputs[]}
 ├── plan.json       {trace_id, steps: [{skill}]}
-├── trace.json      {trace_id, steps: [{skill, status, backend, duration_s,
-│                    cache_hit, warnings[], artifacts[], error}]}
+├── trace.json      {trace_id, resumed_from, steps: [{skill, status, backend,
+│                    duration_s, cache_hit, warnings[], artifacts[], error,
+│                    fingerprint, metrics}]}   # fingerprint/metrics/resumed_from: 06 号票新增，见「06 号票扩展的磁盘契约」
 ├── report.md       占位，19 号票替换正文
 └── artifacts/<skill>/...        # 失败的 run 没有这个目录
 ```

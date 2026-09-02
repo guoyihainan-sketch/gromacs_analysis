@@ -71,7 +71,7 @@ class MDAnalysisBackend(Backend):
         # correct for a selection with several atoms per residue too.
         per_residue: dict[int, list[float]] = {}
         for resid, value_angstrom in zip(atomgroup.resids, analysis.results.rmsf, strict=True):
-            per_residue.setdefault(int(resid), []).append(float(value_angstrom) / ANGSTROM_PER_NM)
+            per_residue.setdefault(int(resid), []).append(angstrom_to_nm(float(value_angstrom)))
         ordered_resids = sorted(per_residue)
         rmsf_nm = [statistics.fmean(per_residue[resid]) for resid in ordered_resids]
         return RmsfBackendResult(resids=ordered_resids, rmsf_nm=rmsf_nm)

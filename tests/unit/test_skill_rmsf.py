@@ -23,6 +23,7 @@ from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.fingerprint import compute_step_fingerprint
 from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.rmsf import RmsfParams, RmsfSkill
 
@@ -107,3 +108,49 @@ def test_demo_without_trajectory_or_topology_and_without_demo_flag_is_user_error
 ) -> None:
     with pytest.raises(UserInputError):
         RmsfSkill().run(ctx, RmsfParams())
+
+
+def test_describe_inputs_differs_between_demo_and_distinct_real_files(
+    ctx: SkillContext, tmp_path: Path
+) -> None:
+    # Regression for the 06/05 merge conflict: RmsfSkill inherited Skill's
+    # empty describe_inputs() default, so the step fingerprint never varied
+    # with the actual input files -- a swapped trajectory would silently hit
+    # a stale cache entry under --resume. This proves the seam is now wired.
+    demo_inputs = RmsfSkill().describe_inputs(RmsfParams(demo=True))
+
+    trajectory = tmp_path / "traj.dcd"
+    topology = tmp_path / "topo.psf"
+    trajectory.write_bytes(b"trajectory-bytes")
+    topology.write_bytes(b"topology-bytes")
+    real_inputs = RmsfSkill().describe_inputs(RmsfParams(trajectory=trajectory, topology=topology))
+
+    assert demo_inputs != real_inputs
+    assert {f.path for f in real_inputs} == {trajectory.resolve(), topology.resolve()}
+
+
+def test_fingerprint_changes_when_rmsf_trajectory_file_changes(tmp_path: Path) -> None:
+    topology = tmp_path / "topo.psf"
+    topology.write_bytes(b"topology-bytes")
+    trajectory_a = tmp_path / "traj_a.dcd"
+    trajectory_a.write_bytes(b"aaa")
+    trajectory_b = tmp_path / "traj_b.dcd"
+    trajectory_b.write_bytes(b"bbb")
+
+    params_a = RmsfParams(trajectory=trajectory_a, topology=topology)
+    params_b = RmsfParams(trajectory=trajectory_b, topology=topology)
+
+    fingerprint_a = compute_step_fingerprint(
+        input_files=RmsfSkill().describe_inputs(params_a),
+        params=params_a,
+        skill_version=RmsfSkill.version,
+        backend_name="mdanalysis",
+    )
+    fingerprint_b = compute_step_fingerprint(
+        input_files=RmsfSkill().describe_inputs(params_b),
+        params=params_b,
+        skill_version=RmsfSkill.version,
+        backend_name="mdanalysis",
+    )
+
+    assert fingerprint_a != fingerprint_b

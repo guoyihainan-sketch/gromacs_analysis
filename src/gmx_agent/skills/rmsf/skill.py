@@ -18,7 +18,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from gmx_agent.core.artifact import describe_input_file, write_json_artifact
+from gmx_agent.core.artifact import InputFile, describe_input_file, write_json_artifact
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
@@ -133,6 +133,16 @@ def _resolve_demo_files() -> tuple[Path, Path]:
     return Path(PSF), Path(DCD)
 
 
+def _resolve_input_paths(params: RmsfParams) -> tuple[Path, Path]:
+    if params.demo:
+        return _resolve_demo_files()
+    if params.trajectory is None or params.topology is None:
+        raise UserInputError("Both --trajectory and --topology are required unless --demo is set.")
+    topology, trajectory = params.topology, params.trajectory
+    _require_existing_trajectory_files(topology, trajectory)
+    return topology, trajectory
+
+
 @register
 class RmsfSkill(Skill[RmsfParams]):
     name = "rmsf"
@@ -147,18 +157,16 @@ class RmsfSkill(Skill[RmsfParams]):
     Params = RmsfParams
     required_capabilities = frozenset({Capability.RMSF})
 
+    def describe_inputs(self, params: RmsfParams, *, strict_hash: bool = False) -> list[InputFile]:
+        topology, trajectory = _resolve_input_paths(params)
+        return [
+            describe_input_file(topology, strict_hash=strict_hash),
+            describe_input_file(trajectory, strict_hash=strict_hash),
+        ]
+
     def run(self, ctx: SkillContext, params: RmsfParams) -> SkillResult:
         start = time.monotonic()
-
-        if params.demo:
-            topology, trajectory = _resolve_demo_files()
-        else:
-            if params.trajectory is None or params.topology is None:
-                raise UserInputError(
-                    "Both --trajectory and --topology are required unless --demo is set."
-                )
-            topology, trajectory = params.topology, params.trajectory
-            _require_existing_trajectory_files(topology, trajectory)
+        topology, trajectory = _resolve_input_paths(params)
 
         backend_result = ctx.backend.compute_rmsf(
             topology=topology, trajectory=trajectory, selection=params.selection
@@ -187,7 +195,7 @@ class RmsfSkill(Skill[RmsfParams]):
         )
         ctx.artifacts.add(artifact)
 
-        input_files = [describe_input_file(topology), describe_input_file(trajectory)]
+        input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
 
         metrics = {
             "rmsf_mean": Metric(statistics.fmean(rmsf_nm), unit="nm"),
