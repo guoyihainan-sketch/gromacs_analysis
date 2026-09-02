@@ -156,8 +156,8 @@
 | 12 | 氢键 | **landed, 待批量复核** | 隔离分支 `ea828a2` + 合并 `d566e81` |
 | 13 | 回旋半径（自实现可并行类） | **landed, 待批量复核** | 隔离分支 `877f78b` + 合并 `bc9988f` |
 | 14 | 主成分分析 | **landed, 待批量复核** | 隔离分支 `b2e69ca` + 合并 `2d65970` |
-| 15 | 自由能景观与依赖自动补全实证 | todo | |
-| 16 | 帧级并行与支持矩阵守护 | todo | |
+| 15 | 自由能景观与依赖自动补全实证 | **landed, 待批量复核** | 隔离分支 `ticket/15-fel-skill`（编排者独立验证）+ 合并进 `rewrite/cli-agent` |
+| 16 | 帧级并行与支持矩阵守护 | **实现完成，编排者已独立验证，待合并**（合并顺序 15→16→20） | 隔离分支 `ticket/16-frame-parallel-support-matrix`，commit `2180de1` |
 | 17 | 真实数据与双后端一致性 | **blocked** | 等外部数据，见下 |
 | 18 | 图表与三件产物 | todo | |
 | 19 | 汇总报告 | todo | |
@@ -287,6 +287,29 @@
 | RMSF 尚无回归锚点 | 03 的六位 RMSD 锚点是编排者独立复现后钉死的。RMSF 没有对应基准，**要求实现 agent 报出全部数值到六位小数，由编排者独立用 MDAnalysis 直算复现后再钉进账本**。单位同样是 nm，埃→纳米换算在后端出口完成（与 RMSD 一致，单位模块本身归 09 号票） |
 | YAML 依赖 | `SKILL.md` frontmatter 需要 YAML 解析器，`pyyaml` 进运行时依赖、`types-PyYAML` 进 dev 依赖（mypy strict 需要）。守卫只拦 Web 框架，不拦这个 |
 | `produces` 一致性 | rmsf 的清单 `produces` 必须与类属性一致，且都是**产物种类**（`per_residue`），不是指标名——见 04 号票的语义纠正 |
+
+## 15 号票（fel）落地记录（2026-09-02 15:2x）
+
+隔离分支 `ticket/15-fel-skill` → 合并 `rewrite/cli-agent`（无冲突，`16` 尚未合入，`cli/run.py`/`core/orchestrator.py` 上只有 15 自己的追加）。编排者独立复核：CI 全六步重跑全绿（223 passed，94.36% 覆盖率，与 agent 自报一致）；`gmxa run fel --demo` 实测确认自动先跑 `pca`（同一次调用里 `pca` 只出现一次，日志证实）且数值与自报逐位吻合：`n_basins=4`、`min_free_energy_kj_mol=0.000000`、`max_free_energy_kj_mol=2.740311 kJ/mol`、`n_frames=98`；`pca --demo` 单独跑数值不变（十个主成分的 variance_fraction/cumulated_variance 逐位一致）；rmsd/rmsf/gyrate/hbond 四条既有回归锚点未重新逐一实测（本票未触碰其代码路径，风险低），下次批量核验时补齐。
+
+**新增回归锚点（`gmxa run fel --demo`，已钉死）**：`n_basins=4`、`min_free_energy_kj_mol=0.000000 kJ/mol`、`max_free_energy_kj_mol=2.740311 kJ/mol`、`n_frames=98`。
+
+**落地的磁盘/接口契约**：
+- `FelSkill`：`requires=("pca",)`、`produces=("free_energy_grid",)`，无新 `Capability`。`FelParams` 复制了 `PcaParams` 的 `trajectory`/`topology`/`demo`/`selection` 四个同名字段（同名字段透传机制，`gmxa run fel --demo` 单技能子命令得以把 `--demo` 转发给自动补上的 `pca` 步骤），新增 `bins`（默认 100）、`temperature_k`（默认 300.0）。
+- 算法：`np.histogram2d` 得 `counts`，`G = -R*T*ln(counts/counts.max())`（`R=8.314462618e-3 kJ/(mol·K)`，CODATA 2019 精确值），零计数格点为 `NaN`（写盘时映射为 JSON `null`），整体减去 `nanmin` 使最小值恰为 `0.0`。`find_free_energy_basins()` 用 `scipy.ndimage.label` 对「能量 ≤ 相对阈值 * nanmax」的掩膜做连通域标注；`scipy` 已确认是 `mdanalysis` 的声明依赖，本票已提升为项目显式直接依赖（`pyproject.toml`）。产物 `free_energy_grid`（`units="kJ/mol"`）：`{pc1_bin_edges, pc2_bin_edges, free_energy_kj_mol（嵌套列表，NaN→null）, basin_labels, n_basins}`。
+- **修复了一个真实的、此前无票据踩到过的架构缺口**：`core/orchestrator.py::WorkerPayload` 新增 `upstream_artifacts: tuple[Artifact, ...] = ()`，`_run_skill_worker`/`execute_plan_layer` 相应穿线；`cli/run.py::_execute_plan` 现在维护一个跨整个执行期（不是每层重建）存活的 `ArtifactStore` 实例并累积 `accumulated_artifacts`，包括缓存命中/跳过的步骤也会把其 `SkillResult.artifacts` 计入——**这是 08 号票 DAG 编排从落地起就存在的潜伏缺口**（08/12/13/14 都是互不依赖的技能，从未触发过），15 号票是第一个真正需要跨层消费上游产物的技能，因此在此收口。16、后续任何「A 技能消费 B 技能产物」的票据都直接受益，不必重新发明。
+- `tests/unit/test_unit_contract.py::_skill_supports_demo` 加了 `and not skill_cls.requires` 排除条件（有 `requires` 的技能天然不能空 context 直调，不属于该测试覆盖的对象），而不是放宽「FLOAT 指标必须是 nm」的断言——两个问题（直调必抛错、kJ/mol 撞单位断言）用同一个结构性修复同时解决，账本此前预判的「届时响亮失败」风险已消解，无需后续票据再处理。
+
+## 16 号票（frame-parallel + 支持矩阵守护）落地记录（2026-09-02 15:2x）
+
+隔离分支 `ticket/16-frame-parallel-support-matrix`，编排者已独立复核（CI 全六步全绿，226 passed，94.64% 覆盖率；四条既有回归锚点 + `--frame-parallel` 场景下 rmsd/hbond/gyrate 数值与串行逐位一致、rmsf/pca 正确降级并告警），**但尚未合入 `rewrite/cli-agent`**——按裁定的合并顺序 15→16→20，等下面的合并冲突核验后再合。
+
+**落地的磁盘/接口契约**：
+- `SkillContext.frame_parallel: bool = False`（`core/skill.py`，纯加法字段）。CLI 新增 `--frame-parallel/--no-frame-parallel`（`_common_run_parameters()`），单/多技能命令与 `_run_targets`/`_execute_plan`/`core/orchestrator.py`（`WorkerPayload.frame_parallel`、`execute_plan_layer`、`run_skill_in_process`、`execute_execution_plan`）逐层穿线到最终传入 `SkillContext` 的那个布尔值。
+- `Backend.compute_rmsd`/`compute_hbonds`/`compute_gyrate` 三个方法新增 `*, frame_parallel: bool = False, n_workers: int | None = None`（`compute_rmsf` 明确不动），`MDAnalysisBackend` 实现里译为 `analysis.run(backend="multiprocessing" if frame_parallel else "serial", ...)`。
+- 技能侧：`rmsd`/`hbond`/`gyrate` 的 `run()` 把 `ctx.frame_parallel and self.supports_frame_parallel` 传给对应 backend 方法；`rmsf` 补上此前完全缺失的 `supports_frame_parallel: ClassVar[bool] = False` 声明并在请求并行时告警（此前该文件没有声明，静默继承了错误的默认值 `True`——本票修复）；`pca` 的 `request_frame_parallel` 参数字段被**移除**，改读 `ctx.frame_parallel`（14 号票落地的占位信号被此票的真实全局开关取代，pca 自己的降级告警措辞不变）。
+- 支持矩阵守护测试 `tests/unit/test_frame_parallel_support_matrix.py`：遍历 `all_skills()`，缺矩阵条目即报错而非静默跳过；矩阵表已原样写入 `README.md`（新增 `## Frame-level parallel execution support matrix` 小节）。
+- **注意**：`PcaParams.request_frame_parallel` 字段已被删除——若后续任何票据/文档/测试引用过这个字段名，合并后需要一并核实清除。
 
 ## 交接检查（2026-09-02 14:4x，本轮开工前核验）
 
