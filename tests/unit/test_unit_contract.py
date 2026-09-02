@@ -30,7 +30,12 @@ def _demo_trajectory_files() -> tuple[Path, Path]:
 
 def _skill_supports_demo(skill_cls: type[Skill[BaseModel]]) -> bool:
     params_model = skill_cls.Params
-    return issubclass(params_model, BaseModel) and "demo" in params_model.model_fields
+    # Skills with upstream requires cannot run standalone with an empty ArtifactStore.
+    return (
+        issubclass(params_model, BaseModel)
+        and "demo" in params_model.model_fields
+        and not skill_cls.requires
+    )
 
 
 def _make_skill_context(tmp_path: Path) -> SkillContext:

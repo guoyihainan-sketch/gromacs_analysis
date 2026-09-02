@@ -29,7 +29,7 @@ from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.params import build_params_signature
 from gmx_agent.cli.run_group import RunSkillGroup
 from gmx_agent.cli.state import AppState
-from gmx_agent.core.artifact import ArtifactStore, InputFile
+from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import BackendError, classify
 from gmx_agent.core.fingerprint import (
@@ -293,8 +293,11 @@ def _execute_plan(
         step_count=max(len(layer) for layer in plan.layers),
         workers_override=workers,
     )
+    accumulated_artifacts: list[Artifact] = []
+    artifact_store = ArtifactStore()
 
     for layer in plan.layers:
+        layer_start = len(executions)
         to_run: list[str] = []
         for name in layer:
             deps = requires_by_skill.get(name, set())
@@ -322,14 +325,16 @@ def _execute_plan(
             )
             if previous_step is not None and _can_reuse(previous_step, fingerprint):
                 _logger.info("skipping skill '%s' (cache hit, fingerprint %s)", name, fingerprint)
-                executions.append(
-                    _cached_execution(
-                        name,
-                        previous_step=previous_step,
-                        input_files=input_files,
-                        fingerprint=fingerprint,
-                    )
+                cached = _cached_execution(
+                    name,
+                    previous_step=previous_step,
+                    input_files=input_files,
+                    fingerprint=fingerprint,
                 )
+                executions.append(cached)
+                if cached.result is not None:
+                    for artifact in cached.result.artifacts:
+                        artifact_store.add(artifact)
                 all_input_files.extend(input_files)
                 continue
 
@@ -349,6 +354,7 @@ def _execute_plan(
                 strict_hash=strict_hash,
                 max_workers=max_workers,
                 executor_factory=executor_factory,
+                upstream_artifacts=tuple(accumulated_artifacts),
             )
         else:
             skill_ctx = SkillContext(
@@ -356,7 +362,7 @@ def _execute_plan(
                 settings=state.settings,
                 trace_id=state.trace_id,
                 run_dir=started.run_dir,
-                artifacts=ArtifactStore(),
+                artifacts=artifact_store,
                 strict_hash=strict_hash,
             )
             layer_outcomes = []
@@ -381,6 +387,11 @@ def _execute_plan(
                 outcome.result is not None and outcome.result.status == SkillStatus.FAILED
             ):
                 failed.add(outcome.skill)
+
+        for execution in executions[layer_start:]:
+            if execution.blocked or execution.result is None:
+                continue
+            accumulated_artifacts.extend(execution.result.artifacts)
 
     return _RunOutcome(executions=executions, all_input_files=all_input_files)
 

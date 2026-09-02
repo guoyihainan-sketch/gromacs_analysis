@@ -8,6 +8,7 @@ dependencies = [
     "mdanalysis>=2.10.0",
     "pydantic-settings>=2.15.0",
     "pyyaml>=6.0",
+    "scipy>=1.5.0",
     "typer>=0.12",
 ]
 
