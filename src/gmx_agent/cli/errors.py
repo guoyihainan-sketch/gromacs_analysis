@@ -1,0 +1,40 @@
+"""Shared "report one line of prose plus a trace id, never a traceback" behaviour.
+
+Two call sites need this: the root callback in `cli/main.py` (where a failure
+can happen before logging is configured, or be `configure_logging` itself
+failing) and the per-skill command in `cli/run.py` (where logging is already
+up). Both must produce identical user-facing output, so the formatting lives
+here once instead of twice.
+"""
+
+from __future__ import annotations
+
+import logging
+import traceback
+
+import typer
+
+from gmx_agent.core.errors import classify
+
+
+def report_and_exit(
+    exc: BaseException,
+    *,
+    trace_id: str,
+    verbose: bool,
+    logger: logging.Logger | None = None,
+) -> None:
+    """Classify `exc`, print the one-line user-facing message, then exit(1).
+
+    `logger` is optional and must be omitted whenever logging may not be
+    configured yet (or may be exactly what failed) -- this function never
+    depends on it to produce correct user-facing output.
+    """
+    error = classify(exc)
+    if logger is not None:
+        logger.error("%s", error, exc_info=exc)
+    typer.echo(f"{error} (trace_id: {trace_id})", err=True)
+    if verbose:
+        typer.echo("", err=True)
+        traceback.print_exc()
+    raise typer.Exit(code=1)

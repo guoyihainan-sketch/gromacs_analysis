@@ -46,11 +46,3 @@ class Settings(BaseSettings):
             "'mdanalysis', the only backend that requires no external binaries."
         ),
     )
-    workers: int = Field(
-        default=1,
-        ge=1,
-        description=(
-            "Default worker count for future parallel step execution (ticket 08); "
-            "unused until then. Default: 1."
-        ),
-    )

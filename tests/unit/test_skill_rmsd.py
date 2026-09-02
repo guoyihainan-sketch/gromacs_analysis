@@ -50,13 +50,19 @@ def test_demo_run_reports_correct_units_and_hand_checked_values(ctx: SkillContex
     assert result.units["rmsd_min"] == "nm"
     assert result.units["rmsd_std"] == "nm"
 
-    assert result.metrics["n_frames"] == 98  # independent literal: fixed size of the fixture
-    assert result.metrics["rmsd_min"] == pytest.approx(0.0, abs=1e-4)  # frame vs. itself is 0
+    # independent literal: fixed size of the fixture
+    assert result.metrics["n_frames"].value == 98
+    assert result.metrics["n_frames"].render() == "98"
+
+    # frame vs. itself is 0 by definition
+    assert result.metrics["rmsd_min"].value == pytest.approx(0.0, abs=1e-4)
 
     # Hand-checked against an independent, direct MDAnalysis computation (not this module).
-    assert result.metrics["rmsd_mean"] == pytest.approx(0.43788399, abs=1e-4)
-    assert result.metrics["rmsd_max"] == pytest.approx(0.68334149, abs=1e-4)
-    assert result.metrics["rmsd_std"] == pytest.approx(0.20334734, abs=1e-4)
+    assert result.metrics["rmsd_mean"].value == pytest.approx(0.43788399, abs=1e-4)
+    assert result.metrics["rmsd_max"].value == pytest.approx(0.68334149, abs=1e-4)
+    assert result.metrics["rmsd_std"].value == pytest.approx(0.20334734, abs=1e-4)
+
+    assert result.metrics["converged"].render() == "no"
 
 
 def test_missing_trajectory_path_raises_actionable_user_input_error(

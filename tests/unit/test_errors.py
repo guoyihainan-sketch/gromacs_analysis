@@ -29,7 +29,7 @@ def test_bad_value_classifies_as_non_retriable_user_input_error() -> None:
 
 
 def test_os_error_classifies_as_retriable_backend_error() -> None:
-    error = classify(PermissionError("cannot read /data/traj.xtc"))
+    error = classify(PermissionError("cannot read traj.xtc"))
 
     assert isinstance(error, BackendError)
     assert error.retry_policy == RetryPolicy.RETRIABLE

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.errors import UserInputError
-from gmx_agent.core.skill import Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.skills.registry import register
 
 # Plateau heuristic for "has RMSD converged": compare the coefficient of
@@ -91,15 +91,14 @@ def _is_converged(rmsd_nm: list[float]) -> bool:
 
 
 @register
-class RmsdSkill(Skill):
+class RmsdSkill(Skill[RmsdParams]):
     name = "rmsd"
     description = "Root-mean-square deviation of a trajectory against its first frame."
-    produces = ("rmsd_mean", "rmsd_max", "rmsd_min", "rmsd_std", "n_frames", "rmsd_converged")
+    produces = ("rmsd_mean", "rmsd_max", "rmsd_min", "rmsd_std", "n_frames", "converged")
     Params = RmsdParams
     required_capabilities = frozenset({Capability.RMSD})
 
-    def run(self, ctx: SkillContext, params: BaseModel) -> SkillResult:
-        assert isinstance(params, RmsdParams)
+    def run(self, ctx: SkillContext, params: RmsdParams) -> SkillResult:
         start = time.monotonic()
 
         if params.demo:
@@ -119,27 +118,18 @@ class RmsdSkill(Skill):
         n_frames = len(rmsd_nm)
 
         metrics = {
-            "rmsd_mean": statistics.fmean(rmsd_nm),
-            "rmsd_max": max(rmsd_nm),
-            "rmsd_min": min(rmsd_nm),
-            "rmsd_std": statistics.pstdev(rmsd_nm) if n_frames > 1 else 0.0,
-            "n_frames": float(n_frames),
-            "rmsd_converged": 1.0 if _is_converged(rmsd_nm) else 0.0,
-        }
-        units = {
-            "rmsd_mean": "nm",
-            "rmsd_max": "nm",
-            "rmsd_min": "nm",
-            "rmsd_std": "nm",
-            "n_frames": "count",
-            "rmsd_converged": "bool",
+            "rmsd_mean": Metric(statistics.fmean(rmsd_nm), unit="nm"),
+            "rmsd_max": Metric(max(rmsd_nm), unit="nm"),
+            "rmsd_min": Metric(min(rmsd_nm), unit="nm"),
+            "rmsd_std": Metric(statistics.pstdev(rmsd_nm) if n_frames > 1 else 0.0, unit="nm"),
+            "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
+            "converged": Metric(1.0 if _is_converged(rmsd_nm) else 0.0, kind=MetricKind.BOOLEAN),
         }
 
         return SkillResult(
             skill=self.name,
             status=SkillStatus.OK,
             metrics=metrics,
-            units=units,
             warnings=[],
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,

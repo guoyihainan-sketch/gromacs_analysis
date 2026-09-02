@@ -1,5 +1,7 @@
 """CLI process-boundary seam for `gmxa run rmsd`, via Typer's CliRunner."""
 
+from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 
@@ -30,16 +32,18 @@ def test_run_help_lists_the_rmsd_subcommand() -> None:
     assert "rmsd" in result.stdout
 
 
-def test_run_rmsd_nonexistent_trajectory_path_gives_actionable_message_no_traceback() -> None:
+def test_run_rmsd_nonexistent_trajectory_path_gives_actionable_message_no_traceback(
+    tmp_path: Path,
+) -> None:
     result = runner.invoke(
         app,
         [
             "run",
             "rmsd",
             "--trajectory",
-            "/no/such/trajectory.xtc",
+            str(tmp_path / "missing.xtc"),
             "--topology",
-            "/no/such/topology.psf",
+            str(tmp_path / "missing.psf"),
         ],
     )
 
@@ -49,20 +53,57 @@ def test_run_rmsd_nonexistent_trajectory_path_gives_actionable_message_no_traceb
     assert "Traceback" not in result.output
 
 
-def test_run_rmsd_internal_error_shows_trace_id_and_no_traceback_unless_verbose() -> None:
-    # An unparsable MDAnalysis selection string surfaces as MDAnalysis.exceptions.SelectionError,
-    # which classify() has no special case for -- exactly the "internal error" scenario.
+def test_run_rmsd_bad_selection_syntax_is_actionable_user_error_with_trace_id() -> None:
+    # An unparsable MDAnalysis selection string surfaces as
+    # MDAnalysis.exceptions.SelectionError. The backend boundary
+    # (mdanalysis_backend.py) translates this to UserInputError -- a mistyped
+    # --selection is the user's fault, not a framework invariant violation --
+    # while classify() itself stays free of MDAnalysis-specific knowledge.
     bad_selection = "totally not valid @@@ syntax((("
 
     result = runner.invoke(app, ["run", "rmsd", "--demo", "--selection", bad_selection])
 
     assert result.exit_code != 0
     assert "trace_id" in result.output
+    assert "--selection" in result.output  # actionable: tells the user what to fix
     assert "Traceback" not in result.output
 
-    verbose_result = runner.invoke(
+
+def test_run_rmsd_shows_traceback_only_with_verbose_before_the_subcommand() -> None:
+    bad_selection = "totally not valid @@@ syntax((("
+
+    result = runner.invoke(
         app, ["--verbose", "run", "rmsd", "--demo", "--selection", bad_selection]
     )
 
-    assert verbose_result.exit_code != 0
-    assert "Traceback" in verbose_result.output
+    assert result.exit_code != 0
+    assert "Traceback" in result.output
+
+
+def test_run_rmsd_shows_traceback_only_with_verbose_after_the_subcommand() -> None:
+    # --verbose must also work where a user naturally re-types it: appended
+    # to the failing command they just ran, not just before `run`.
+    bad_selection = "totally not valid @@@ syntax((("
+
+    result = runner.invoke(
+        app, ["run", "rmsd", "--demo", "--selection", bad_selection, "--verbose"]
+    )
+
+    assert result.exit_code != 0
+    assert "Traceback" in result.output
+
+
+def test_bad_settings_env_var_fails_with_prose_and_trace_id_no_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Settings() itself is constructed in the root callback, before
+    # configure_logging() runs -- a failure here must still get the same
+    # one-line-prose-plus-trace-id treatment as any other error, even though
+    # no logger exists yet to report it through.
+    monkeypatch.setenv("GMXA_LOG_LEVEL", "NOT_A_LEVEL")
+
+    result = runner.invoke(app, ["run", "rmsd", "--demo"])
+
+    assert result.exit_code != 0
+    assert "trace_id" in result.output
+    assert "Traceback" not in result.output
