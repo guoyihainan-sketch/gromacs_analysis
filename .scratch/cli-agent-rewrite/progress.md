@@ -13,11 +13,13 @@
 
 ### 当前接手点
 
-01–03 号票已完成、复核、合并，本地模拟 CI 全序列六步全绿，工作树干净，HEAD 在 `rewrite/cli-agent`。
+01–04 号票已完成并复核，编排者在主树独立重跑 CI 全序列六步全绿（61 passed，覆盖率 97.73%），工作树干净，HEAD 在 `rewrite/cli-agent`（`0b03d3c`）。
 
-**04 号票实现 agent 已派出（`claude-sonnet-5-thinking-medium`，`tdd` + `implement`）。下一步：agent 回报后按「有真实逻辑但非算法类」派单轴 Spec 复核，落地修复轮，再更新本文件。**
+**下一步：派 05 号票（可插拔性实证 —— rmsf + skills 命令）。**
 
-派 04 时一并做出的裁定（见下方「04 号票派票裁定」表，复核者必须读，否则会把票据明文要求的东西当越界预建删掉）。
+排序裁定仍然有效且已扩展：05、07、09 的前置（03）都已满足，但**必须串行**。三者都要改 `cli/run.py`、`config/settings.py` 或 RMSD 路径，同一工作树内并行必冲突。04 已让 05 的新技能能直接继承定好的产出形状。
+
+派 05 时必须抄进 prompt 的既有事实：见「派票 prompt 模板」的七块，特别是 04 落地的磁盘契约（05 的 rmsf 要照它产出 artifact）、`produces` 已改为产物种类（05 的声明式清单要校验它与类属性一致）、以及 05 验收项明文要求「新增 RMSF 的过程中未修改任何既有框架文件（以 diff 审查为准）」——**因此不要把任何无关清理掺进 05**。
 
 排序裁定：04 与 05 的前置都已满足，但**串行执行、04 先行**。理由是两者都要重写 `cli/run.py`（04 改结果产出契约，05 加第二个技能与 `skills` 命令），并行必冲突；且让 05 的新技能直接继承 04 定好的产出形状，比事后适配便宜。
 
@@ -48,7 +50,7 @@
 | 01 | 项目骨架与可安装性 | **done** | `2809c60` + 修复轮 `b5c2e6f` |
 | 02 | 边界守卫 CI | **done** | `342ad68` + 修复轮 `a3307cc`，已合并（`4c6d3a5`）+ 合并后修复 `9b850fe` |
 | 03 | 示踪弹 `run rmsd --demo` | **done** | `66fbb99` + 修复轮 `61ac53b` + 补修 `78b2bb3`。两轴复核 10 项发现全部落地 |
-| 04 | run 目录与元数据 | **wip** | 实现 agent 已派出 |
+| 04 | run 目录与元数据 | **done** | `36108e5` + 修复轮 `171cfba` + 收尾 `0b03d3c`。单轴 Spec 复核 2 项 must-fix、3 项 should-fix 全部落地 |
 | 05 | 可插拔性实证（rmsf + skills 命令） | todo | |
 | 06 | 缓存与断点续跑 | todo | |
 | 07 | 配置分层与 config show | todo | |
@@ -101,6 +103,12 @@
 | `load_settings()` 的环境变量名重建假设「任何 `ValidationError` 都源于坏的环境变量覆盖」 | 07 号票（五层配置优先级） | 03 号票的 `config/settings.py` | 用 `error["loc"][0]` 拼出 `GMXA_` + 字段名。当前三个字段都是无别名的平坦标量、且没有字段的默认值本身非法，故不会误报；但**未来某字段的默认值非法时，会把错误归咎于用户根本没设过的环境变量**——静默误导。嵌套子模型与字段别名同样处理不对。07 号票新增设置项时必须一并修正 |
 | trace_id 用 `contextvars` 传递，跨进程边界不自动继承 | 08 号票的进程池、16 号票的帧级并行 | 03 号票的 `core.logging_setup` | 子进程里的日志丢失 trace_id，**静默失效**——日志照常产出，只是关联不上。每个 worker 入口必须显式调用 `set_trace_id()`。03 号票已在代码注释中标注 |
 | 守卫的排除列表覆盖 `.scratch`、`docs`、`.local-docs` 与守卫自身 | 02 号票 | 票据与文档目录结构 | 过度排除会导致 CI 恒绿,是本票最坏的失败模式。已实测:对真实 `src`/`tests` 退出 0、对 `.scratch` 也退出 0,两侧都对 |
+| `manifest.inputs` 来自**单个** `SkillResult.input_files` | 08 号票（多技能一次执行） | 04 号票的 `write_manifest` 调用点 | N 个技能时 manifest 静默只记下其中一个技能的输入；若朴素拼接，共享的同一条轨迹会重复 N 次。需要在 CLI 侧做去重合并，或把采集点搬到 `ctx` 侧的输入注册表 |
+| `InputFile` 的 `(path, size_bytes, mtime_ns)` 三元组就是「输入文件标识」 | 06 号票的步骤指纹、FR-ART-3 | 04 号票的 `core/artifact.py` | 06 必须复用它而不是另定义一套，否则默认模式与 `--strict-hash` 模式对「同一个输入」的判断会不一致。`--strict-hash` 的内容哈希变体应加在这里，不要平行造一个新类型 |
+| 失败步骤的 `duration_s` 语义是「到失败为止的耗时」 | 06 号票的 resume | 04 号票的失败路径 | 与成功步骤的「技能实际运行耗时」不是同一个量。resume 若把两者混用来估算跳过收益，会得出无意义的加速比 |
+| `plan.json` 的 steps 来自被调用子命令的字面 `[skill_cls.name]` | 08 号票（DAG 依赖自动补全） | 04 号票 `cli/run.py` 的 `write_plan` 调用 | FR-DAG-2 的验收（「`pca` 出现在 `plan.json` 的步骤列表内」）在替换成解析后的执行图之前不可能成立。**这条是响的失败而非静默**，但 `write_plan(skill_names: Sequence[str])` 的扁平签名会诱导 08 传一个平铺列表、把依赖边丢掉 |
+| `RmsdSkill.produces == ("timeseries",)` 会随 18 号票增加表格与图而变长 | 05 号票（清单与类属性一致性校验）、18 号票 | 04 号票对 `produces` 的语义纠正 | 18 加了产物却不更新 `produces`，DAG 就看不见它们；而一旦更新，05 的一致性校验器必须在同一个 commit 里同步，否则**启动即抛 `InternalError`** |
+| `SkillStatus.FAILED` 此前定义了却无任何代码路径写出 | 06、19 号票 | 04 号票的 `trace.json` 写入 | 已在 04 修复轮解决（失败路径现在真的写 `"failed"`）。记录在此是因为**这类「枚举值定义了但永不产生」的缺陷在测试里看不出来**：消费方分支写得再对，生产环境也永远走不到那条分支 |
 
 ## 执行期裁定
 
@@ -119,6 +127,11 @@
 | 02 与 03 的合并顺序 | 加严后的守卫对 03 的代码退出 1，违规是 `tests/unit/test_cli_run_rmsd.py` 用 `/no/such/*.xtc` 制造「文件不存在」。**裁定守卫无错、测试改用 `tmp_path`**——既消违规，又去掉「`/no/such/` 恰好不存在」这个隐含假设。故顺序为：03 修复轮落地 → 合并 02 分支 → 在合并后的树上重跑守卫确认退出 0 |
 | 03 两轴复核的取舍 | **删**（越界预建）：`Settings.workers`（08 号票所有）、`skills/registry.get`（无调用方）。**留**（票据契约明文要求，虽暂无消费方）：`RetryPolicy`、`LLMError`、`SkillResult` 的 `status`/`warnings`/`cache_hit`。**留但去重**：`backends/registry.py`——它是 `default_backend` 之所以是真配置项而非硬编码 import 的原因 |
 | 指标类型契约现在就改 | `metrics: dict[str, float]` 迫使打印层靠硬编码指标名反推被丢掉的类型（`"rmsd_converged"` 在两个文件里各写一遍）。趁只有一个技能时改；等六个技能加报告层都继承了这个形状再改，代价高一个量级 |
+| 04 单轴复核的取舍 | **删**（越界预建）：`ArtifactStore.all()`——无调用方、无测试、无票据出处，同 03 删 `skills/registry.get` 的形状，08 号票要用时连调用方一起加回。**留**：`get(kind, producer=...)`（票据明文）、`SkillResult.input_files`（承载验收项 4）、`TraceStep.cache_hit`（06 号票明文要求，现在写 `False` 零成本）。**改**：失败路径补齐四份元数据、`created_at` 用创建时刻、包名去重进 `core/version.py`、`get()` 的重复检查覆盖两条分支 |
+| 失败该记录还是该不留痕 | 复核给了两条路：失败时补齐四份元数据，或把建目录挪到技能成功之后（让「四份齐备」空洞成立、不留孤儿目录）。**裁定记录失败**：后者等于永久放弃追踪失败，与票据「留下完整痕迹」的立意相反；且 06 号票的 `--resume` 会正对着孤儿目录，「有 plan 没 trace」与「跑到一半被打断」在磁盘上无法区分 |
+| 失败时 manifest 的 `inputs` 为空 | 输入信息挂在 `SkillResult.input_files` 上，失败时没有 result，故 `inputs: []`。**裁定接受为诚实结果**：要让失败的 run 也记录它读了什么，得把输入采集点搬到 `SkillContext` 侧的输入注册表，超出 04 的范围 |
+| 不动 `classify()` 的 `OSError` 映射 | 复核指出 run 目录名冲突会抛 `FileExistsError`，经 `classify()` 变成 `BackendError`（「后端失败」）——语义上应是 `InternalError`。但秒级时间戳加 8 位 trace 码使其基本不可达，改动会波及 03 号票的错误分类契约，**不动，仅记录** |
+| 不用裸 `assert` 做类型收窄 | 修复轮曾用三个 `assert x is not None` 收窄失败路径的三个 `Optional` 局部变量。`core/skill.py` 的 docstring 明文拒绝这种写法（`python -O` 会剥掉 `assert`）。虽非活 bug，但会被下一个读 `run.py` 的 agent 照抄，故改为单个私有 frozen dataclass `_StartedRun` 一次性赋值、一次 `is not None` 收窄全部字段（`0b03d3c`）。**src 下现在零 `assert`** |
 | 示踪弹基准数值（回归锚点） | 03 号票用 MDAnalysis 自带 AdK 轨迹（PSF/DCD，98 帧），默认选择 `protein and name CA`。编排者独立用 MDAnalysis 直算复现全部六位小数：mean 0.437884 nm、max 0.683341 nm、min 0.0、std 0.203347、98 帧，且 `converged: no`。**埃→纳米换算已验证**。后续任何票据若改动 RMSD 路径，这组数字必须不变。**`converged` 的布尔值也是锚点的一部分**：现有 CLI 测试只断言 `converged` 字样出现、不断言取值，派 04 时编排者把它误记为 `yes`，已按实测更正为 `no`（`_is_converged` 用后半段的变异系数判据，阈值 0.1） |
 
 ## 04 号票派票裁定
@@ -139,20 +152,25 @@
 
 ### 04 号票落地的磁盘契约（05/06/08/18/19 直接依赖其形状）
 
-commit `36108e5`。05、06、08、18、19 都往这些文件里加字段，形状写在这里以免各自猜。
+修复轮后的最终形状（`0b03d3c`）。05、06、08、18、19 都往这些文件里加字段，形状写在这里以免各自猜。
 
 ```
 <GMXA_RUN_ROOT|runs>/<YYYYmmddTHHMMSSZ>-<trace_id[:8]>/
 ├── manifest.json   {trace_id, tool_version, created_at, config, inputs[]}
 ├── plan.json       {trace_id, steps: [{skill}]}
-├── trace.json      {trace_id, steps: [{skill, status, backend, duration_s, cache_hit, warnings[], artifacts[]}]}
+├── trace.json      {trace_id, steps: [{skill, status, backend, duration_s,
+│                    cache_hit, warnings[], artifacts[], error}]}
 ├── report.md       占位，19 号票替换正文
-└── artifacts/<skill>/...
+└── artifacts/<skill>/...        # 失败的 run 没有这个目录
 ```
 
 - `Artifact` 六字段：`kind`、`path`（**相对 run_dir**）、`producer`、`units`、`meta`、`fingerprint`
 - `inputs[]` 每项：`path`（**绝对**）、`size_bytes`、`mtime_ns`
+- `created_at` 是**目录创建时刻**，由 `create_run_directory()` 返回并传给 `write_manifest()`，与目录名同一次时钟读数——原实现在跑完才取，记的是完成时刻却叫 created_at，且与目录名自相矛盾
+- `error`：成功为 `null`，失败为 `{"type": <错误分类类名>, "message": ...}`，经 `core/errors.classify()` 得到。**故意不塞进 `warnings`**：19 号票把告警渲染成独立小节，混在一起会污染报告
+- 不变式：**run 目录存在 ⟺ 技能确实即将执行**。参数校验、后端解析、能力检查阶段失败则磁盘上什么都不建；此后失败则四份元数据齐备且 `status: "failed"`（已实测）
 - 新增 seam `SkillResult.input_files`：票据没点名，是为了在不把输入搬进 `SkillContext`（裁定 6）的前提下让技能告诉 manifest 它实际解析了哪些文件。**08 号票多技能执行时要重新审视这个 seam**
+- `core/version.py` 是包名与版本号的唯一出处（`PACKAGE_NAME` + `tool_version()`）。`cli/run.py` 不能反向 import `cli/main.py`——`main.py` 已经从 `run.py` import `register_skill_commands`，反向会成环
 - rmsd 落一件 `artifacts/rmsd/rmsd_timeseries.json`，kind `timeseries`，units `nm`
 
 ## 环境陷阱
