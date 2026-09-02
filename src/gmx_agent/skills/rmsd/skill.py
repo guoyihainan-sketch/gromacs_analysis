@@ -127,7 +127,11 @@ class RmsdSkill(Skill[RmsdParams]):
         pbc_warnings = ctx.backend.check_pbc(topology=topology, trajectory=trajectory)
 
         backend_result = ctx.backend.compute_rmsd(
-            topology=topology, trajectory=trajectory, selection=params.selection
+            topology=topology,
+            trajectory=trajectory,
+            selection=params.selection,
+            frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
+            n_workers=None,
         )
         rmsd_nm = backend_result.rmsd_nm
         n_frames = len(rmsd_nm)

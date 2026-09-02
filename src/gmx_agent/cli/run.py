@@ -280,6 +280,7 @@ def _execute_plan(
     started: _StartedRun,
     strict_hash: bool,
     workers: int | None,
+    frame_parallel: bool,
     previous_trace: TraceRecord | None,
     use_process_pool: bool,
     executor_factory: Any | None = None,
@@ -353,6 +354,7 @@ def _execute_plan(
                 settings=state.settings,
                 strict_hash=strict_hash,
                 max_workers=max_workers,
+                frame_parallel=frame_parallel,
                 executor_factory=executor_factory,
                 upstream_artifacts=tuple(accumulated_artifacts),
             )
@@ -364,6 +366,7 @@ def _execute_plan(
                 run_dir=started.run_dir,
                 artifacts=artifact_store,
                 strict_hash=strict_hash,
+                frame_parallel=frame_parallel,
             )
             layer_outcomes = []
             for name in to_run:
@@ -374,6 +377,7 @@ def _execute_plan(
                         params_by_skill[name],
                         skill_ctx=skill_ctx,
                         strict_hash=strict_hash,
+                        frame_parallel=frame_parallel,
                     )
                 )
 
@@ -449,6 +453,7 @@ def _run_targets(
     resume: Path | None = None,
     strict_hash: bool = False,
     workers: int | None = None,
+    frame_parallel: bool = False,
     use_process_pool: bool = False,
     executor_factory: Any | None = None,
     **kwargs: Any,
@@ -503,6 +508,7 @@ def _run_targets(
             started=started,
             strict_hash=strict_hash,
             workers=workers,
+            frame_parallel=frame_parallel,
             previous_trace=previous_trace,
             use_process_pool=use_process_pool,
             executor_factory=executor_factory,
@@ -636,6 +642,21 @@ def _common_run_parameters() -> list[inspect.Parameter]:
             ),
             annotation=int | None,
         ),
+        inspect.Parameter(
+            "frame_parallel",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                False,
+                "--frame-parallel/--no-frame-parallel",
+                help=(
+                    "Split trajectory frames across worker processes within each "
+                    "analysis that supports frame-level parallelism. Off by default "
+                    "because large frames combined with high worker counts can "
+                    "exhaust memory."
+                ),
+            ),
+            annotation=bool,
+        ),
     ]
 
 
@@ -649,6 +670,7 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         resume: Path | None = None,
         strict_hash: bool = False,
         workers: int | None = None,
+        frame_parallel: bool = False,
         **kwargs: Any,
     ) -> None:
         _ = workers  # single-skill runs stay in-process; --workers applies to multi only
@@ -658,6 +680,7 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
             verbose=verbose,
             resume=resume,
             strict_hash=strict_hash,
+            frame_parallel=frame_parallel,
             use_process_pool=False,
             **kwargs,
         )
@@ -703,6 +726,7 @@ def _build_multi_run_command() -> Any:
         resume: Path | None = None,
         strict_hash: bool = False,
         workers: int | None = None,
+        frame_parallel: bool = False,
         **kwargs: Any,
     ) -> None:
         _run_targets(
@@ -712,6 +736,7 @@ def _build_multi_run_command() -> Any:
             resume=resume,
             strict_hash=strict_hash,
             workers=workers,
+            frame_parallel=frame_parallel,
             use_process_pool=True,
             **kwargs,
         )

@@ -10,6 +10,7 @@ from __future__ import annotations
 import statistics
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import MDAnalysis as mda  # noqa: N813 -- "mda" is MDAnalysis's own documented import convention
 import numpy as np
@@ -37,6 +38,14 @@ from gmx_agent.core.units import (
 )
 
 
+def _analysis_run_kwargs(*, frame_parallel: bool, n_workers: int | None) -> dict[str, Any]:
+    backend_name = "multiprocessing" if frame_parallel else "serial"
+    run_kwargs: dict[str, Any] = {"backend": backend_name}
+    if frame_parallel and n_workers is not None:
+        run_kwargs["n_workers"] = n_workers
+    return run_kwargs
+
+
 def _select_atoms_or_raise(universe: mda.Universe, selection: str) -> mda.AtomGroup:
     # MDAnalysis raises SelectionError for a syntactically or semantically bad
     # selection string; that is user input, not a framework fault. classify()
@@ -60,13 +69,21 @@ class MDAnalysisBackend(Backend):
         {Capability.RMSD, Capability.RMSF, Capability.HBOND, Capability.GYRATE}
     )
 
-    def compute_rmsd(self, topology: Path, trajectory: Path, selection: str) -> RmsdBackendResult:
+    def compute_rmsd(
+        self,
+        topology: Path,
+        trajectory: Path,
+        selection: str,
+        *,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
+    ) -> RmsdBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
         # Validates (and raises UserInputError for) the selection string up
         # front; rms.RMSD below re-selects internally using the same string.
         _select_atoms_or_raise(universe, selection)
         analysis = rms.RMSD(universe, select=selection)
-        analysis.run()
+        analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
 
         # results.rmsd columns are (frame, time, rmsd); MDAnalysis reports rmsd in
         # angstrom natively, the framework works in nm internally (ticket 09 owns
@@ -101,6 +118,8 @@ class MDAnalysisBackend(Backend):
         distance_cutoff_nm: float = 0.3,
         angle_cutoff_deg: float = 150.0,
         top_n_pairs: int = 5,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
     ) -> HbondBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
         n_frames = universe.trajectory.n_frames
@@ -110,7 +129,7 @@ class MDAnalysisBackend(Backend):
             d_a_cutoff=nm_to_angstrom(distance_cutoff_nm),
             d_h_a_angle_cutoff=angle_cutoff_deg,
         )
-        analysis.run()
+        analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
 
         hbonds = analysis.results.hbonds
         counts = [0] * n_frames
@@ -150,13 +169,19 @@ class MDAnalysisBackend(Backend):
         return HbondBackendResult(hbond_count=counts, top_pairs=top_pairs)
 
     def compute_gyrate(
-        self, topology: Path, trajectory: Path, selection: str
+        self,
+        topology: Path,
+        trajectory: Path,
+        selection: str,
+        *,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
     ) -> GyrateBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
         atomgroup = _select_atoms_or_raise(universe, selection)
 
         analysis = GyrateAnalysis(atomgroup)
-        analysis.run()
+        analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
 
         gyrate_nm = angstrom_to_nm_series(list(analysis.results.rg[:, 0]))
         axis_components_angstrom = np.sqrt(analysis.results.gyration_eigenvalues)

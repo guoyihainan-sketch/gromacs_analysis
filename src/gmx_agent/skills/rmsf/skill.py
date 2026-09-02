@@ -15,6 +15,7 @@ import statistics
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import ClassVar
 
 from pydantic import BaseModel, Field
 
@@ -112,6 +113,14 @@ def _format_flexible_regions(regions: Sequence[tuple[int, int]]) -> str:
     return ", ".join(f"{start}-{end}" for start, end in regions)
 
 
+def _frame_parallel_warning() -> str:
+    return (
+        "rmsf does not support frame-level parallel execution: MDAnalysis's RMSF "
+        "implementation cannot split-apply-combine across frames, so this run "
+        "proceeds serially."
+    )
+
+
 def _require_existing_trajectory_files(topology: Path, trajectory: Path) -> None:
     for cli_flag, path in (("--topology", topology), ("--trajectory", trajectory)):
         if not path.exists():
@@ -156,6 +165,7 @@ class RmsfSkill(Skill[RmsfParams]):
     produces = ("per_residue",)
     Params = RmsfParams
     required_capabilities = frozenset({Capability.RMSF})
+    supports_frame_parallel: ClassVar[bool] = False
 
     def describe_inputs(self, params: RmsfParams, *, strict_hash: bool = False) -> list[InputFile]:
         topology, trajectory = _resolve_input_paths(params)
@@ -167,6 +177,9 @@ class RmsfSkill(Skill[RmsfParams]):
     def run(self, ctx: SkillContext, params: RmsfParams) -> SkillResult:
         start = time.monotonic()
         topology, trajectory = _resolve_input_paths(params)
+        warnings: list[str] = []
+        if ctx.frame_parallel and not self.supports_frame_parallel:
+            warnings.append(_frame_parallel_warning())
 
         backend_result = ctx.backend.compute_rmsf(
             topology=topology, trajectory=trajectory, selection=params.selection
@@ -213,7 +226,7 @@ class RmsfSkill(Skill[RmsfParams]):
             skill=self.name,
             status=SkillStatus.OK,
             metrics=metrics,
-            warnings=[],
+            warnings=warnings,
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,

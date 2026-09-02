@@ -39,6 +39,7 @@ class WorkerPayload:
     settings_dict: dict[str, Any]
     strict_hash: bool
     upstream_artifacts: tuple[Artifact, ...] = ()
+    frame_parallel: bool = False
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,7 @@ def _run_skill_worker(payload: WorkerPayload) -> StepExecution:
         run_dir=run_dir,
         artifacts=artifact_store,
         strict_hash=payload.strict_hash,
+        frame_parallel=payload.frame_parallel,
     )
     skill = skill_cls()
     input_files = tuple(skill.describe_inputs(params, strict_hash=payload.strict_hash))
@@ -125,6 +127,7 @@ def execute_plan_layer(
     settings: Settings,
     strict_hash: bool,
     max_workers: int,
+    frame_parallel: bool = False,
     executor_factory: ExecutorFactory | None = None,
     upstream_artifacts: Sequence[Artifact] = (),
 ) -> list[StepExecution]:
@@ -141,6 +144,7 @@ def execute_plan_layer(
             settings_dict=settings_dict,
             strict_hash=strict_hash,
             upstream_artifacts=tuple(upstream_artifacts),
+            frame_parallel=frame_parallel,
         )
         for name in layer
     ]
@@ -156,8 +160,18 @@ def run_skill_in_process(
     *,
     skill_ctx: SkillContext,
     strict_hash: bool,
+    frame_parallel: bool = False,
 ) -> StepExecution:
     """In-process single-skill execution (no process pool)."""
+    effective_ctx = SkillContext(
+        backend=skill_ctx.backend,
+        settings=skill_ctx.settings,
+        trace_id=skill_ctx.trace_id,
+        run_dir=skill_ctx.run_dir,
+        artifacts=skill_ctx.artifacts,
+        strict_hash=skill_ctx.strict_hash,
+        frame_parallel=frame_parallel,
+    )
     start = time.monotonic()
     skill = skill_cls()
     input_files = tuple(skill.describe_inputs(params, strict_hash=strict_hash))
@@ -166,11 +180,11 @@ def run_skill_in_process(
         input_files=list(input_files),
         params=params,
         skill_version=skill_cls.version,
-        backend_name=skill_ctx.backend.name,
+        backend_name=effective_ctx.backend.name,
         hash_mode=hash_mode,
     )
     try:
-        result = skill.run(skill_ctx, params)
+        result = skill.run(effective_ctx, params)
         if result.input_files:
             input_files = tuple(result.input_files)
         return StepExecution(
@@ -204,6 +218,7 @@ def execute_execution_plan(
     settings: Settings,
     strict_hash: bool,
     max_workers: int,
+    frame_parallel: bool = False,
     executor_factory: ExecutorFactory | None = None,
 ) -> list[StepExecution]:
     """Run all layers; block downstream steps when a dependency failed."""
@@ -242,6 +257,7 @@ def execute_execution_plan(
             settings=settings,
             strict_hash=strict_hash,
             max_workers=max_workers,
+            frame_parallel=frame_parallel,
             executor_factory=executor_factory,
         )
         for outcome in layer_outcomes:

@@ -80,7 +80,15 @@ def test_demo_run_produces_variance_and_projection_artifacts(ctx: SkillContext) 
 
 
 def test_request_frame_parallel_emits_warning_and_runs_serially(ctx: SkillContext) -> None:
-    result = PcaSkill().run(ctx, PcaParams(demo=True, request_frame_parallel=True))
+    parallel_ctx = SkillContext(
+        backend=ctx.backend,
+        settings=ctx.settings,
+        trace_id=ctx.trace_id,
+        run_dir=ctx.run_dir,
+        artifacts=ctx.artifacts,
+        frame_parallel=True,
+    )
+    result = PcaSkill().run(parallel_ctx, PcaParams(demo=True))
 
     assert result.status == SkillStatus.OK
     assert len(result.warnings) == 1

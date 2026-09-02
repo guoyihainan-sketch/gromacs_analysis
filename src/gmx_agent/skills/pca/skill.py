@@ -70,14 +70,6 @@ class PcaParams(BaseModel):
             "components when available."
         ),
     )
-    request_frame_parallel: bool = Field(
-        default=False,
-        description=(
-            "Signal from a future parallel orchestrator (tickets 08/16) that this "
-            "step should run with frame-level parallelism. PCA ignores the request "
-            "and runs serially because it needs the full-trajectory mean structure."
-        ),
-    )
 
 
 def _require_existing_trajectory_files(topology: Path, trajectory: Path) -> None:
@@ -161,7 +153,7 @@ class PcaSkill(Skill[PcaParams]):
         start = time.monotonic()
         topology, trajectory = _resolve_input_paths(params)
         warnings: list[str] = []
-        if params.request_frame_parallel and not self.supports_frame_parallel:
+        if ctx.frame_parallel and not self.supports_frame_parallel:
             warnings.append(_frame_parallel_warning())
 
         universe = mda.Universe(str(topology), str(trajectory))
