@@ -25,7 +25,7 @@ def test_help_lists_all_placeholder_subcommands() -> None:
         assert subcommand in result.stdout
 
 
-@pytest.mark.parametrize("subcommand", ["plan", "chat", "benchmark"])
+@pytest.mark.parametrize("subcommand", ["plan", "benchmark"])
 def test_placeholder_subcommand_exits_nonzero_with_human_readable_message(
     subcommand: str,
 ) -> None:
@@ -33,3 +33,18 @@ def test_placeholder_subcommand_exits_nonzero_with_human_readable_message(
 
     assert result.exit_code != 0
     assert "not implemented yet" in result.output
+
+
+def test_chat_without_llm_service_exits_zero_with_install_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "gmx_agent.llm.availability.probe_ollama_available",
+        lambda _settings: False,
+    )
+
+    result = runner.invoke(app, ["chat"])
+
+    assert result.exit_code == 0
+    assert "setup_ollama.sh" in result.stdout
+    assert "not implemented yet" not in result.output

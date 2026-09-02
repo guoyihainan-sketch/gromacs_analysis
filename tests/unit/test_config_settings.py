@@ -29,6 +29,10 @@ def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
         "GMXA_LOG_FILE",
         "GMXA_DEFAULT_BACKEND",
         "GMXA_RUN_ROOT",
+        "GMXA_LLM_BASE_URL",
+        "GMXA_LLM_MODEL",
+        "GMXA_LLM_PROBE_TIMEOUT_S",
+        "GMXA_LLM_TAGS_PATH",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -39,6 +43,10 @@ def test_defaults_apply_when_no_environment_variables_are_set() -> None:
     assert settings.log_level == LogLevel.INFO
     assert settings.default_backend == "mdanalysis"
     assert settings.run_root == Path("runs")
+    assert settings.llm_base_url == "http://127.0.0.1:11434"
+    assert settings.llm_model == "llama3.2"
+    assert settings.llm_probe_timeout_s == 2.0
+    assert settings.llm_tags_path == "api/tags"
 
 
 def test_run_root_environment_variable_overrides_the_code_default(

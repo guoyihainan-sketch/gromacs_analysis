@@ -1,0 +1,21 @@
+# Architecture principles
+
+## LLM is an optional orchestration layer
+
+Language models are **optional orchestration**, never an execution-layer dependency.
+
+- Analysis skills, backends, artifact writing, and run metadata must run with no inference service installed.
+- The `gmx_agent.llm` package is imported only from LLM-facing CLI paths (for example `gmxa chat`), not from skill or backend code.
+- When Ollama is absent, core commands (`run`, `config show`, and others that do not require natural language) keep working; `gmxa chat` prints a one-line optional install hint and exits 0.
+- `LLMError` is reserved for failures against a **reachable** service (HTTP errors, malformed API responses), not for "nothing listening".
+
+Optional local setup: `scripts/setup_ollama.sh` (never run automatically).
+
+Configure the probe via settings (five-layer precedence applies):
+
+| Field | Default | Env var |
+|---|---|---|
+| `llm_base_url` | `http://127.0.0.1:11434` | `GMXA_LLM_BASE_URL` |
+| `llm_model` | `llama3.2` | `GMXA_LLM_MODEL` |
+| `llm_probe_timeout_s` | `2.0` | `GMXA_LLM_PROBE_TIMEOUT_S` |
+| `llm_tags_path` | `api/tags` | `GMXA_LLM_TAGS_PATH` |

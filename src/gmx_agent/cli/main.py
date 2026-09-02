@@ -15,6 +15,7 @@ from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import load_settings
 from gmx_agent.core.logging_setup import configure_logging, set_trace_id
 from gmx_agent.core.version import tool_version
+from gmx_agent.llm.availability import LLM_UNAVAILABLE_HINT, is_llm_available
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -77,8 +78,12 @@ def plan() -> None:
 
 
 @app.command()
-def chat() -> None:
+def chat(ctx: typer.Context) -> None:
     """Start an interactive analysis session (not implemented yet)."""
+    state: AppState = ctx.obj
+    if not is_llm_available(state.settings):
+        typer.echo(LLM_UNAVAILABLE_HINT)
+        raise typer.Exit(code=0)
     _not_implemented("chat")
 
 

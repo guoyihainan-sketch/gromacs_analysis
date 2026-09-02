@@ -47,7 +47,7 @@ class BackendError(GmxAgentError):
 
 
 class LLMError(GmxAgentError):
-    """Reserved for the LLM orchestration layer. No producer exists yet (ticket 03)."""
+    """The LLM orchestration layer failed against a reachable inference service."""
 
     retry_policy = RetryPolicy.RETRIABLE
 
