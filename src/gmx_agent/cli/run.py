@@ -3,32 +3,48 @@
 Each registered skill gets its own subcommand, built dynamically from its
 `Params` model (see `cli.params`). This is a breaking structural change from
 ticket 01's flat `run` placeholder, budgeted for by this ticket.
+
+Multi-skill DAG runs use ``gmxa run rmsd rmsf`` (two or more skill names
+before options). Shared CLI fields with the same name apply to every skill
+in the run.
 """
 
 from __future__ import annotations
 
 import inspect
 import logging
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import typer
+from pydantic import BaseModel
+from pydantic_core import PydanticUndefined
 
 from gmx_agent.backends.base import Backend
 from gmx_agent.backends.registry import resolve_backend
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.params import build_params_signature
+from gmx_agent.cli.run_group import RunSkillGroup
 from gmx_agent.cli.state import AppState
 from gmx_agent.core.artifact import ArtifactStore, InputFile
+from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import BackendError, classify
 from gmx_agent.core.fingerprint import (
     HASH_MODE_CONTENT,
     HASH_MODE_IDENTITY,
     compute_step_fingerprint,
 )
+from gmx_agent.core.orchestrator import (
+    StepExecution,
+    default_worker_count,
+    execute_plan_layer,
+    run_skill_in_process,
+)
 from gmx_agent.core.run_directory import (
+    PlanStepRecord,
     TraceRecord,
     TraceStep,
     create_run_directory,
@@ -42,11 +58,12 @@ from gmx_agent.core.run_directory import (
 )
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.core.version import tool_version
-from gmx_agent.skills.registry import all_skills
+from gmx_agent.skills.registry import all_skills, get_skill
 
 run_app = typer.Typer(
+    cls=RunSkillGroup,
     no_args_is_help=True,
-    help="Run an analysis skill against a trajectory, or --demo for a built-in sample.",
+    help="Run one or more analysis skills against a trajectory, or --demo for a built-in sample.",
 )
 
 _logger = logging.getLogger("gmx_agent.cli.run")
@@ -56,16 +73,16 @@ _REUSABLE_STATUSES = frozenset({SkillStatus.OK.value, SkillStatus.SKIPPED.value}
 
 @dataclass(frozen=True)
 class _StartedRun:
-    """Everything known once a run directory exists (created or resumed).
-
-    Bundled into one value so a single `is not None` check narrows all
-    fields, instead of separate `Optional` locals plus `assert`s.
-    """
-
     run_dir: Path
     created_at: str
     backend: Backend
     resumed_from: str | None
+
+
+@dataclass(frozen=True)
+class _RunOutcome:
+    executions: list[StepExecution]
+    all_input_files: list[InputFile]
 
 
 def _validate_capabilities(skill_cls: type[Skill[Any]], backend: Backend) -> None:
@@ -78,8 +95,6 @@ def _validate_capabilities(skill_cls: type[Skill[Any]], backend: Backend) -> Non
 
 
 def _print_result(result: SkillResult, run_dir: Path) -> None:
-    # Every metric renders itself; the printer no longer needs to know any
-    # metric's name or reconstruct its type from a unit string.
     cache_note = ", cache hit" if result.cache_hit else ""
     typer.echo(
         f"{result.skill} ({result.backend_used} backend, {result.duration_s:.3f}s{cache_note})"
@@ -158,6 +173,461 @@ def _trace_step_from_result(result: SkillResult, fingerprint: str) -> TraceStep:
     )
 
 
+def _trace_step_from_execution(
+    execution: StepExecution,
+    *,
+    backend_name: str,
+) -> TraceStep:
+    if execution.blocked:
+        return TraceStep(
+            skill=execution.skill,
+            status=SkillStatus.BLOCKED.value,
+            backend=backend_name,
+            duration_s=0.0,
+            cache_hit=False,
+            warnings=[],
+            artifacts=[],
+            fingerprint="",
+        )
+    if execution.error is not None:
+        return TraceStep(
+            skill=execution.skill,
+            status=SkillStatus.FAILED.value,
+            backend=backend_name,
+            duration_s=execution.duration_s,
+            cache_hit=False,
+            warnings=[],
+            artifacts=[],
+            error={"type": type(execution.error).__name__, "message": execution.error.message},
+            fingerprint=execution.fingerprint,
+        )
+    assert execution.result is not None
+    return _trace_step_from_result(execution.result, execution.fingerprint)
+
+
+def _plan_step_records(plan: ExecutionPlan) -> list[PlanStepRecord]:
+    layer_index: dict[str, int] = {}
+    for layer_num, layer in enumerate(plan.layers):
+        for name in layer:
+            layer_index[name] = layer_num
+    return [
+        PlanStepRecord(
+            skill=step.skill,
+            requires=step.requires,
+            auto_added=step.auto_added,
+            layer=layer_index[step.skill],
+        )
+        for step in plan.steps
+    ]
+
+
+def _build_params_for_skills(
+    skill_names: list[str],
+    kwargs: dict[str, Any],
+) -> dict[str, BaseModel]:
+    params_by_skill: dict[str, BaseModel] = {}
+    for name in skill_names:
+        skill_cls = get_skill(name)
+        field_names = set(skill_cls.Params.model_fields)
+        filtered = {key: value for key, value in kwargs.items() if key in field_names}
+        params_by_skill[name] = skill_cls.Params(**filtered)
+    return params_by_skill
+
+
+def _fingerprint_for_step(
+    skill_cls: type[Skill[Any]],
+    params: BaseModel,
+    *,
+    backend: Backend,
+    strict_hash: bool,
+) -> tuple[str, list[InputFile]]:
+    skill = skill_cls()
+    input_files = skill.describe_inputs(params, strict_hash=strict_hash)
+    hash_mode = HASH_MODE_CONTENT if strict_hash else HASH_MODE_IDENTITY
+    fingerprint = compute_step_fingerprint(
+        input_files=input_files,
+        params=params,
+        skill_version=skill_cls.version,
+        backend_name=backend.name,
+        hash_mode=hash_mode,
+    )
+    return fingerprint, input_files
+
+
+def _cached_execution(
+    skill_name: str,
+    *,
+    previous_step: TraceStep,
+    input_files: list[InputFile],
+    fingerprint: str,
+) -> StepExecution:
+    result = _result_from_cached_step(previous_step, input_files)
+    return StepExecution(
+        skill=skill_name,
+        result=result,
+        error=None,
+        duration_s=0.0,
+        fingerprint=fingerprint,
+        input_files=tuple(input_files),
+    )
+
+
+def _execute_plan(
+    plan: ExecutionPlan,
+    *,
+    params_by_skill: dict[str, BaseModel],
+    state: AppState,
+    started: _StartedRun,
+    strict_hash: bool,
+    workers: int | None,
+    previous_trace: TraceRecord | None,
+    use_process_pool: bool,
+    executor_factory: Any | None = None,
+) -> _RunOutcome:
+    backend = started.backend
+    failed: set[str] = set()
+    requires_by_skill = {step.skill: set(step.requires) for step in plan.steps}
+    executions: list[StepExecution] = []
+    all_input_files: list[InputFile] = []
+    max_workers = default_worker_count(
+        step_count=max(len(layer) for layer in plan.layers),
+        workers_override=workers,
+    )
+
+    for layer in plan.layers:
+        to_run: list[str] = []
+        for name in layer:
+            deps = requires_by_skill.get(name, set())
+            if deps & failed:
+                executions.append(
+                    StepExecution(
+                        skill=name,
+                        result=None,
+                        error=None,
+                        duration_s=0.0,
+                        fingerprint="",
+                        input_files=(),
+                        blocked=True,
+                    )
+                )
+                continue
+
+            skill_cls = get_skill(name)
+            params = params_by_skill[name]
+            fingerprint, input_files = _fingerprint_for_step(
+                skill_cls, params, backend=backend, strict_hash=strict_hash
+            )
+            previous_step = (
+                _previous_step_for_skill(previous_trace, name) if previous_trace else None
+            )
+            if previous_step is not None and _can_reuse(previous_step, fingerprint):
+                _logger.info("skipping skill '%s' (cache hit, fingerprint %s)", name, fingerprint)
+                executions.append(
+                    _cached_execution(
+                        name,
+                        previous_step=previous_step,
+                        input_files=input_files,
+                        fingerprint=fingerprint,
+                    )
+                )
+                all_input_files.extend(input_files)
+                continue
+
+            to_run.append(name)
+
+        if not to_run:
+            continue
+
+        if use_process_pool and len(to_run) > 1:
+            layer_outcomes = execute_plan_layer(
+                to_run,
+                params_by_skill=params_by_skill,
+                trace_id=state.trace_id,
+                run_dir=started.run_dir,
+                backend_name=backend.name,
+                settings=state.settings,
+                strict_hash=strict_hash,
+                max_workers=max_workers,
+                executor_factory=executor_factory,
+            )
+        else:
+            skill_ctx = SkillContext(
+                backend=backend,
+                settings=state.settings,
+                trace_id=state.trace_id,
+                run_dir=started.run_dir,
+                artifacts=ArtifactStore(),
+                strict_hash=strict_hash,
+            )
+            layer_outcomes = []
+            for name in to_run:
+                skill_cls = get_skill(name)
+                layer_outcomes.append(
+                    run_skill_in_process(
+                        skill_cls,
+                        params_by_skill[name],
+                        skill_ctx=skill_ctx,
+                        strict_hash=strict_hash,
+                    )
+                )
+
+        for outcome in layer_outcomes:
+            executions.append(outcome)
+            if outcome.input_files:
+                all_input_files.extend(outcome.input_files)
+            if outcome.blocked:
+                continue
+            if outcome.error is not None or (
+                outcome.result is not None and outcome.result.status == SkillStatus.FAILED
+            ):
+                failed.add(outcome.skill)
+
+    return _RunOutcome(executions=executions, all_input_files=all_input_files)
+
+
+def _summarize_and_exit(
+    executions: list[StepExecution],
+    *,
+    trace_id: str,
+    verbose: bool,
+    multi_skill: bool,
+) -> None:
+    failed_executions = [e for e in executions if e.error is not None]
+    blocked = [e.skill for e in executions if e.blocked]
+
+    if multi_skill and (failed_executions or blocked):
+        if failed_executions:
+            typer.echo(
+                f"failed step(s): {', '.join(e.skill for e in failed_executions)}",
+                err=True,
+            )
+        if blocked:
+            typer.echo(f"blocked step(s): {', '.join(blocked)}", err=True)
+        ok = [
+            e.skill
+            for e in executions
+            if not e.blocked
+            and e.error is None
+            and e.result is not None
+            and e.result.status in {SkillStatus.OK, SkillStatus.SKIPPED}
+        ]
+        if ok:
+            typer.echo(f"ok step(s): {', '.join(ok)}")
+
+    if failed_executions:
+        for execution in failed_executions:
+            typer.echo(f"{execution.error} (trace_id: {trace_id})", err=True)
+            if verbose and execution.error is not None:
+                typer.echo("", err=True)
+                if execution.error.__cause__ is not None:
+                    import traceback
+
+                    traceback.print_exception(
+                        type(execution.error.__cause__),
+                        execution.error.__cause__,
+                        execution.error.__cause__.__traceback__,
+                    )
+        raise typer.Exit(code=1)
+
+
+def _run_targets(
+    ctx: typer.Context,
+    targets: list[str],
+    *,
+    verbose: bool = False,
+    resume: Path | None = None,
+    strict_hash: bool = False,
+    workers: int | None = None,
+    use_process_pool: bool = False,
+    executor_factory: Any | None = None,
+    **kwargs: Any,
+) -> None:
+    state: AppState = ctx.obj
+    effective_verbose = state.verbose or verbose
+    started: _StartedRun | None = None
+    start = time.monotonic()
+    plan: ExecutionPlan | None = None
+
+    try:
+        plan = build_execution_plan(targets, get_skill=get_skill)
+        params_by_skill = _build_params_for_skills([step.skill for step in plan.steps], kwargs)
+        backend = resolve_backend(state.settings.default_backend)
+        for step in plan.steps:
+            _validate_capabilities(get_skill(step.skill), backend)
+
+        previous_trace: TraceRecord | None = None
+        if resume is not None:
+            run_dir = resolve_resume_directory(resume)
+            previous_manifest = read_manifest(run_dir)
+            previous_trace = read_trace(run_dir)
+            started = _StartedRun(
+                run_dir=run_dir,
+                created_at=previous_manifest.created_at,
+                backend=backend,
+                resumed_from=previous_trace.trace_id,
+            )
+        else:
+            run_dir, created_at = create_run_directory(
+                state.settings.run_root, trace_id=state.trace_id
+            )
+            started = _StartedRun(
+                run_dir=run_dir,
+                created_at=created_at,
+                backend=backend,
+                resumed_from=None,
+            )
+
+        write_plan(
+            started.run_dir,
+            trace_id=state.trace_id,
+            targets=list(plan.targets),
+            layers=[list(layer) for layer in plan.layers],
+            steps=_plan_step_records(plan),
+        )
+
+        outcome = _execute_plan(
+            plan,
+            params_by_skill=params_by_skill,
+            state=state,
+            started=started,
+            strict_hash=strict_hash,
+            workers=workers,
+            previous_trace=previous_trace,
+            use_process_pool=use_process_pool,
+            executor_factory=executor_factory,
+        )
+    except Exception as exc:
+        if started is not None and plan is not None:
+            error = classify(exc)
+            write_manifest(
+                started.run_dir,
+                trace_id=state.trace_id,
+                tool_version=tool_version(),
+                settings=state.settings,
+                input_files=[],
+                created_at=started.created_at,
+            )
+            write_trace(
+                started.run_dir,
+                trace_id=state.trace_id,
+                resumed_from=started.resumed_from,
+                steps=[
+                    TraceStep(
+                        skill=plan.steps[0].skill if plan.steps else targets[0],
+                        status=SkillStatus.FAILED.value,
+                        backend=started.backend.name,
+                        duration_s=time.monotonic() - start,
+                        cache_hit=False,
+                        warnings=[],
+                        artifacts=[],
+                        error={"type": type(error).__name__, "message": error.message},
+                        fingerprint="",
+                    )
+                ],
+            )
+            write_report_placeholder(started.run_dir, trace_id=state.trace_id)
+        report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
+        return
+
+    assert started is not None
+    assert plan is not None
+
+    trace_steps = [
+        _trace_step_from_execution(execution, backend_name=started.backend.name)
+        for execution in outcome.executions
+    ]
+    deduped_inputs: list[InputFile] = []
+    seen_paths: set[str] = set()
+    for input_file in outcome.all_input_files:
+        key = str(input_file.path)
+        if key not in seen_paths:
+            seen_paths.add(key)
+            deduped_inputs.append(input_file)
+
+    write_manifest(
+        started.run_dir,
+        trace_id=state.trace_id,
+        tool_version=tool_version(),
+        settings=state.settings,
+        input_files=deduped_inputs,
+        created_at=started.created_at,
+    )
+    write_trace(
+        started.run_dir,
+        trace_id=state.trace_id,
+        resumed_from=started.resumed_from,
+        steps=trace_steps,
+    )
+    write_report_placeholder(started.run_dir, trace_id=state.trace_id)
+
+    for execution in outcome.executions:
+        if execution.result is not None and not execution.blocked:
+            _print_result(execution.result, started.run_dir)
+
+    _summarize_and_exit(
+        outcome.executions,
+        trace_id=state.trace_id,
+        verbose=effective_verbose,
+        multi_skill=len(plan.targets) > 1,
+    )
+
+
+def _common_run_parameters() -> list[inspect.Parameter]:
+    return [
+        inspect.Parameter("ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context),
+        inspect.Parameter(
+            "verbose",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                False,
+                "--verbose",
+                help="On error, print the full traceback instead of a one-line summary.",
+            ),
+            annotation=bool,
+        ),
+        inspect.Parameter(
+            "resume",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                None,
+                "--resume",
+                help=(
+                    "Continue in an existing run directory, skipping steps whose "
+                    "fingerprint is unchanged. Does not create a second directory."
+                ),
+            ),
+            annotation=Path | None,
+        ),
+        inspect.Parameter(
+            "strict_hash",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                False,
+                "--strict-hash",
+                help=(
+                    "Identify input files by content hash instead of path, size, and "
+                    "mtime. Large trajectories: hashing reads the whole file."
+                ),
+            ),
+            annotation=bool,
+        ),
+        inspect.Parameter(
+            "workers",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                None,
+                "--workers",
+                min=1,
+                help=(
+                    "Maximum parallel worker processes for multi-skill runs. "
+                    f"Default: min(CPU cores, step count) ({os.cpu_count() or 1} cores detected)."
+                ),
+            ),
+            annotation=int | None,
+        ),
+    ]
+
+
 def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
     params_model = skill_cls.Params
     params_signature = build_params_signature(params_model)
@@ -167,193 +637,92 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         verbose: bool = False,
         resume: Path | None = None,
         strict_hash: bool = False,
+        workers: int | None = None,
         **kwargs: Any,
     ) -> None:
-        state: AppState = ctx.obj
-        # --verbose is accepted here too (not just before the subcommand) since
-        # that is where a user re-running a failed command naturally types it.
-        effective_verbose = state.verbose or verbose
-        # None until a run directory exists: a failure before that point
-        # (bad params, unresolvable backend, missing capability, or a
-        # --resume path that cannot be read) must create nothing on disk --
-        # see the invariant documented in core/run_directory.py.
-        started: _StartedRun | None = None
-        start = time.monotonic()
-        step_fingerprint = ""
-        try:
-            params = params_model(**kwargs)
-            backend = resolve_backend(state.settings.default_backend)
-            _validate_capabilities(skill_cls, backend)
-            previous_trace: TraceRecord | None = None
-            if resume is not None:
-                run_dir = resolve_resume_directory(resume)
-                previous_manifest = read_manifest(run_dir)
-                previous_trace = read_trace(run_dir)
-                started = _StartedRun(
-                    run_dir=run_dir,
-                    created_at=previous_manifest.created_at,
-                    backend=backend,
-                    resumed_from=previous_trace.trace_id,
-                )
-            else:
-                run_dir, created_at = create_run_directory(
-                    state.settings.run_root, trace_id=state.trace_id
-                )
-                started = _StartedRun(
-                    run_dir=run_dir,
-                    created_at=created_at,
-                    backend=backend,
-                    resumed_from=None,
-                )
-            write_plan(run_dir, trace_id=state.trace_id, skill_names=[skill_cls.name])
-            skill_ctx = SkillContext(
-                backend=backend,
-                settings=state.settings,
-                trace_id=state.trace_id,
-                run_dir=run_dir,
-                artifacts=ArtifactStore(),
-                strict_hash=strict_hash,
-            )
-            skill = skill_cls()
-            input_files = skill.describe_inputs(params, strict_hash=strict_hash)
-            hash_mode = HASH_MODE_CONTENT if strict_hash else HASH_MODE_IDENTITY
-            step_fingerprint = compute_step_fingerprint(
-                input_files=input_files,
-                params=params,
-                skill_version=skill_cls.version,
-                backend_name=backend.name,
-                hash_mode=hash_mode,
-            )
-            previous_step = (
-                _previous_step_for_skill(previous_trace, skill_cls.name)
-                if previous_trace is not None
-                else None
-            )
-            if previous_step is not None and _can_reuse(previous_step, step_fingerprint):
-                _logger.info(
-                    "skipping skill '%s' (cache hit, fingerprint %s)",
-                    skill_cls.name,
-                    step_fingerprint,
-                )
-                result = _result_from_cached_step(previous_step, input_files)
-            else:
-                _logger.info("running skill '%s' on backend '%s'", skill_cls.name, backend.name)
-                result = skill.run(skill_ctx, params)
-                if result.input_files:
-                    input_files = result.input_files
-        except Exception as exc:  # classified and reported at this CLI boundary
-            if started is not None:
-                error = classify(exc)
-                # inputs are empty here: they ride on SkillResult.input_files,
-                # and there is no SkillResult on a failed run -- accepted as
-                # honest for this ticket, see core/run_directory.py.
-                write_manifest(
-                    started.run_dir,
-                    trace_id=state.trace_id,
-                    tool_version=tool_version(),
-                    settings=state.settings,
-                    input_files=[],
-                    created_at=started.created_at,
-                )
-                write_trace(
-                    started.run_dir,
-                    trace_id=state.trace_id,
-                    resumed_from=started.resumed_from,
-                    steps=[
-                        TraceStep(
-                            skill=skill_cls.name,
-                            status=SkillStatus.FAILED.value,
-                            backend=started.backend.name,
-                            duration_s=time.monotonic() - start,
-                            cache_hit=False,
-                            warnings=[],
-                            artifacts=[],
-                            error={"type": type(error).__name__, "message": error.message},
-                            fingerprint=step_fingerprint,
-                        )
-                    ],
-                )
-                write_report_placeholder(started.run_dir, trace_id=state.trace_id)
-            report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
-            return
-        run_dir = started.run_dir
-        _logger.info(
-            "skill '%s' completed in %.3fs (backend '%s')",
-            result.skill,
-            result.duration_s,
-            result.backend_used,
+        _ = workers  # single-skill runs stay in-process; --workers applies to multi only
+        _run_targets(
+            ctx,
+            [skill_cls.name],
+            verbose=verbose,
+            resume=resume,
+            strict_hash=strict_hash,
+            use_process_pool=False,
+            **kwargs,
         )
-        write_manifest(
-            run_dir,
-            trace_id=state.trace_id,
-            tool_version=tool_version(),
-            settings=state.settings,
-            input_files=result.input_files,
-            created_at=started.created_at,
-        )
-        write_trace(
-            run_dir,
-            trace_id=state.trace_id,
-            resumed_from=started.resumed_from,
-            steps=[_trace_step_from_result(result, step_fingerprint)],
-        )
-        write_report_placeholder(run_dir, trace_id=state.trace_id)
-        _print_result(result, run_dir)
 
-    context_parameter = inspect.Parameter(
-        "ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context
-    )
-    verbose_parameter = inspect.Parameter(
-        "verbose",
-        inspect.Parameter.KEYWORD_ONLY,
-        default=typer.Option(
-            False,
-            "--verbose",
-            help="On error, print the full traceback instead of a one-line summary.",
-        ),
-        annotation=bool,
-    )
-    resume_parameter = inspect.Parameter(
-        "resume",
-        inspect.Parameter.KEYWORD_ONLY,
-        default=typer.Option(
-            None,
-            "--resume",
-            help=(
-                "Continue in an existing run directory, skipping steps whose "
-                "fingerprint is unchanged. Does not create a second directory."
-            ),
-        ),
-        annotation=Path | None,
-    )
-    strict_hash_parameter = inspect.Parameter(
-        "strict_hash",
-        inspect.Parameter.KEYWORD_ONLY,
-        default=typer.Option(
-            False,
-            "--strict-hash",
-            help=(
-                "Identify input files by content hash instead of path, size, and "
-                "mtime. Large trajectories: hashing reads the whole file."
-            ),
-        ),
-        annotation=bool,
-    )
     _command.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
-        [
-            context_parameter,
-            verbose_parameter,
-            resume_parameter,
-            strict_hash_parameter,
-            *params_signature.parameters.values(),
-        ]
+        [*_common_run_parameters(), *params_signature.parameters.values()]
     )
     _command.__doc__ = skill_cls.description
     _command.__name__ = f"run_{skill_cls.name}"
     return _command
 
 
+def _merged_params_signature() -> inspect.Signature:
+    seen: dict[str, Any] = {}
+    for skill_cls in all_skills().values():
+        for field_name, field_info in skill_cls.Params.model_fields.items():
+            if field_name not in seen:
+                seen[field_name] = field_info
+
+    parameters = []
+    for field_name, field_info in seen.items():
+        cli_flag = f"--{field_name.replace('_', '-')}"
+        default = None if field_info.default is PydanticUndefined else field_info.default
+        option = typer.Option(default, cli_flag, help=field_info.description or "")
+        parameters.append(
+            inspect.Parameter(
+                field_name,
+                inspect.Parameter.KEYWORD_ONLY,
+                default=option,
+                annotation=field_info.annotation,
+            )
+        )
+    return inspect.Signature(parameters)
+
+
+def _build_multi_run_command() -> Any:
+    params_signature = _merged_params_signature()
+
+    def _multi_command(
+        ctx: typer.Context,
+        skills: list[str],
+        verbose: bool = False,
+        resume: Path | None = None,
+        strict_hash: bool = False,
+        workers: int | None = None,
+        **kwargs: Any,
+    ) -> None:
+        _run_targets(
+            ctx,
+            skills,
+            verbose=verbose,
+            resume=resume,
+            strict_hash=strict_hash,
+            workers=workers,
+            use_process_pool=True,
+            **kwargs,
+        )
+
+    skills_parameter = inspect.Parameter(
+        "skills",
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        default=inspect.Parameter.empty,
+        annotation=list[str],
+    )
+    _multi_command.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        [skills_parameter, *_common_run_parameters(), *params_signature.parameters.values()]
+    )
+    _multi_command.__doc__ = (
+        "Run multiple analysis skills in parallel when they have no dependencies."
+    )
+    _multi_command.__name__ = "run_multi"
+    return _multi_command
+
+
 def register_skill_commands() -> None:
     """Wire every registered skill up as a `run_app` subcommand. Call once at CLI startup."""
     for skill_name, skill_cls in all_skills().items():
         run_app.command(name=skill_name)(_build_run_command(skill_cls))
+    run_app.command(name="_multi", hidden=True)(_build_multi_run_command())

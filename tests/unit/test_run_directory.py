@@ -75,12 +75,37 @@ def test_write_manifest_contains_trace_id_tool_version_config_and_inputs(
     ]
 
 
-def test_write_plan_contains_skill_steps(tmp_path: Path) -> None:
-    path = write_plan(tmp_path, trace_id="abc123", skill_names=["rmsd"])
+def test_write_plan_contains_execution_graph(tmp_path: Path) -> None:
+    from gmx_agent.core.run_directory import PlanStepRecord
+
+    path = write_plan(
+        tmp_path,
+        trace_id="abc123",
+        targets=["rmsf"],
+        layers=[["pca"], ["rmsf"]],
+        steps=[
+            PlanStepRecord(
+                skill="pca",
+                requires=(),
+                auto_added=True,
+                layer=0,
+            ),
+            PlanStepRecord(
+                skill="rmsf",
+                requires=("pca",),
+                auto_added=False,
+                layer=1,
+            ),
+        ],
+    )
 
     data = json.loads(path.read_text())
     assert data["trace_id"] == "abc123"
-    assert data["steps"] == [{"skill": "rmsd"}]
+    assert data["targets"] == ["rmsf"]
+    assert data["layers"] == [["pca"], ["rmsf"]]
+    assert data["steps"][0]["skill"] == "pca"
+    assert data["steps"][0]["auto_added"] is True
+    assert data["steps"][1]["requires"] == ["pca"]
 
 
 def test_write_trace_records_step_fingerprint_and_resumed_from(tmp_path: Path) -> None:
