@@ -28,6 +28,25 @@ class RmsdBackendResult:
 
 
 @dataclass(frozen=True)
+class HbondPairRanking:
+    """One donor-acceptor residue pair ranked by occurrence across the trajectory."""
+
+    donor_resname: str
+    donor_resid: int
+    acceptor_resname: str
+    acceptor_resid: int
+    occurrence_count: int
+
+
+@dataclass(frozen=True)
+class HbondBackendResult:
+    """Hydrogen-bond count per frame and the most frequent donor-acceptor pairs."""
+
+    hbond_count: list[int]
+    top_pairs: tuple[HbondPairRanking, ...]
+
+
+@dataclass(frozen=True)
 class RmsfBackendResult:
     """Per-residue RMS fluctuation, already normalized to nm and aggregated
     by residue id (duplicate resids within the selection -- e.g. a
@@ -52,6 +71,17 @@ class Backend(ABC):
     def compute_rmsf(
         self, topology: Path, trajectory: Path, selection: str
     ) -> RmsfBackendResult: ...
+
+    @abstractmethod
+    def compute_hbonds(
+        self,
+        topology: Path,
+        trajectory: Path,
+        *,
+        distance_cutoff_nm: float = 0.3,
+        angle_cutoff_deg: float = 150.0,
+        top_n_pairs: int = 5,
+    ) -> HbondBackendResult: ...
 
     def check_pbc(self, topology: Path, trajectory: Path, selection: str = "all") -> list[str]:
         """Return heuristic PBC warnings for a trajectory; empty by default."""
