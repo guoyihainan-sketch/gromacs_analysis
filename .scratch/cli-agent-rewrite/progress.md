@@ -119,7 +119,7 @@
 | 02 与 03 的合并顺序 | 加严后的守卫对 03 的代码退出 1，违规是 `tests/unit/test_cli_run_rmsd.py` 用 `/no/such/*.xtc` 制造「文件不存在」。**裁定守卫无错、测试改用 `tmp_path`**——既消违规，又去掉「`/no/such/` 恰好不存在」这个隐含假设。故顺序为：03 修复轮落地 → 合并 02 分支 → 在合并后的树上重跑守卫确认退出 0 |
 | 03 两轴复核的取舍 | **删**（越界预建）：`Settings.workers`（08 号票所有）、`skills/registry.get`（无调用方）。**留**（票据契约明文要求，虽暂无消费方）：`RetryPolicy`、`LLMError`、`SkillResult` 的 `status`/`warnings`/`cache_hit`。**留但去重**：`backends/registry.py`——它是 `default_backend` 之所以是真配置项而非硬编码 import 的原因 |
 | 指标类型契约现在就改 | `metrics: dict[str, float]` 迫使打印层靠硬编码指标名反推被丢掉的类型（`"rmsd_converged"` 在两个文件里各写一遍）。趁只有一个技能时改；等六个技能加报告层都继承了这个形状再改，代价高一个量级 |
-| 示踪弹基准数值（回归锚点） | 03 号票用 MDAnalysis 自带 AdK 轨迹（PSF/DCD，98 帧），默认选择 `protein and name CA`。编排者独立用 MDAnalysis 直算复现全部六位小数：mean 0.437884 nm、max 0.683341 nm、min 0.0、std 0.203347、98 帧。**埃→纳米换算已验证**。后续任何票据若改动 RMSD 路径，这组数字必须不变 |
+| 示踪弹基准数值（回归锚点） | 03 号票用 MDAnalysis 自带 AdK 轨迹（PSF/DCD，98 帧），默认选择 `protein and name CA`。编排者独立用 MDAnalysis 直算复现全部六位小数：mean 0.437884 nm、max 0.683341 nm、min 0.0、std 0.203347、98 帧，且 `converged: no`。**埃→纳米换算已验证**。后续任何票据若改动 RMSD 路径，这组数字必须不变。**`converged` 的布尔值也是锚点的一部分**：现有 CLI 测试只断言 `converged` 字样出现、不断言取值，派 04 时编排者把它误记为 `yes`，已按实测更正为 `no`（`_is_converged` 用后半段的变异系数判据，阈值 0.1） |
 
 ## 04 号票派票裁定
 
@@ -136,6 +136,24 @@
 | `n_workers`/`frame_parallel` 不加 | PRD 的 `SkillContext` 里有，但归 08 与 16 号票（同 03 删 `Settings.workers` 的理由） |
 | rmsd 只落一件产物 | 04 落 kind 为 `timeseries` 的机器可读结果对象（JSON）。**带单位后缀表头的原始数据表格与图归 18 号票**——现在写 CSV 会预先占用 18 的表头契约 |
 | 03 的 stdout 输出不动 | 六位回归锚点、指标渲染格式原样保留，只增加一行 run 目录路径。既有 CLI 测试必须继续通过 |
+
+### 04 号票落地的磁盘契约（05/06/08/18/19 直接依赖其形状）
+
+commit `36108e5`。05、06、08、18、19 都往这些文件里加字段，形状写在这里以免各自猜。
+
+```
+<GMXA_RUN_ROOT|runs>/<YYYYmmddTHHMMSSZ>-<trace_id[:8]>/
+├── manifest.json   {trace_id, tool_version, created_at, config, inputs[]}
+├── plan.json       {trace_id, steps: [{skill}]}
+├── trace.json      {trace_id, steps: [{skill, status, backend, duration_s, cache_hit, warnings[], artifacts[]}]}
+├── report.md       占位，19 号票替换正文
+└── artifacts/<skill>/...
+```
+
+- `Artifact` 六字段：`kind`、`path`（**相对 run_dir**）、`producer`、`units`、`meta`、`fingerprint`
+- `inputs[]` 每项：`path`（**绝对**）、`size_bytes`、`mtime_ns`
+- 新增 seam `SkillResult.input_files`：票据没点名，是为了在不把输入搬进 `SkillContext`（裁定 6）的前提下让技能告诉 manifest 它实际解析了哪些文件。**08 号票多技能执行时要重新审视这个 seam**
+- rmsd 落一件 `artifacts/rmsd/rmsd_timeseries.json`，kind `timeseries`，units `nm`
 
 ## 环境陷阱
 
@@ -154,6 +172,49 @@
 这是唯一被外部输入阻塞的票据。需要用户通过 SSH 从另一台有数据的机器提供：降采样至 200–500 帧且已做周期性边界修正的真实蛋白轨迹、对应拓扑与索引文件、**以及在源机器上用 GROMACS 原生命令跑出的全套基准输出**（双后端数值一致性测试的唯一真源，缺此项该验收作废）、加体系元信息。总体积不超过 50 MB。详细规格见该票据正文与 PRD 附录 B。
 
 它不阻塞任何主线票据，只阻塞 28 号票的覆盖率徽章。
+
+## 派票 prompt 模板
+
+子 agent 看不到编排对话，每次都得从零知道全部约束。这七块是每张票都要抄的，照填即可，不要凭记忆重新推导：
+
+1. **定位**：仓库路径、分支、当前 HEAD、工作树是否干净；先读哪两个 skill（`tdd` + `implement`），并明确**剥掉 `implement` 最后的 `/code-review` 步骤**（复核由编排者另派）；提交到当前分支、不推送。
+2. **索引**：票据路径（checklist 即验收契约）、本账本要读的章节清单、PRD 的相关 FR 编号与行号区间（**并声明 PRD 被 gitignore、不入库、不得大段抄进仓库**）、`AGENTS.md`。
+3. **本票的裁定**：编排者在派票前定下的边界，逐条列，注明「不要重新讨论」。没有这一块，子 agent 会自己发明契约。
+4. **PRD 哪里过时**：凡 PRD 的代码草图与仓库现状冲突，声明**以代码为准**，并点名具体哪几处（当前：`SkillResult.metrics` 是 `dict[str, Metric]`、`units` 是派生属性）。
+5. **回归锚点**：不得变动的既有行为与具体数值（当前见「执行期裁定」表的示踪弹基准数值那一行，含 `converged: no`），以及哪些既有测试必须继续通过。
+6. **硬边界与环境**：四条 CI 守卫规则（`shell=True`、config 包外读环境变量、绝对路径字面量含测试与 f-string、Web 框架）+ 要求它先读 `scripts/boundary_guard.py`；环境事实（3.11 钉死且 `.python-version` 不可删、只有 uv、无 GROMACS/Ollama/GPU/数据、`MDAnalysisTests` 测试专属、`fail_under=80`）。
+7. **完成标准与回报要求**：本地按顺序跑完 CI 全六步且全绿、不得绕过 pre-commit；回报里必须包含 commit SHA、**落地的磁盘/接口契约原文**（后续票据要照抄）、改了哪些既有文件及原因、checklist 里含糊之处怎么选的、故意留给后面哪张票、六步各自的结果。
+
+复核 prompt 另有两块：**明确「你是复核者，不许改文件、不许提交」**，以及把编排者读 diff 时的怀疑作为「线索」给出并要求**独立证实或推翻**（不能让复核者照单确认）。
+
+## 会话交接 prompt
+
+上下文将满时，把下面这段贴进新对话即可接手；除「当前进度」一段需按实际改写外，其余原样可用。
+
+```text
+你是 /home/administrator/gmx-agent 的编排者，分支 rewrite/cli-agent。
+你不直接写实现代码：派子 agent 写、复核、更新本账本并提交。
+
+先读（顺序固定）：
+1. .scratch/cli-agent-rewrite/progress.md —— 唯一持久状态。「如何接手」「当前接手点」
+   「执行协议」「跨票据耦合」「执行期裁定」「派票 prompt 模板」「环境陷阱」全读，不跳读。
+2. git log --oneline -8 && git status --short —— 账本可能落后于代码，代码为准。
+3. .scratch/cli-agent-rewrite/issues/ —— 31 张票，checklist 即验收契约。
+4. .local-docs/gmx-agent-refactor-prd.md —— 本地专属、被 gitignore、不入库。
+5. AGENTS.md、docs/agents/issue-tracker.md、docs/agents/triage-labels.md
+
+当前进度：见账本「当前接手点」（按实际改写：哪张票 done/wip、有无未提交残留、
+执行前沿是哪张、哪些票虽已解除前置但因改同一批文件必须串行）。
+
+你的任务：
+1. 若在途票据已落地，先在主树自己重跑 CI 全六步（不能只信子 agent 的回报）。
+2. 按「执行协议」的分档派复核；发现整理成精确修复清单派**新** agent 修，不要 resume 原 agent。
+3. 更新 progress.md（状态表、执行期裁定、新暴露的跨票据耦合、落地的磁盘契约）并提交。
+4. 再按「派票 prompt 模板」派下一张票。
+
+铁律：同一工作树内不得并行两个实现 agent；不得绕过 pre-commit；不得 force-push；
+远端 origin 的 master 与历史原样保留。
+```
 
 ## 建议下一个会话调用的 skill
 
