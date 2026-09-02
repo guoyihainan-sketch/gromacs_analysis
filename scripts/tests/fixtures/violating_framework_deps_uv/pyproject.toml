@@ -1,0 +1,10 @@
+[project]
+name = "fixture"
+version = "0.0.0"
+dependencies = ["typer>=0.12"]
+
+[tool.uv]
+dev-dependencies = [
+    "pytest>=8.0",
+    "streamlit>=1.30",
+]

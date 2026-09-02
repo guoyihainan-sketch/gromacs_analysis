@@ -3,12 +3,18 @@
 hard boundaries (shelling out unsafely, reading env vars outside the config
 module, hardcoding absolute paths, or depending on a web framework).
 
-Run directly against a set of paths (files or directories):
+Run directly against a set of paths (files or directories), invoked with
+the current working directory set to the repository root:
 
     python scripts/boundary_guard.py src tests pyproject.toml
 
 Exits 0 with no output when clean, exits 1 and prints one
 `path:line: [rule] message` line per violation otherwise.
+
+All checks are AST-driven rather than substring/regex scans, specifically
+so that renaming an import, aliasing a module, or wrapping a literal in an
+f-string does not let a violation slip past the guard. See each check
+function's docstring for exactly what it resolves.
 
 This script's own source necessarily contains the patterns it searches for
 (as string literals), so it always excludes itself from its own scan.
@@ -17,17 +23,34 @@ This script's own source necessarily contains the patterns it searches for
 from __future__ import annotations
 
 import ast
+import re
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 FORBIDDEN_FRAMEWORKS = ("gradio", "streamlit", "fastapi", "flask")
+SUBPROCESS_CALL_NAMES = {
+    "run",
+    "Popen",
+    "call",
+    "check_call",
+    "check_output",
+    "getoutput",
+    "getstatusoutput",
+}
+ENV_READ_ATTRS = {"getenv", "environ", "environb", "getenvb"}
 
 # Directories that hold ticket markdown, planning docs, and local notes.
 # These describe the boundary rules in prose/code fences and would trip a
 # naive scan; they are never part of shipped source and are always excluded.
-EXCLUDED_DIR_NAMES = {".scratch", "docs", ".local-docs", ".git", ".venv", "__pycache__"}
+# Anchored to the top level of the invocation root (see _is_excluded) so a
+# nested package that happens to be named e.g. "docs" is still scanned.
+ROOT_EXCLUDED_DIR_NAMES = {".scratch", "docs", ".local-docs"}
+# Tooling/VCS artifacts that are excluded no matter how deep they appear
+# (every package can have its own __pycache__, for instance).
+ANYWHERE_EXCLUDED_DIR_NAMES = {".git", ".venv", "__pycache__"}
 
 
 @dataclass(frozen=True)
@@ -44,7 +67,17 @@ class Violation:
 def _is_excluded(path: Path) -> bool:
     if path.resolve() == Path(__file__).resolve():
         return True
-    return any(part in EXCLUDED_DIR_NAMES for part in path.parts)
+    if any(part in ANYWHERE_EXCLUDED_DIR_NAMES for part in path.parts):
+        return True
+    # The guard is always invoked with cwd == repository root (see the CI
+    # workflow), so a path's first component relative to cwd tells us
+    # whether it sits directly under one of the excluded root directories,
+    # as opposed to merely containing a same-named directory deeper down.
+    try:
+        rel = path.resolve().relative_to(Path.cwd().resolve())
+    except ValueError:
+        rel = path
+    return bool(rel.parts) and rel.parts[0] in ROOT_EXCLUDED_DIR_NAMES
 
 
 def _iter_python_files(paths: list[Path]) -> list[Path]:
@@ -57,20 +90,115 @@ def _iter_python_files(paths: list[Path]) -> list[Path]:
     return files
 
 
+def _iter_toml_files(paths: list[Path]) -> list[Path]:
+    files: list[Path] = []
+    for path in paths:
+        if path.is_dir():
+            files.extend(p for p in sorted(path.rglob("*.toml")) if not _is_excluded(p))
+        elif path.suffix == ".toml" and not _is_excluded(path):
+            files.append(path)
+    return files
+
+
+def _safe_parse(file: Path) -> ast.Module | None:
+    try:
+        return ast.parse(file.read_text(), filename=str(file))
+    except SyntaxError:
+        return None
+
+
+# --- import-alias resolution -------------------------------------------------
+#
+# A module can be reached under any name a contributor chooses: `import os`,
+# `import os as _os`, `from os import getenv`, `from os import getenv as g`.
+# Rather than special-case every rule, each check collects the bindings once
+# per file and asks "does this expression resolve to module.attr?" via
+# _resolves_to, regardless of which import shape was used to reach it.
+
+
+@dataclass(frozen=True)
+class ImportBindings:
+    # local name -> dotted module path, e.g. {"_os": "os", "sp": "subprocess"}
+    module_aliases: dict[str, str] = field(default_factory=dict)
+    # local name -> (module, original attr name), e.g. {"ge": ("os", "getenv")}
+    attr_aliases: dict[str, tuple[str, str]] = field(default_factory=dict)
+
+
+def _collect_import_bindings(tree: ast.Module) -> ImportBindings:
+    module_aliases: dict[str, str] = {}
+    attr_aliases: dict[str, tuple[str, str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.split(".")[0]
+                module_aliases[local] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                local = alias.asname or alias.name
+                attr_aliases[local] = (node.module, alias.name)
+    return ImportBindings(module_aliases, attr_aliases)
+
+
+def _resolves_to(
+    node: ast.expr, bindings: ImportBindings, module: str, attrs: set[str]
+) -> str | None:
+    """Return the resolved attr name if `node` is an access of `module.attr`
+    for one of `attrs`, however it was imported or aliased; else None."""
+    if (
+        isinstance(node, ast.Attribute)
+        and node.attr in attrs
+        and isinstance(node.value, ast.Name)
+        and bindings.module_aliases.get(node.value.id) == module
+    ):
+        return node.attr
+    if isinstance(node, ast.Name):
+        binding = bindings.attr_aliases.get(node.id)
+        if binding and binding[0] == module and binding[1] in attrs:
+            return binding[1]
+    return None
+
+
+# --- rule 1: shell=True (and any other non-literal-False shell=) -----------
+
+
+def _is_literal_false(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and node.value is False
+
+
 def check_shell_true(files: list[Path]) -> list[Violation]:
+    """Flag any call resolving to subprocess.{run,Popen,call,...} whose
+    `shell=` keyword argument is not the literal `False`. A non-literal
+    value (a variable, bool(x), 1, ...) is exactly the dangerous case: the
+    caller can't prove at review time that it won't be True at runtime, so
+    it is treated the same as an explicit shell=True.
+    """
     violations = []
     for file in files:
-        for lineno, line in enumerate(file.read_text().splitlines(), start=1):
-            if "shell=True" in line.replace(" ", ""):
-                violations.append(
-                    Violation(
-                        file,
-                        lineno,
-                        "shell-true",
-                        "shell=True is forbidden; use an argv list instead",
+        tree = _safe_parse(file)
+        if tree is None:
+            continue
+        bindings = _collect_import_bindings(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            attr = _resolves_to(node.func, bindings, "subprocess", SUBPROCESS_CALL_NAMES)
+            if attr is None:
+                continue
+            for kw in node.keywords:
+                if kw.arg == "shell" and not _is_literal_false(kw.value):
+                    violations.append(
+                        Violation(
+                            file,
+                            node.lineno,
+                            "shell-true",
+                            f"subprocess.{attr}(..., shell=...) with a non-literal-False "
+                            "value is forbidden; use an argv list instead",
+                        )
                     )
-                )
     return violations
+
+
+# --- rule 2: direct environment-variable reads outside the config module ----
 
 
 def _is_config_module(path: Path) -> bool:
@@ -88,40 +216,74 @@ def _is_config_module(path: Path) -> bool:
 
 
 def check_env_var_reads(files: list[Path]) -> list[Violation]:
+    """Flag any access resolving to os.getenv/os.environ/os.getenvb/
+    os.environb, regardless of how it's reached: `os.getenv(...)`,
+    `import os as _os; _os.environ[...]`, `from os import getenv; getenv(...)`,
+    `from os import environ; environ["X"]`, etc.
+    """
     violations = []
     for file in files:
         if _is_config_module(file):
             continue
-        for lineno, line in enumerate(file.read_text().splitlines(), start=1):
-            if "os.getenv(" in line or "os.environ" in line:
+        tree = _safe_parse(file)
+        if tree is None:
+            continue
+        bindings = _collect_import_bindings(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Attribute, ast.Name)):
+                continue
+            attr = _resolves_to(node, bindings, "os", ENV_READ_ATTRS)
+            if attr is not None:
                 violations.append(
                     Violation(
                         file,
-                        lineno,
+                        node.lineno,
                         "direct-env-read",
-                        "read env vars via the config module, not os.getenv/os.environ directly",
+                        f"direct access to os.{attr}; read env vars via the config module instead",
                     )
                 )
     return violations
 
 
+# --- rule 3: hardcoded absolute-path literals -------------------------------
+
+# A path segment made only of word characters, dots, and hyphens. Real
+# filesystem path components look like this; regex metacharacters
+# (^ $ ( ) [ ] { } | * + ? \) or whitespace inside a segment mean the string
+# is far more likely a regex pattern or something else than a literal path.
+_PATH_LIKE_SEGMENT = re.compile(r"^[\w.\-]*$")
+
+
 def _looks_like_absolute_path(value: str) -> bool:
-    """A string constant that looks like a hardcoded absolute filesystem
-    path: starts with '/' and has at least one more path segment (so a
-    lone '/' or a URL-scheme-relative string like '//host' doesn't count).
+    """A string constant is treated as a hardcoded absolute path when it
+    starts with exactly one '/' and every '/'-separated segment looks like
+    a plausible path component. This deliberately does NOT flag:
+      - a bare '/' (or '///') used as a join separator - no non-empty segment
+      - a scheme-relative URL like '//cdn.example.com/lib.js' - starts with '//'
+      - a URL with a scheme like 'https://example.com/path' - doesn't start with '/'
+      - a MIME type like 'application/json' - doesn't start with '/'
+      - a regex pattern like '/^[0-9]+$/' - its segment contains regex
+        metacharacters, which _PATH_LIKE_SEGMENT rejects
     """
     if not value.startswith("/") or value.startswith("//"):
         return False
-    segments = [s for s in value.split("/") if s]
-    return len(segments) >= 2
+    segments = value.split("/")[1:]
+    if not any(segments):
+        return False
+    return all(_PATH_LIKE_SEGMENT.match(seg) for seg in segments)
 
 
 def check_absolute_path_literals(files: list[Path]) -> list[Violation]:
+    """Flag string constants that look like absolute paths, including
+    inside f-strings: `ast.walk` already descends into `ast.JoinedStr.values`
+    and yields their literal `ast.Constant` fragments like any other node,
+    so `f"/var/data/{name}"` is caught via the same Constant check as a
+    plain string literal.
+    """
     violations = []
     for file in files:
-        try:
-            tree = ast.parse(file.read_text(), filename=str(file))
-        except SyntaxError:
+        tree = _safe_parse(file)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             if (
@@ -140,41 +302,120 @@ def check_absolute_path_literals(files: list[Path]) -> list[Violation]:
     return violations
 
 
+# --- rule 4: web frameworks, in source (static + dynamic) and in deps ------
+
+
 def check_web_framework_imports(files: list[Path]) -> list[Violation]:
+    """Flag `import gradio`/`from fastapi import X`-style static imports,
+    and `importlib.import_module("streamlit")`-style dynamic imports
+    (however `importlib`/`import_module` itself was imported or aliased).
+    """
     violations = []
     for file in files:
-        try:
-            tree = ast.parse(file.read_text(), filename=str(file))
-        except SyntaxError:
+        tree = _safe_parse(file)
+        if tree is None:
             continue
+        bindings = _collect_import_bindings(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
-                imports = [(alias.name.split(".")[0], node.lineno) for alias in node.names]
+                for alias in node.names:
+                    name = alias.name.split(".")[0]
+                    if name.lower() in FORBIDDEN_FRAMEWORKS:
+                        violations.append(
+                            Violation(
+                                file,
+                                node.lineno,
+                                "web-framework",
+                                f"forbidden web framework import '{name}'",
+                            )
+                        )
             elif isinstance(node, ast.ImportFrom) and node.module:
-                imports = [(node.module.split(".")[0], node.lineno)]
-            else:
-                imports = []
-            for name, lineno in imports:
+                name = node.module.split(".")[0]
                 if name.lower() in FORBIDDEN_FRAMEWORKS:
                     violations.append(
                         Violation(
                             file,
-                            lineno,
+                            node.lineno,
                             "web-framework",
                             f"forbidden web framework import '{name}'",
                         )
                     )
+            elif isinstance(node, ast.Call):
+                attr = _resolves_to(node.func, bindings, "importlib", {"import_module"})
+                if attr is None:
+                    continue
+                arg = node.args[0] if node.args else None
+                if arg is None:
+                    arg = next((kw.value for kw in node.keywords if kw.arg == "name"), None)
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    name = arg.value.split(".")[0]
+                    if name.lower() in FORBIDDEN_FRAMEWORKS:
+                        violations.append(
+                            Violation(
+                                file,
+                                node.lineno,
+                                "web-framework",
+                                f"forbidden dynamic import of '{arg.value}'",
+                            )
+                        )
     return violations
 
 
-def _iter_toml_files(paths: list[Path]) -> list[Path]:
-    files: list[Path] = []
-    for path in paths:
-        if path.is_dir():
-            files.extend(p for p in sorted(path.rglob("*.toml")) if not _is_excluded(p))
-        elif path.suffix == ".toml" and not _is_excluded(path):
-            files.append(path)
-    return files
+@dataclass(frozen=True)
+class DependencyTable:
+    """One place a project can declare dependencies. `path` navigates the
+    parsed TOML dict; `kind` says how to read dependency name strings out
+    of whatever lives at that path. Adding support for another tool's
+    dependency table is a one-line addition to DEPENDENCY_TABLES below.
+    """
+
+    path: tuple[str, ...]
+    kind: str  # "list" | "dict-of-lists" | "table-keys"
+
+
+DEPENDENCY_TABLES: tuple[DependencyTable, ...] = (
+    DependencyTable(("project", "dependencies"), "list"),
+    DependencyTable(("project", "optional-dependencies"), "dict-of-lists"),
+    DependencyTable(("dependency-groups",), "dict-of-lists"),
+    DependencyTable(("tool", "uv", "dev-dependencies"), "list"),
+    DependencyTable(("tool", "poetry", "dependencies"), "table-keys"),
+)
+
+
+def _get_nested(data: dict[str, Any], path: tuple[str, ...]) -> object | None:
+    node: object = data
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return None
+        node = node[key]
+    return node
+
+
+def _extract_dependency_names(data: dict[str, Any], table: DependencyTable) -> list[str]:
+    node = _get_nested(data, table.path)
+    if node is None:
+        return []
+    if table.kind == "list":
+        return [str(d) for d in node] if isinstance(node, list) else []
+    if table.kind == "dict-of-lists":
+        names: list[str] = []
+        if isinstance(node, dict):
+            for deps in node.values():
+                if isinstance(deps, list):
+                    names.extend(str(d) for d in deps)
+        return names
+    if table.kind == "table-keys":
+        # Poetry-style tables map package name -> version constraint
+        # directly, e.g. {"fastapi": "^0.111"}; the key IS the dependency.
+        return [str(k) for k in node] if isinstance(node, dict) else []
+    return []
+
+
+def _find_line_for_dependency(file: Path, dep_string: str) -> int:
+    for lineno, line in enumerate(file.read_text().splitlines(), start=1):
+        if dep_string in line:
+            return lineno
+    return 1
 
 
 def check_web_framework_dependencies(toml_files: list[Path]) -> list[Violation]:
@@ -184,20 +425,15 @@ def check_web_framework_dependencies(toml_files: list[Path]) -> list[Violation]:
             data = tomllib.loads(file.read_text())
         except tomllib.TOMLDecodeError:
             continue
-        dep_lists = [data.get("project", {}).get("dependencies", [])]
-        for group_deps in data.get("dependency-groups", {}).values():
-            dep_lists.append(group_deps)
-        for extra_deps in data.get("project", {}).get("optional-dependencies", {}).values():
-            dep_lists.append(extra_deps)
-        for deps in dep_lists:
-            for dep in deps:
-                dep_name = dep.lower()
+        for table in DEPENDENCY_TABLES:
+            for dep in _extract_dependency_names(data, table):
+                dep_lower = dep.lower()
                 for framework in FORBIDDEN_FRAMEWORKS:
-                    if dep_name.startswith(framework):
+                    if dep_lower.startswith(framework):
                         violations.append(
                             Violation(
                                 file,
-                                1,
+                                _find_line_for_dependency(file, dep),
                                 "web-framework",
                                 f"forbidden web framework dependency '{dep}'",
                             )
