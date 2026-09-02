@@ -25,6 +25,7 @@
 - 分支 `rewrite/cli-agent`，从**空历史**起的孤立分支
 - 远端 `origin` 指向老项目 `guoyihainan-sketch/gromacs_analysis`，其 `master` 与历史**原样保留，不得 force-push**
 - 本分支尚未推送
+- **待用户决策**：CI 的触发条件是 `push: branches: [master]` 与 `pull_request`。本项目在 `rewrite/cli-agent` 上开发，因此**推送本分支不会触发任何 CI**，只有开 PR 才会跑。分支策略（是否让本分支成为新主干、是否改名）属于用户决策，28 与 30 号票会再碰到，届时需同步修正触发条件
 
 ## 票据状态
 
@@ -33,8 +34,8 @@
 | # | 票据 | 状态 | commit |
 |---|---|---|---|
 | 01 | 项目骨架与可安装性 | **done** | `2809c60` + 修复轮 `b5c2e6f` |
-| 02 | 边界守卫 CI | **done**（待合并，见下方合并顺序） | `342ad68` + 修复轮 `a3307cc`，分支 `ticket-02-boundary-guard-ci` |
-| 03 | 示踪弹 `run rmsd --demo` | **wip**（两轴复核已出，修复轮进行中） | `66fbb99`。两轴共 10 项发现，全部经编排者实测复现 |
+| 02 | 边界守卫 CI | **done** | `342ad68` + 修复轮 `a3307cc`，已合并（`4c6d3a5`）+ 合并后修复 `9b850fe` |
+| 03 | 示踪弹 `run rmsd --demo` | **done** | `66fbb99` + 修复轮 `61ac53b` + 补修 `78b2bb3`。两轴复核 10 项发现全部落地 |
 | 04 | run 目录与元数据 | todo | |
 | 05 | 可插拔性实证（rmsf + skills 命令） | todo | |
 | 06 | 缓存与断点续跑 | todo | |
@@ -85,6 +86,7 @@
 | 契约 | 依赖方 | 被依赖方 | 不满足的后果 |
 |---|---|---|---|
 | 配置模块必须是位于 `src/gmx_agent/config/` 的**包**，不能是包根下的 `config.py` 或 `settings.py` | 02 号票的守卫（环境变量豁免按字面路径片段 `gmx_agent/config/` 匹配） | 03 号票创建配置模块 | 豁免不触发，配置模块自身读环境变量被判违规，CI 变红。**这是响的失败而非静默失效**（复核者据此判定该耦合可接受），但报错信息会误导——只说「不许直接读环境变量」，指不到真正原因。**已于 03 号票落地后核验满足**：`src/gmx_agent/config/{__init__.py,settings.py}` 确为包。02 合回后需再跑一次守卫确认 |
+| `load_settings()` 的环境变量名重建假设「任何 `ValidationError` 都源于坏的环境变量覆盖」 | 07 号票（五层配置优先级） | 03 号票的 `config/settings.py` | 用 `error["loc"][0]` 拼出 `GMXA_` + 字段名。当前三个字段都是无别名的平坦标量、且没有字段的默认值本身非法，故不会误报；但**未来某字段的默认值非法时，会把错误归咎于用户根本没设过的环境变量**——静默误导。嵌套子模型与字段别名同样处理不对。07 号票新增设置项时必须一并修正 |
 | trace_id 用 `contextvars` 传递，跨进程边界不自动继承 | 08 号票的进程池、16 号票的帧级并行 | 03 号票的 `core.logging_setup` | 子进程里的日志丢失 trace_id，**静默失效**——日志照常产出，只是关联不上。每个 worker 入口必须显式调用 `set_trace_id()`。03 号票已在代码注释中标注 |
 | 守卫的排除列表覆盖 `.scratch`、`docs`、`.local-docs` 与守卫自身 | 02 号票 | 票据与文档目录结构 | 过度排除会导致 CI 恒绿,是本票最坏的失败模式。已实测:对真实 `src`/`tests` 退出 0、对 `.scratch` 也退出 0,两侧都对 |
 
@@ -100,6 +102,8 @@
 | 许可证声明延后 | 01 号票曾声明 `license = "MIT"` 但仓库无 LICENSE 文件，已移除该声明。许可证文件与元数据一起在 30 号票落地 |
 | `gmxa.toml` 忽略规则撤回 | 01 号票一刀切忽略该文件名，预先占用了 07 号票的配置分层设计，已撤回 |
 | `MDAnalysisTests` 为测试专属依赖 | 03 号票将其放入 test 依赖组，并经 `tool.uv.default-groups` 默认安装，使 `uv sync` + `pytest` 开箱即用；但**永不作为运行时依赖**。缺失时 `--demo` 降级为可执行的提示而非抛异常 |
+| 合并 02 时暴露的第二处集成故障 | CI 的 `boundary guard self-tests` 步骤退出 1：`addopts` 带 `--cov=gmx_agent`，守卫自测不碰包代码 → 覆盖率 0% 撞上 `fail_under=80`，20 个测试全过但构建变红。**根因同前**：02 从 `fe11200` 分叉时覆盖率门槛还不存在（03 才加）。已在该步骤加 `--no-cov` 并注明原因（`9b850fe`）。教训：涉及 CI 的票据合并后必须在合并树上把 CI 全序列跑一遍，不能只跑守卫 |
+| `uv sync --all-extras` 与依赖组 | 02 写的 CI 安装命令用 `--all-extras`（管 extras 不管 groups），而 03 把 `MDAnalysisTests` 放进了 **group**。实测**无碍**：`[tool.uv] default-groups = ["dev", "test"]` 使其被默认安装。若后续有票据改动 `default-groups`，CI 会静默装不上测试依赖 |
 | 02 与 03 的合并顺序 | 加严后的守卫对 03 的代码退出 1，违规是 `tests/unit/test_cli_run_rmsd.py` 用 `/no/such/*.xtc` 制造「文件不存在」。**裁定守卫无错、测试改用 `tmp_path`**——既消违规，又去掉「`/no/such/` 恰好不存在」这个隐含假设。故顺序为：03 修复轮落地 → 合并 02 分支 → 在合并后的树上重跑守卫确认退出 0 |
 | 03 两轴复核的取舍 | **删**（越界预建）：`Settings.workers`（08 号票所有）、`skills/registry.get`（无调用方）。**留**（票据契约明文要求，虽暂无消费方）：`RetryPolicy`、`LLMError`、`SkillResult` 的 `status`/`warnings`/`cache_hit`。**留但去重**：`backends/registry.py`——它是 `default_backend` 之所以是真配置项而非硬编码 import 的原因 |
 | 指标类型契约现在就改 | `metrics: dict[str, float]` 迫使打印层靠硬编码指标名反推被丢掉的类型（`"rmsd_converged"` 在两个文件里各写一遍）。趁只有一个技能时改；等六个技能加报告层都继承了这个形状再改，代价高一个量级 |
