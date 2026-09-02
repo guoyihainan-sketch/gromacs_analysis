@@ -1,0 +1,37 @@
+# 本地专属文档，永不入库
+.local-docs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# 大文件：嵌入模型权重、向量库、轨迹
+*.safetensors
+*.bin
+*.ckpt
+chroma_db/
+*.xtc
+*.trr
+*.tpr
+!tests/data/**/*.xtc
+!tests/data/**/*.tpr
+
+# 运行产物
+runs/
+*.log
+
+# 配置密钥
+.env
+gmxa.toml
+
+# 工具缓存
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
