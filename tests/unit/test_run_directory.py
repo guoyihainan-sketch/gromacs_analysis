@@ -28,7 +28,7 @@ def test_create_run_directory_name_contains_timestamp_and_trace_id_short_code(
 ) -> None:
     before = datetime.now(UTC)
 
-    run_dir = create_run_directory(tmp_path, trace_id="0123456789ab")
+    run_dir, created_at = create_run_directory(tmp_path, trace_id="0123456789ab")
 
     assert run_dir.exists()
     assert run_dir.parent == tmp_path
@@ -37,12 +37,16 @@ def test_create_run_directory_name_contains_timestamp_and_trace_id_short_code(
     timestamp_part = run_dir.name.rsplit("-", 1)[0]
     parsed = datetime.strptime(timestamp_part, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
     assert abs((parsed - before).total_seconds()) < 30
+    # the returned created_at must agree with the directory's own timestamp,
+    # not be recomputed later against a different clock read
+    created_at_parsed = datetime.fromisoformat(created_at)
+    assert created_at_parsed.strftime("%Y%m%dT%H%M%SZ") == timestamp_part
 
 
 def test_create_run_directory_creates_missing_parents(tmp_path: Path) -> None:
     root = tmp_path / "nested" / "runs"
 
-    run_dir = create_run_directory(root, trace_id="abcdef123456")
+    run_dir, _created_at = create_run_directory(root, trace_id="abcdef123456")
 
     assert run_dir.is_dir()
 
@@ -58,11 +62,13 @@ def test_write_manifest_contains_trace_id_tool_version_config_and_inputs(
         tool_version="0.1.0",
         settings=Settings(),
         input_files=[input_file],
+        created_at="2026-01-01T00:00:00+00:00",
     )
 
     data = json.loads(path.read_text())
     assert data["trace_id"] == "abc123"
     assert data["tool_version"] == "0.1.0"
+    assert data["created_at"] == "2026-01-01T00:00:00+00:00"
     assert data["config"]["default_backend"] == "mdanalysis"
     assert data["inputs"] == [
         {"path": str(tmp_path / "traj.dcd"), "size_bytes": 42, "mtime_ns": 123}
@@ -116,6 +122,30 @@ def test_write_trace_contains_per_step_timing_backend_and_artifacts(tmp_path: Pa
             "fingerprint": "deadbeef",
         }
     ]
+    assert data["steps"][0]["error"] is None
+
+
+def test_write_trace_records_a_failed_step_with_its_error(tmp_path: Path) -> None:
+    step = TraceStep(
+        skill="rmsd",
+        status="failed",
+        backend="mdanalysis",
+        duration_s=0.01,
+        cache_hit=False,
+        warnings=[],
+        artifacts=[],
+        error={"type": "UserInputError", "message": "--topology file not found: x.psf"},
+    )
+
+    path = write_trace(tmp_path, trace_id="abc123", steps=[step])
+
+    data = json.loads(path.read_text())
+    assert data["steps"][0]["status"] == "failed"
+    assert data["steps"][0]["artifacts"] == []
+    assert data["steps"][0]["error"] == {
+        "type": "UserInputError",
+        "message": "--topology file not found: x.psf",
+    }
 
 
 def test_write_report_placeholder_is_markdown_containing_trace_id(tmp_path: Path) -> None:

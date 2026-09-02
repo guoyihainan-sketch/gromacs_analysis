@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from importlib import metadata as importlib_metadata
 
 import typer
 
@@ -13,8 +12,7 @@ from gmx_agent.cli.run import register_skill_commands, run_app
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import load_settings
 from gmx_agent.core.logging_setup import configure_logging, set_trace_id
-
-PACKAGE_NAME = "gmx-agent"
+from gmx_agent.core.version import tool_version
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -24,7 +22,7 @@ app.add_typer(run_app, name="run")
 
 def _version_callback(show_version: bool) -> None:
     if show_version:
-        typer.echo(importlib_metadata.version(PACKAGE_NAME))
+        typer.echo(tool_version())
         raise typer.Exit()
 
 

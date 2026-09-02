@@ -75,19 +75,24 @@ class ArtifactStore:
             matches = [a for a in matches if a.producer == producer]
             if not matches:
                 raise InternalError(f"no artifact of kind '{kind}' from producer '{producer}'")
-            return matches[0]
-        if not matches:
+        elif not matches:
             raise InternalError(f"no artifact of kind '{kind}'")
+        # Hoisted so it covers both branches: with `producer` given, every
+        # remaining match shares the same producer, so naming producers
+        # again would be useless -- name the competing paths instead.
         if len(matches) > 1:
+            if producer is not None:
+                paths = ", ".join(sorted(str(a.path) for a in matches))
+                raise InternalError(
+                    f"producer '{producer}' emitted multiple artifacts of kind '{kind}' "
+                    f"({paths}); ArtifactStore.get() cannot disambiguate further"
+                )
             producers = ", ".join(sorted(a.producer for a in matches))
             raise InternalError(
                 f"multiple producers of artifact kind '{kind}' ({producers}); "
                 "specify producer= to disambiguate"
             )
         return matches[0]
-
-    def all(self) -> list[Artifact]:
-        return list(self._artifacts)
 
 
 def write_json_artifact(

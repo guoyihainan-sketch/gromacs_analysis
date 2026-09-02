@@ -66,6 +66,39 @@ def test_get_with_producer_that_produced_nothing_of_that_kind_raises_internal_er
         store.get("timeseries", producer="rmsf")
 
 
+def test_get_same_producer_two_artifacts_of_same_kind_names_paths_not_producer() -> None:
+    # One producer emitting two artifacts of the same kind (e.g. a future
+    # radius-of-gyration skill's time series plot and distribution histogram,
+    # both kind "plot") can't be disambiguated by producer name -- naming
+    # producers again would be useless since they're identical here.
+    store = ArtifactStore()
+    first = Artifact(
+        kind="plot",
+        path=Path("artifacts/rog/timeseries.png"),
+        producer="rog",
+        units=None,
+        meta={},
+        fingerprint="aaaa",
+    )
+    second = Artifact(
+        kind="plot",
+        path=Path("artifacts/rog/histogram.png"),
+        producer="rog",
+        units=None,
+        meta={},
+        fingerprint="bbbb",
+    )
+    store.add(first)
+    store.add(second)
+
+    with pytest.raises(InternalError) as exc_info:
+        store.get("plot", producer="rog")
+
+    message = str(exc_info.value)
+    assert "artifacts/rog/timeseries.png" in message
+    assert "artifacts/rog/histogram.png" in message
+
+
 def test_write_json_artifact_writes_file_relative_to_run_dir_and_returns_artifact(
     tmp_path: Path,
 ) -> None:

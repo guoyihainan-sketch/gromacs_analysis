@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import inspect
 import logging
-from importlib import metadata as importlib_metadata
+import time
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +21,7 @@ from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.params import build_params_signature
 from gmx_agent.cli.state import AppState
 from gmx_agent.core.artifact import ArtifactStore
-from gmx_agent.core.errors import BackendError
+from gmx_agent.core.errors import BackendError, classify
 from gmx_agent.core.run_directory import (
     TraceStep,
     create_run_directory,
@@ -30,10 +30,9 @@ from gmx_agent.core.run_directory import (
     write_report_placeholder,
     write_trace,
 )
-from gmx_agent.core.skill import Skill, SkillContext, SkillResult
+from gmx_agent.core.skill import Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.core.version import tool_version
 from gmx_agent.skills.registry import all_skills
-
-_PACKAGE_NAME = "gmx-agent"
 
 run_app = typer.Typer(
     no_args_is_help=True,
@@ -72,11 +71,21 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         # --verbose is accepted here too (not just before the subcommand) since
         # that is where a user re-running a failed command naturally types it.
         effective_verbose = state.verbose or verbose
+        # None until create_run_directory() succeeds: a failure before that
+        # point (bad params, unresolvable backend, missing capability) must
+        # create nothing on disk -- see the invariant documented in
+        # core/run_directory.py.
+        run_dir: Path | None = None
+        created_at: str | None = None
+        backend: Backend | None = None
+        start = time.monotonic()
         try:
             params = params_model(**kwargs)
             backend = resolve_backend(state.settings.default_backend)
             _validate_capabilities(skill_cls, backend)
-            run_dir = create_run_directory(state.settings.run_root, trace_id=state.trace_id)
+            run_dir, created_at = create_run_directory(
+                state.settings.run_root, trace_id=state.trace_id
+            )
             write_plan(run_dir, trace_id=state.trace_id, skill_names=[skill_cls.name])
             skill_ctx = SkillContext(
                 backend=backend,
@@ -88,8 +97,42 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
             _logger.info("running skill '%s' on backend '%s'", skill_cls.name, backend.name)
             result = skill_cls().run(skill_ctx, params)
         except Exception as exc:  # classified and reported at this CLI boundary
+            if run_dir is not None:
+                assert created_at is not None
+                assert backend is not None
+                error = classify(exc)
+                # inputs are empty here: they ride on SkillResult.input_files,
+                # and there is no SkillResult on a failed run -- accepted as
+                # honest for this ticket, see core/run_directory.py.
+                write_manifest(
+                    run_dir,
+                    trace_id=state.trace_id,
+                    tool_version=tool_version(),
+                    settings=state.settings,
+                    input_files=[],
+                    created_at=created_at,
+                )
+                write_trace(
+                    run_dir,
+                    trace_id=state.trace_id,
+                    steps=[
+                        TraceStep(
+                            skill=skill_cls.name,
+                            status=SkillStatus.FAILED.value,
+                            backend=backend.name,
+                            duration_s=time.monotonic() - start,
+                            cache_hit=False,
+                            warnings=[],
+                            artifacts=[],
+                            error={"type": type(error).__name__, "message": error.message},
+                        )
+                    ],
+                )
+                write_report_placeholder(run_dir, trace_id=state.trace_id)
             report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
             return
+        assert run_dir is not None
+        assert created_at is not None
         _logger.info(
             "skill '%s' completed in %.3fs (backend '%s')",
             result.skill,
@@ -99,9 +142,10 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         write_manifest(
             run_dir,
             trace_id=state.trace_id,
-            tool_version=importlib_metadata.version(_PACKAGE_NAME),
+            tool_version=tool_version(),
             settings=state.settings,
             input_files=result.input_files,
+            created_at=created_at,
         )
         write_trace(
             run_dir,
