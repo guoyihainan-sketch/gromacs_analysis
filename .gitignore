@@ -1,4 +1,4 @@
-# 本地专属文档，永不入库
+# Local-only docs, never committed
 .local-docs/
 
 # Python
@@ -10,26 +10,39 @@ dist/
 .venv/
 venv/
 
-# 大文件：嵌入模型权重、向量库、轨迹
+# Large files: embedding model weights, vector stores, trajectories
 *.safetensors
 *.bin
 *.ckpt
+*.npy
+*.npz
+*.h5
+*.pt
+*.pth
+*.gguf
 chroma_db/
 *.xtc
 *.trr
 *.tpr
+*.gro
+*.edr
+*.cpt
 !tests/data/**/*.xtc
+!tests/data/**/*.trr
 !tests/data/**/*.tpr
+!tests/data/**/*.gro
 
-# 运行产物
+# Run artifacts
 runs/
 *.log
 
-# 配置密钥
+# Secrets
 .env
-gmxa.toml
+.env.*
+*.pem
+*.key
 
-# 工具缓存
+# Tool caches
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/

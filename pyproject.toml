@@ -3,11 +3,9 @@ name = "gmx-agent"
 version = "0.1.0"
 description = "CLI-first GROMACS molecular-dynamics trajectory analysis agent framework"
 readme = "README.md"
-license = "MIT"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "typer>=0.12",
-    "rich>=13.0",
 ]
 
 [project.scripts]
@@ -48,7 +46,7 @@ testpaths = ["tests"]
 markers = [
     "requires_data: test needs real trajectory/reference data on disk (deselected by default)",
 ]
-addopts = "-m 'not requires_data' --cov=gmx_agent --cov-report=term-missing"
+addopts = "-m 'not requires_data'"
 
 [tool.coverage.run]
 source = ["src/gmx_agent"]
