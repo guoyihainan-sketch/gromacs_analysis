@@ -9,8 +9,10 @@ process has exited (FR-ART-1/2).
   auto-completes dependencies is ticket 08's).
 - `trace.json` -- what actually happened: per-step duration, backend,
   cache hit, warnings, and the artifacts produced.
-- `report.md` -- a placeholder; the real human-readable summary is ticket
-  19's.
+- `report.md` -- the human-readable summary (ticket 19): a metrics table,
+  every plot inlined by relative path, per-step execution metadata, and all
+  warnings, built entirely from `TraceStep`/`Artifact` records already
+  written to `trace.json` -- no LLM call.
 
 Only `gmxa run <skill>` creates one of these; the still-unimplemented
 `plan`/`chat`/`skills`/`benchmark`/`config` commands do not.
@@ -285,12 +287,118 @@ def resolve_resume_directory(resume: Path) -> Path:
     return run_dir
 
 
-def write_report_placeholder(run_dir: Path, *, trace_id: str) -> Path:
-    content = (
-        "# Run Report\n\n"
-        f"trace_id: `{trace_id}`\n\n"
-        "Summary report generation is not implemented yet (see ticket 19).\n"
-    )
+def _escape_md_cell(text: str) -> str:
+    """Keep arbitrary skill-produced strings (warnings, TEXT metrics) from
+    breaking a Markdown table's column structure."""
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _render_metric_value(value: object, kind: str) -> str:
+    """Mirror `core.skill.Metric.render()` without importing it: at report
+    time we only have the JSON-serialized `{value, unit, kind}` dict written
+    into `TraceStep.metrics` (see `cli/run.py::_metrics_to_json`), not the
+    original `Metric` instance.
+    """
+    if kind == "text":
+        return str(value)
+    if kind == "boolean":
+        return "yes" if value else "no"
+    numeric = float(value) if isinstance(value, (int, float)) else 0.0
+    if kind == "count":
+        return str(int(numeric))
+    return f"{numeric:.6f}"
+
+
+def _metrics_table_row(step_skill: str, name: str, item: dict[str, object]) -> str:
+    kind = str(item.get("kind") or "float")
+    value = _render_metric_value(item.get("value"), kind)
+    unit = str(item.get("unit") or "")
+    cells = (step_skill, name, value, unit)
+    return "| " + " | ".join(_escape_md_cell(cell) for cell in cells) + " |"
+
+
+def _metrics_table_lines(steps: Sequence[TraceStep]) -> list[str]:
+    rows = [
+        _metrics_table_row(step.skill, name, item)
+        for step in steps
+        for name, item in (step.metrics or {}).items()
+    ]
+    if not rows:
+        return ["_No metrics were recorded for this run._"]
+    return ["| Skill | Metric | Value | Unit |", "| --- | --- | --- | --- |", *rows]
+
+
+def _plots_section_lines(steps: Sequence[TraceStep]) -> list[str]:
+    lines: list[str] = []
+    for step in steps:
+        for artifact in step.artifacts:
+            if artifact.kind != "plot":
+                continue
+            # Relative path (Artifact.path is already relative to run_dir) so
+            # the report still renders after the whole run directory is
+            # moved elsewhere -- see checklist item 2.
+            lines.append(f"### {step.skill}")
+            lines.append(f"![{step.skill} plot]({artifact.path.as_posix()})")
+            lines.append("")
+    if not lines:
+        return ["_No plots were produced for this run._"]
+    return lines
+
+
+def _execution_metadata_lines(
+    trace_id: str, resumed_from: str | None, steps: Sequence[TraceStep]
+) -> list[str]:
+    lines = [f"- trace_id: `{trace_id}`"]
+    if resumed_from is not None:
+        lines.append(f"- resumed_from: `{resumed_from}`")
+    lines.append("")
+    lines.append("| Skill | Status | Backend | Duration (s) | Cache hit |")
+    lines.append("| --- | --- | --- | --- | --- |")
+    for step in steps:
+        cache_note = "yes" if step.cache_hit else "no"
+        lines.append(
+            f"| {_escape_md_cell(step.skill)} | {_escape_md_cell(step.status)} | "
+            f"{_escape_md_cell(step.backend)} | {step.duration_s:.6f} | {cache_note} |"
+        )
+    return lines
+
+
+def _warnings_lines(steps: Sequence[TraceStep]) -> list[str]:
+    lines = [
+        f"- **{_escape_md_cell(step.skill)}**: {_escape_md_cell(warning)}"
+        for step in steps
+        for warning in step.warnings
+    ]
+    if not lines:
+        return ["_No warnings were produced during this run._"]
+    return lines
+
+
+def write_report(
+    run_dir: Path,
+    *,
+    trace_id: str,
+    steps: Sequence[TraceStep],
+    resumed_from: str | None = None,
+) -> Path:
+    """The human-readable, deterministic summary of one execution (FR-RPT-3).
+
+    Every number here comes from `TraceStep`/`Artifact` records already
+    written to `trace.json` -- this function formats them, it does not
+    recompute or reinterpret them, so report values and `trace.json` values
+    can never disagree. No LLM call happens anywhere in this module or its
+    callers; narrative interpretation of these numbers is a later ticket's
+    job (and will be labelled AI-generated when it lands).
+    """
+    lines: list[str] = ["# Run Report", "", "## Metrics", ""]
+    lines += _metrics_table_lines(steps)
+    lines += ["", "## Plots", ""]
+    lines += _plots_section_lines(steps)
+    lines += ["", "## Execution metadata", ""]
+    lines += _execution_metadata_lines(trace_id, resumed_from, steps)
+    lines += ["", "## Warnings", ""]
+    lines += _warnings_lines(steps)
+    content = "\n".join(lines) + "\n"
     path = run_dir / REPORT_FILENAME
     path.write_text(content)
     return path
@@ -311,6 +419,6 @@ __all__ = [
     "resolve_resume_directory",
     "write_manifest",
     "write_plan",
-    "write_report_placeholder",
+    "write_report",
     "write_trace",
 ]

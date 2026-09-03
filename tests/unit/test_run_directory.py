@@ -18,7 +18,7 @@ from gmx_agent.core.run_directory import (
     create_run_directory,
     write_manifest,
     write_plan,
-    write_report_placeholder,
+    write_report,
     write_trace,
 )
 
@@ -233,9 +233,129 @@ def test_write_trace_records_a_failed_step_with_its_error(tmp_path: Path) -> Non
     }
 
 
-def test_write_report_placeholder_is_markdown_containing_trace_id(tmp_path: Path) -> None:
-    path = write_report_placeholder(tmp_path, trace_id="abc123")
+def _sample_step(
+    *,
+    skill: str = "rmsd",
+    metrics: dict[str, dict[str, object]] | None = None,
+    warnings: list[str] | None = None,
+    artifacts: list[Artifact] | None = None,
+    cache_hit: bool = False,
+    duration_s: float = 0.123,
+) -> TraceStep:
+    return TraceStep(
+        skill=skill,
+        status="ok",
+        backend="mdanalysis",
+        duration_s=duration_s,
+        cache_hit=cache_hit,
+        warnings=warnings or [],
+        artifacts=artifacts or [],
+        fingerprint="fp",
+        metrics=metrics,
+    )
+
+
+def test_write_report_returns_markdown_named_report(tmp_path: Path) -> None:
+    path = write_report(tmp_path, trace_id="abc123", steps=[_sample_step()])
+
+    assert path.name == "report.md"
+    assert path.read_text()
+
+
+def test_write_report_metrics_table_contains_skill_metric_value_and_unit(
+    tmp_path: Path,
+) -> None:
+    step = _sample_step(metrics={"rmsd_mean": {"value": 0.437884, "unit": "nm", "kind": "float"}})
+
+    path = write_report(tmp_path, trace_id="abc123", steps=[step])
 
     content = path.read_text()
-    assert "abc123" in content
-    assert path.name == "report.md"
+    assert "rmsd" in content
+    assert "rmsd_mean" in content
+    assert "0.437884" in content
+    assert "nm" in content
+
+
+def test_write_report_renders_count_boolean_and_text_metric_kinds(tmp_path: Path) -> None:
+    step = _sample_step(
+        metrics={
+            "n_frames": {"value": 98.0, "unit": "", "kind": "count"},
+            "converged": {"value": 0.0, "unit": "", "kind": "boolean"},
+            "flexible_regions": {"value": "33-59, 124-133", "unit": "", "kind": "text"},
+        }
+    )
+
+    path = write_report(tmp_path, trace_id="abc123", steps=[step])
+
+    content = path.read_text()
+    assert "98" in content
+    assert "no" in content
+    assert "33-59, 124-133" in content
+
+
+def test_write_report_inlines_plot_artifacts_with_relative_paths(tmp_path: Path) -> None:
+    plot = Artifact(
+        kind="plot",
+        path=Path("artifacts/rmsd/rmsd_plot.png"),
+        producer="rmsd",
+        units=None,
+        meta={},
+        fingerprint="deadbeef",
+    )
+    table = Artifact(
+        kind="table",
+        path=Path("artifacts/rmsd/rmsd_table.csv"),
+        producer="rmsd",
+        units=None,
+        meta={},
+        fingerprint="beadfeed",
+    )
+    step = _sample_step(artifacts=[plot, table])
+
+    path = write_report(tmp_path, trace_id="abc123", steps=[step])
+
+    content = path.read_text()
+    assert "artifacts/rmsd/rmsd_plot.png" in content
+    assert not content.startswith("/")
+    # non-plot artifacts (tables) are not inlined as images
+    assert "rmsd_table.csv" not in content
+
+
+def test_write_report_contains_execution_metadata_per_step(tmp_path: Path) -> None:
+    step = _sample_step(skill="rmsd", cache_hit=True, duration_s=0.456)
+
+    path = write_report(tmp_path, trace_id="trace-xyz", steps=[step])
+
+    content = path.read_text()
+    assert "trace-xyz" in content
+    assert "mdanalysis" in content
+    assert "0.456" in content
+    assert "yes" in content  # cache hit rendered truthfully
+
+
+def test_write_report_lists_resumed_from_when_present(tmp_path: Path) -> None:
+    path = write_report(
+        tmp_path, trace_id="new-trace", steps=[_sample_step()], resumed_from="old-trace"
+    )
+
+    assert "old-trace" in path.read_text()
+
+
+def test_write_report_aggregates_warnings_across_all_steps(tmp_path: Path) -> None:
+    steps = [
+        _sample_step(skill="rmsd", warnings=["PBC artifact detected, run gmx trjconv"]),
+        _sample_step(skill="rmsf", warnings=["frame-level parallel not supported, ran serial"]),
+    ]
+
+    path = write_report(tmp_path, trace_id="abc123", steps=steps)
+
+    content = path.read_text()
+    assert "PBC artifact detected, run gmx trjconv" in content
+    assert "frame-level parallel not supported, ran serial" in content
+
+
+def test_write_report_notes_absence_of_warnings_and_metrics(tmp_path: Path) -> None:
+    path = write_report(tmp_path, trace_id="abc123", steps=[_sample_step(metrics={})])
+
+    content = path.read_text()
+    assert "No warnings" in content
