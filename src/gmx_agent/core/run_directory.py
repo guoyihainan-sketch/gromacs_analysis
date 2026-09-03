@@ -107,6 +107,7 @@ class PlanStepRecord:
     requires: tuple[str, ...]
     auto_added: bool
     layer: int
+    rationale: str | None = None
 
 
 def write_plan(
@@ -116,8 +117,9 @@ def write_plan(
     targets: Sequence[str],
     layers: Sequence[Sequence[str]],
     steps: Sequence[PlanStepRecord],
+    thought: str | None = None,
 ) -> Path:
-    payload = {
+    payload: dict[str, object] = {
         "trace_id": trace_id,
         "targets": list(targets),
         "layers": [list(layer) for layer in layers],
@@ -127,10 +129,13 @@ def write_plan(
                 "requires": list(step.requires),
                 "auto_added": step.auto_added,
                 "layer": step.layer,
+                **({"rationale": step.rationale} if step.rationale is not None else {}),
             }
             for step in steps
         ],
     }
+    if thought is not None:
+        payload["thought"] = thought
     path = run_dir / PLAN_FILENAME
     path.write_text(json.dumps(payload, indent=2))
     return path

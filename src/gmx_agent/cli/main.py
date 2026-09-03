@@ -9,6 +9,7 @@ import typer
 import gmx_agent.skills  # noqa: F401  -- import side effect: registers built-in skills
 from gmx_agent.cli.config import config_app
 from gmx_agent.cli.errors import report_and_exit
+from gmx_agent.cli.plan import plan_from_file
 from gmx_agent.cli.run import register_skill_commands, run_app
 from gmx_agent.cli.skills import skills_app
 from gmx_agent.cli.state import AppState
@@ -71,10 +72,7 @@ def _not_implemented(command: str) -> None:
     raise typer.Exit(code=1)
 
 
-@app.command()
-def plan() -> None:
-    """Plan an analysis run without executing it (not implemented yet)."""
-    _not_implemented("plan")
+app.command(name="plan")(plan_from_file)
 
 
 @app.command()
