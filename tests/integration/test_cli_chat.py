@@ -1,0 +1,120 @@
+"""Integration tests for `gmxa chat` (ticket 24)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from gmx_agent.cli.main import app
+from gmx_agent.llm.availability import LLM_UNAVAILABLE_HINT
+
+runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    for key in (
+        "GMXA_LOG_LEVEL",
+        "GMXA_LOG_FILE",
+        "GMXA_DEFAULT_BACKEND",
+        "GMXA_RUN_ROOT",
+        "GMXA_LLM_BASE_URL",
+        "GMXA_LLM_MODEL",
+        "GMXA_LLM_PROBE_TIMEOUT_S",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs"))
+
+
+def test_chat_exits_zero_with_install_hint_when_llm_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "gmx_agent.llm.availability.probe_ollama_available",
+        lambda _settings: False,
+    )
+
+    result = runner.invoke(app, ["chat"])
+
+    assert result.exit_code == 0, result.output
+    assert LLM_UNAVAILABLE_HINT.strip() in result.stdout.strip()
+    assert "Traceback" not in result.output
+    assert "not implemented" not in result.output
+
+
+def _plan_json(*, skill: str, params: dict[str, object] | None = None) -> str:
+    return json.dumps(
+        {
+            "thought": "demo analysis",
+            "trajectory": "demo.dcd",
+            "topology": "demo.psf",
+            "steps": [
+                {
+                    "skill": skill,
+                    "params": params or {"demo": True},
+                    "rationale": "user asked for it",
+                }
+            ],
+        }
+    )
+
+
+def test_chat_two_turns_reuse_run_directory_and_accumulate_artifacts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("MDAnalysisTests")
+    monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
+    responses = iter([_plan_json(skill="rmsd"), _plan_json(skill="rmsf")])
+    monkeypatch.setattr("gmx_agent.cli.chat.generate", lambda _prompt, **_kw: next(responses))
+
+    result = runner.invoke(
+        app,
+        ["chat"],
+        input="analyze the RMSD of this trajectory\nnow also compute RMSF\nexit\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "rmsd: ok" in result.output
+    assert "rmsf: ok" in result.output
+
+    runs_dir = Path.cwd()  # cwd was chdir'd to tmp_path by the fixture
+    run_dirs = list((runs_dir / "runs").iterdir())
+    assert len(run_dirs) == 1, "both turns must land in the same run directory"
+    trace = json.loads((run_dirs[0] / "trace.json").read_text())
+    assert [step["skill"] for step in trace["steps"]] == ["rmsd", "rmsf"]
+
+
+def test_chat_status_command_reports_completed_analyses(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("MDAnalysisTests")
+    monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
+    monkeypatch.setattr(
+        "gmx_agent.cli.chat.generate", lambda _prompt, **_kw: _plan_json(skill="rmsd")
+    )
+
+    result = runner.invoke(
+        app,
+        ["chat"],
+        input="analyze the RMSD of this trajectory\nstatus\nexit\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "completed analyses: rmsd" in result.output
+    assert "rmsd_timeseries.json" in result.output
+
+
+def test_chat_reports_model_error_without_crashing_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
+    monkeypatch.setattr("gmx_agent.cli.chat.generate", lambda _prompt, **_kw: "not valid json")
+
+    result = runner.invoke(app, ["chat"], input="do something\nexit\n")
+
+    assert result.exit_code == 0, result.output
+    assert "error:" in result.output
+    assert "Traceback" not in result.output
