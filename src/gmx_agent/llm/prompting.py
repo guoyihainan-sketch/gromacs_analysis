@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic.fields import FieldInfo
@@ -110,8 +111,63 @@ def build_planning_prompt(
     return "\n".join(parts)
 
 
+def build_chat_prompt(
+    message: str,
+    *,
+    session_context: str,
+    skill_catalog: str,
+    recent_messages: Sequence[tuple[str, str]] = (),
+) -> str:
+    """Compose one interactive-chat turn's prompt (ticket 24).
+
+    Unlike `build_planning_prompt` (ticket 23's one-shot NL planning), this
+    injects `session_context` -- the session's structured state (current
+    trajectory/topology, completed capabilities, produced artifacts, run
+    directory; see `core.session.ChatSession.to_prompt_context`) -- so the
+    model can resolve a reference the user leaves out ("now also compute
+    hydrogen bonds") without replaying the full conversation, which would
+    spend a disproportionate share of a local model's tight context budget
+    on tokens that do not change turn to turn. `recent_messages` is a small,
+    separately bounded window included only to preserve conversational tone;
+    it is not what resolves the omitted reference -- `session_context` is.
+    """
+    parts = [
+        "You are a molecular dynamics analysis assistant running in an interactive session.",
+        "Return ONLY valid JSON (no prose) matching this schema:",
+        "{",
+        '  "thought": "brief reasoning",',
+        '  "trajectory": "path/to/trajectory",',
+        '  "topology": "path/to/topology",',
+        '  "steps": [',
+        "    {",
+        '      "skill": "<registered skill name>",',
+        '      "params": { ... skill-specific params ... },',
+        '      "rationale": "why this step"',
+        "    }",
+        "  ]",
+        "}",
+        "",
+        "If the user's message does not mention a trajectory or topology, reuse the",
+        "current_trajectory / current_topology values from the session state below --",
+        "do not invent a different path and do not leave the field blank.",
+        "",
+        session_context,
+        "",
+        "Registered skills and their parameters:",
+        skill_catalog,
+    ]
+    if recent_messages:
+        parts.append("")
+        parts.append("Recent conversation (most recent last, kept only for tone):")
+        for role, text in recent_messages:
+            parts.append(f"  {role}: {text}")
+    parts.extend(["", f"User message: {message}"])
+    return "\n".join(parts)
+
+
 __all__ = [
     "SKILL_CATALOG_TOKEN_BUDGET",
+    "build_chat_prompt",
     "build_planning_prompt",
     "build_skill_catalog_text",
     "estimate_token_count",
