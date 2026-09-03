@@ -342,6 +342,19 @@
 - 支持矩阵守护测试 `tests/unit/test_frame_parallel_support_matrix.py`：遍历 `all_skills()`，缺矩阵条目即报错而非静默跳过；矩阵表已原样写入 `README.md`（新增 `## Frame-level parallel execution support matrix` 小节）。
 - **注意**：`PcaParams.request_frame_parallel` 字段已被删除——若后续任何票据/文档/测试引用过这个字段名，合并后需要一并核实清除。
 
+## 23 号票派出（2026-09-03，本轮，22 号票落地之后）
+
+前置核验：23 blocked by 22（本轮刚 done）→ 满足。与仍在跑的 18 号票（`ticket/18-plots-and-artifacts`，改动面限于六个技能文件 + `core/artifact.py` + `pyproject.toml`）无文件重叠，故不等 18 落地即派。隔离 worktree `/home/administrator/gmx-agent-ticket23`，分支 `ticket/23-nl-planning-self-correction`，从 `99b20c5`（含 22 号票）分出，`best-of-n-runner`（`composer-2.5-fast`）。
+
+**23 号票在账本「执行协议」里被列为需要完整两轴复核的高风险票**（同 03/08/10/15/16 一档，带硬预算的重试状态机）——prompt 里已提醒实现 agent 这一点（不改变实现方式，只是提示边界条件要仔细）。落地后**必须**派两个独立的 `claude-opus-5-thinking-medium`（Standards 一个、Spec 一个），不要像 18/22 这类中等风险票那样只由编排者读 diff 就合并。
+
+派票时定的关键裁定（写在 prompt 里，供合并/复核时核对）：
+- 新增 `llm/client.py`：真正调用模型生成文本的客户端（此前 `llm/` 只有 `probe.py` 可用性探测），仿照 `probe.py` 的可注入 HTTP 传输模式，供测试注入替身模型（不起真实服务器）。
+- 能力清单注入 + token 预算估算（字符数/4 近似，不引入 `tiktoken`）。
+- 重试状态机：**最多重试 3 次（含初始调用共 4 次）**，checklist 要求单测精确断言调用次数 `== 4`；降级方案（"列候选"或"仅执行显式指定的技能"）留给 agent 选一个并说明理由；重试元数据落盘位置（`plan.json` 还是 `trace.json`）留给 agent 判断并说明理由。
+- 复用 22 号票已落地的 `UserPlan`/`UserPlanStep`/`cli/plan.py` 树形+Mermaid 渲染与执行分流，自然语言模式只是"另一种产出 `UserPlan` 实例的方式"，不重写下游渲染/执行逻辑。
+- 不碰 `core/dag.py`/`core/orchestrator.py`/六个技能文件/`core/artifact.py`/`cli/run.py` 的调度实现本身。
+
 ## 22 号票落地记录（2026-09-03，本轮）
 
 隔离分支 `ticket/22-plan-file-dry-run`（commit `e2c16d6`）→ 合并 `rewrite/cli-agent`（`0a93794`，`--no-ff`，**无冲突**——预判中与 18 号票的改动面确实不重叠）。编排者独立复核（非采信自报）：
