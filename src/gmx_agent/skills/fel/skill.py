@@ -146,6 +146,10 @@ class FelSkill(Skill[FelParams]):
     # workers, so this is serial-only, same as pca/rmsf (ticket 16's support
     # matrix and guard test require every registered skill to declare this).
     supports_frame_parallel = False
+    # See `Skill.calls_backend`: fel only reads pca's already-computed
+    # projection artifact (`requires`) and does its own pure-numpy histogram
+    # work -- it never calls `ctx.backend.compute_*`.
+    calls_backend = False
 
     def describe_inputs(self, params: FelParams, *, strict_hash: bool = False) -> list[InputFile]:
         topology, trajectory = _resolve_input_paths(params)
