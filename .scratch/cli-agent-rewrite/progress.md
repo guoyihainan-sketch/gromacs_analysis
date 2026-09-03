@@ -146,29 +146,29 @@
 | 02 | 边界守卫 CI | **done** | `342ad68` + 修复轮 `a3307cc`，已合并（`4c6d3a5`）+ 合并后修复 `9b850fe` |
 | 03 | 示踪弹 `run rmsd --demo` | **done** | `66fbb99` + 修复轮 `61ac53b` + 补修 `78b2bb3`。两轴复核 10 项发现全部落地 |
 | 04 | run 目录与元数据 | **done** | `36108e5` + 修复轮 `171cfba` + 收尾 `0b03d3c`。单轴 Spec 复核 2 项 must-fix、3 项 should-fix 全部落地 |
-| 05 | 可插拔性实证（rmsf + skills 命令） | **landed, 待批量复核** | commit A `e005822` + commit B `31588b6` |
-| 06 | 缓存与断点续跑 | **landed, 待批量复核** | 隔离分支 `c4b9cdd` + 合并 `6e036d9` |
-| 07 | 配置分层与 config show | **landed, 待批量复核** | 隔离分支 `8c6e8a0` + 合并 `6522924` |
-| 08 | DAG 编排与跨任务并行 | **landed, 待批量复核** | 隔离分支 `acda9de` + 合并 `f4f082a` |
-| 09 | 单位契约与 PBC 检查 | **landed, 待批量复核** | 隔离分支 `4e9d579` + 合并 `04e78b7` |
+| 05 | 可插拔性实证（rmsf + skills 命令） | **landed, 已批量复核** | commit A `e005822` + commit B `31588b6`。正确性 bug（--resume 崩溃）已随修复轮 `c5a1474` 修正；结构性技术债（样板重复等）见「待处理技术债」清单 |
+| 06 | 缓存与断点续跑 | **landed, 已批量复核** | 隔离分支 `c4b9cdd` + 合并 `6e036d9`。正确性 bug（TEXT/BOOLEAN 指标 --resume 崩溃、fel/pca 指纹未折入上游）已随修复轮 `c5a1474` 修正 |
+| 07 | 配置分层与 config show | **landed, 已批量复核** | 隔离分支 `8c6e8a0` + 合并 `6522924`。批量复核未在此票范围内发现活跃正确性 bug；CLI 配置层未接进 `gmxa run` 记入「待处理技术债」 |
+| 08 | DAG 编排与跨任务并行 | **landed, 已批量复核** | 隔离分支 `acda9de` + 合并 `f4f082a`。三处裸 `assert` 已随修复轮 `c5a1474` 移除；死代码/加速比断言等记入「待处理技术债」 |
+| 09 | 单位契约与 PBC 检查 | **landed, 已批量复核** | 隔离分支 `4e9d579` + 合并 `04e78b7`。PBC 缺口已在本会话早前收口为单一收口处（见「合并后仍未闭合的缺口」小节） |
 | 10 | GROMACS 后端与索引组解析 | **wip（用户手动派出）** | 前置 05+09 已满足；派票 prompt 已交给用户在独立会话/worktree 里跑，分支约定为 `ticket/10-gmx-backend`。**编排者不要重复派这张票**，等分支出现后按常规流程独立验证再合并 |
 | 11 | 后端优雅降级 | todo | |
-| 12 | 氢键 | **landed, 待批量复核** | 隔离分支 `ea828a2` + 合并 `d566e81` |
-| 13 | 回旋半径（自实现可并行类） | **landed, 待批量复核** | 隔离分支 `877f78b` + 合并 `bc9988f` |
-| 14 | 主成分分析 | **landed, 待批量复核** | 隔离分支 `b2e69ca` + 合并 `2d65970` |
+| 12 | 氢键 | **landed, 已批量复核** | 隔离分支 `ea828a2` + 合并 `d566e81`。帧号越界隐患已随修复轮 `c5a1474` 修正（改用按绝对帧号计数的 `Counter`） |
+| 13 | 回旋半径（自实现可并行类） | **landed, 已批量复核** | 隔离分支 `877f78b` + 合并 `bc9988f`。批量复核未在此票范围内发现活跃正确性 bug；串并一致性测试未走真实并行后端记入「待处理技术债」 |
+| 14 | 主成分分析 | **landed, 已批量复核** | 隔离分支 `b2e69ca` + 合并 `2d65970`。`variance_fraction` 归一化分母 bug 已随修复轮 `c5a1474` 修正，`pc1_variance_fraction` 新回归锚点 `0.892400` |
 | 15 | 自由能景观与依赖自动补全实证 | **done** | 隔离分支 `ticket/15-fel-skill` → 合并 `b953505`，已进 `rewrite/cli-agent`（分支已清理） |
 | 16 | 帧级并行与支持矩阵守护 | **done** | 隔离分支 `ticket/16-frame-parallel-support-matrix` → 合并 `e1e0220` + 缺口修复 `176db0b`，已进 `rewrite/cli-agent`（分支已清理） |
 | 17 | 真实数据与双后端一致性 | **blocked** | 等外部数据，见下 |
 | 18 | 图表与三件产物 | **done** | 隔离分支 `ticket/18-plots-and-artifacts` → 合并 `3daba56`，已进 `rewrite/cli-agent`（分支已清理） |
 | 19 | 汇总报告 | **done** | 隔离分支 `ticket/19-summary-report` → 合并 `0031771`，已进 `rewrite/cli-agent`（分支已清理） |
 | 20 | 终端富文本与中英切换 | **done** | 隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061` → 合并 `71b6fe5`，已进 `rewrite/cli-agent`（分支已清理） |
-| 21 | 模型可选性与服务探测 | **landed, 待批量复核** | 隔离分支 `f943ad3`（基于 07 的 `8c6e8a0`）+ 合并 `e88cb5c` |
+| 21 | 模型可选性与服务探测 | **landed, 已批量复核** | 隔离分支 `f943ad3`（基于 07 的 `8c6e8a0`）+ 合并 `e88cb5c`。`probe_ollama_available` 畸形 URL 崩溃 bug 已随修复轮 `c5a1474` 修正 |
 | 22 | 计划文件通道与 dry-run | **done** | 隔离分支 `ticket/22-plan-file-dry-run` → 合并 `0a93794`，已进 `rewrite/cli-agent`（分支已清理） |
 | 23 | 自然语言规划与闭环自校正 | **done** | 隔离分支 `ticket/23-nl-planning-self-correction` → 修复轮 `9174418` → 合并 `9551af2`，已进 `rewrite/cli-agent`（分支已清理）。两轴复核发现验收项缺口后经修复轮补齐，见「23 号票落地记录」 |
 | 24 | 会话状态与对话 | **done** | 隔离分支 `ticket/24-chat-session-state` → 合并 `32756d2` 前的合并链，已进 `rewrite/cli-agent`（分支已清理） |
 | 25 | ReAct 实验模式 | **done** | 隔离分支 `ticket/25-react-mode` → 合并 `52a9c4c`，已进 `rewrite/cli-agent`（分支已清理） |
 | 26 | 报告中的模型解读段落 | **done** | 隔离分支 `ticket/26-report-interpretation` → 合并 `32756d2`，已进 `rewrite/cli-agent`（分支已清理） |
-| 27 | 基准测试与加速比曲线 | todo | |
+| 27 | 基准测试与加速比曲线 | **done** | 隔离分支 `ticket/27-benchmark` → 合并 `1246f18`，已进 `rewrite/cli-agent`（分支已清理） |
 | 28 | CI 矩阵与覆盖率徽章 | todo | |
 | 29 | 双语 README 与架构图 | todo | |
 | 30 | 架构文档、贡献指南、许可证 | todo | |
@@ -464,6 +464,32 @@
 **处置**：1-6 判定为「必须现在修」（1-4 是活跃的正确性 bug，5 是便宜的防御性修复，6 是违反已文档化规范），已派修复轮 `fix/batch-review-correctness-bugs`（独立 worktree，基于 `347e292`）。**明确要求不要在这轮碰**：DAG 调度双实现死代码（`core/orchestrator.py::execute_execution_plan` 不可达）、五技能间 45 行输入解析样板重复、指纹计算三处重复、不带 `--resume` 时的自动缓存扫描、CLI 配置层未接进 `gmxa run`、gyrate 串并一致性测试未走真实并行后端、PCA 绕过 backend capability 声明却仍上报 `backend_used`、08 号票并行加速验收断言的是硬编码常数而非真实对比、`cli/run.py` 728 行四职责——这些记为**待处理技术债**，理由是范围更大、且当前不产出错误结果（多是验收缺口/代码异味/测试质量问题），不适合塞进一轮紧急修复，且部分（比如样板重构）会与当前并行跑的 24/25/26/27 号票的改动面产生额外冲突风险。
 
 修复轮完成后需要：独立核验六项修复（尤其 PCA 新数值、指纹修复的验证方式）、重新核验回归锚点（**这轮修复会合法地改变 `pca --demo` 的 `pc1_variance_fraction` 等数值——这不是回归，是纠正 bug，编排者会更新账本回归锚点表**）、CI 全六步、合并、清理。技术债清单需要在后续找个自然的时间点（比如铺完 24-27 这层之后）开一张新票或专门的清理轮处理，不要无限期搭在"下次批量复核"名下不了了之。
+
+## 批量复核修复轮 + 27 号票落地记录（2026-09-03，本轮）
+
+**修复轮**（隔离分支 `fix/batch-review-correctness-bugs`，基于 `347e292`，commit `3065c38`）→ 合并 `rewrite/cli-agent`（`c5a1474`，`--no-ff`，**一处真实冲突**：`cli/run.py` 同时被本票与 26 号票改动，冲突范围仅一行 import（`from gmx_agent.core.errors import BackendError, LLMError, classify` vs `..., InternalError, ...`），手工合并为 `BackendError, InternalError, LLMError, classify` 三者并存；`_StartedRun`/`_execute_plan`/异常处理分支与 26 号票新增的 `_build_report_interpretation`/`interpretation=` 分属文件不同区域，`git diff` 核对确认二者逐字节共存、无一方被静默吞掉）。
+
+编排者独立复核（非采信自报），六项修复逐一核验：
+1. **`--resume` TEXT/BOOLEAN 指标崩溃**：合并树上手工复现 `gmxa run rmsf --demo && gmxa run rmsf --demo --resume <dir>`，`flexible_regions` 字符串正确往返、无崩溃。
+2. **PCA `variance_fraction` 分母 bug**：合并树 `gmxa run pca --demo` 核验 `pc1_variance_fraction == pc1_cumulated_variance == 0.892400`（差分法的第一项恒等于累积值本身，逻辑自证），`cumulated_variance` 全列不变。
+3. **`probe_ollama_available` 畸形 URL**：`GMXA_LLM_BASE_URL=garbage gmxa chat` 不再抛出裸 `ValueError`，正常走"未探测到 LLM"提示路径退出码 0。
+4. **`fel`/`pca` 指纹未折入上游**：读 `core/fingerprint.py`/`cli/run.py::_execute_plan` diff，确认 `upstream_fingerprints` 只在非空时才进入哈希载荷（不改变零依赖技能的既有指纹形状），且 `_execute_plan` 按 `deps` 精确传递而非全量广播。
+5. **三处裸 `assert`**：`rg "^\s*assert "` 确认 `src/` 下已清零，替换为显式 `InternalError`/`_StartedRun.plan` 字段收纳。
+6. **hbond 帧号越界隐患**：读 diff 确认改用按绝对帧号计数的 `Counter`，末尾补齐 `range(n_frames)` 缺失帧为 0。
+- 隔离 worktree 独立重跑 CI 全六步：**332 passed, 94.05% 覆盖率**，与自报一致；合并树重跑：**383 passed, 94.14% 覆盖率**，全绿。
+- 六条回归锚点合并树逐位复核：rmsd/rmsf/gyrate/hbond/fel 数值与既有钉死值**完全一致**（含 `converged: no`）；仅 pca 的 `variance_fraction` 系列**按预期变化**（`pc1` 由错误的 0.907135 纠正为 0.892400），`cumulated_variance` 不变——与账本预告的"合法变更"吻合，不算回归。
+
+**27 号票**（隔离分支 `ticket/27-benchmark`，基于 `aa87b6f`，commit `8499a79`）→ 合并 `rewrite/cli-agent`（`1246f18`，`--no-ff`，**两处冲突，均为"双方各自追加，位置相邻"型**：`README.md` 与 25 号票的 ReAct 章节相邻追加，`cli/main.py` 的 import 与 `chat_command`/`benchmark_command` 两行注册与 24 号票的 chat 注册相邻，手工合并为两节 README 顺序拼接、两个 `app.command(...)` 依次注册；合并后发现 `_not_implemented()` 辅助函数因 chat 与 benchmark 两个占位符均已被真正实现替换而失去唯一调用方，判定为死代码并顺手删除，删除后重跑 CI 确认无遗漏引用）。
+
+编排者独立复核：
+- `git diff --stat aa87b6f..8499a79`：改动面（`cli/benchmark.py`+`core/benchmark.py` 新文件、`cli/main.py` 追加注册、`.gitignore` 追加 `benchmarks/`、README 追加章节、三个新测试文件）与派票时的文件所有权裁定一致，未越界碰 `cli/run.py`/`core/orchestrator.py`/`plan.py::plan_command`。
+- 隔离 worktree 独立重跑 CI 全六步：**333 passed, 94.76% 覆盖率**；合并树重跑：**398 passed, 94.83% 覆盖率**，全绿。
+- 手工跑 `gmxa benchmark --skills rmsd,gyrate --workers 1,2 --repeats 1`：产出 `results.json`/`results.csv`/`speedup.png`/`report.md` 四件齐全，命令本身正常退出。
+- 六条回归锚点合并树上再次复核（本票不改任何技能实现，理应逐位不变）：**逐位确认不变**。
+
+清理：两个隔离 worktree（`../gmx-agent-fixups`、`../gmx-agent-ticket27`）与对应分支（`fix/batch-review-correctness-bugs`、`ticket/27-benchmark`）均已删除。
+
+**遗留的「待处理技术债」清单**（批量复核识别、本轮修复轮明确排除在外的部分，仍未处理，需要后续找自然时间点开新票或专门清理轮）：DAG 调度双实现死代码（`core/orchestrator.py::execute_execution_plan` 不可达）、五技能间输入解析样板重复、指纹计算三处重复、不带 `--resume` 时的自动缓存扫描缺失、CLI 配置层未接进 `gmxa run`、gyrate 串并一致性测试未走真实并行后端、PCA 绕过 backend capability 声明却仍上报 `backend_used`、08 号票并行加速验收断言硬编码常数而非真实对比、`cli/run.py` 单文件四职责过重。
 
 ## 25 号票落地记录（2026-09-03，本轮）
 
