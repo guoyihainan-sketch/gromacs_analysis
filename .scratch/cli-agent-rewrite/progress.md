@@ -165,9 +165,9 @@
 | 21 | 模型可选性与服务探测 | **landed, 待批量复核** | 隔离分支 `f943ad3`（基于 07 的 `8c6e8a0`）+ 合并 `e88cb5c` |
 | 22 | 计划文件通道与 dry-run | **done** | 隔离分支 `ticket/22-plan-file-dry-run` → 合并 `0a93794`，已进 `rewrite/cli-agent`（分支已清理） |
 | 23 | 自然语言规划与闭环自校正 | **done** | 隔离分支 `ticket/23-nl-planning-self-correction` → 修复轮 `9174418` → 合并 `9551af2`，已进 `rewrite/cli-agent`（分支已清理）。两轴复核发现验收项缺口后经修复轮补齐，见「23 号票落地记录」 |
-| 24 | 会话状态与对话 | todo | |
+| 24 | 会话状态与对话 | **done** | 隔离分支 `ticket/24-chat-session-state` → 合并 `32756d2` 前的合并链，已进 `rewrite/cli-agent`（分支已清理） |
 | 25 | ReAct 实验模式 | **done** | 隔离分支 `ticket/25-react-mode` → 合并 `52a9c4c`，已进 `rewrite/cli-agent`（分支已清理） |
-| 26 | 报告中的模型解读段落 | todo | |
+| 26 | 报告中的模型解读段落 | **done** | 隔离分支 `ticket/26-report-interpretation` → 合并 `32756d2`，已进 `rewrite/cli-agent`（分支已清理） |
 | 27 | 基准测试与加速比曲线 | todo | |
 | 28 | CI 矩阵与覆盖率徽章 | todo | |
 | 29 | 双语 README 与架构图 | todo | |
@@ -476,6 +476,21 @@
 - 六条既有回归锚点合并树上逐位复核，与账本钉死数值完全一致；顺带确认 `pca --demo` 的 `pc1_variance_fraction: 0.907135` 在本票范围内**未变**（这是待修的已知 bug，本票未触碰 pca，符合预期，等批量复核修复轮落地后会变）。
 - `gmxa plan --help` 确认 `--react`/`--max-steps` 两个新 flag 已注册且帮助文案完整。
 - 清理：`ticket/25-react-mode` 对应的隔离 worktree（`../gmx-agent-ticket25`）与分支已清理。
+
+## 24/26 号票落地记录（2026-09-03，本轮）
+
+隔离分支 `ticket/24-chat-session-state`（commit `76e807d`）与 `ticket/26-report-interpretation`（commit `88b728a`）依次合并进 `rewrite/cli-agent`（分别 `--no-ff`，**均无冲突**）。两者改动面互不重叠（24：新文件 `cli/chat.py`/`core/session.py` + `cli/main.py::chat()` + `llm/prompting.py` 纯追加；26：新文件 `llm/interpretation.py` + `core/run_directory.py::write_report()` 加可选参数 + `cli/run.py` 成功路径一处调用追加参数），`git diff --stat` 逐一核对与派票时的文件所有权裁定完全一致。
+
+编排者独立复核（非采信自报）：
+- **24 号票**：读 `core/session.py`/`cli/chat.py` 全文——`execute_turn()` 的 run 目录复用逻辑正确（`if session.run_dir is None: create ... else 复用`），未新建 `run_from_targets` 调用（该函数假设"无 --resume 必新建/有 --resume 必要求已有 manifest"两种模式，均不匹配"会话首轮建、之后复用"的需求，agent 判断绕开它直接用 `core.dag`/`core.orchestrator`/`core.run_directory` 底层原语自行编排，理由站得住，未违反"不碰 `cli/plan.py`/`write_report`"的禁区）；`llm/prompting.py` diff 核对只新增 `build_chat_prompt` 一个函数，既有函数签名/实现逐字未动；`chat_command()` 保留 21 号票"无推理服务→提示→exit 0"行为，手测确认（`gmxa chat` 无 Ollama 时打印安装提示、`exit code: 0`）。
+- **26 号票**：读 `core/run_directory.py::write_report()`/`cli/run.py::_build_report_interpretation()` 全文——模型输入严格限于 `StepMetricsSummary`（`skill`/`metrics`/`warnings`），不含 `trajectory`/`topology`，签名核对无破绽；`## Interpretation` 一节固定追加在既有四节**之后**，不重排；标记块用"HTML 注释哨兵 + blockquote"双重包裹，理由（注释给工具精确定位、blockquote 给人眼视觉区分）站得住；无服务/调用失败两种情况分别对应"不加节不加告警"与"折进 Warnings 一节不单独造节"，未污染 `trace.json`（告警不算进任何 `TraceStep.warnings`）。**26 号票改了一个 19 号票落地的既有测试**（`test_report_generation_never_calls_the_llm_probe` → 重命名+重写为 `test_report_metrics_and_plots_sections_never_call_the_llm`）——编排者读了新旧断言对比，判定这是必要且诚实的更新：19 号票原本想守住的不变式（`write_report()` 本身不碰 LLM）被新测试完整保留，同时新增了对"CLI 层现在确实会探测可用性、不可用时不加节"的显式覆盖，不是弱化或删除保护。
+- 隔离 worktree 里各自独立重跑 CI 全六步：24 号票 **340 passed, 94.07% 覆盖率**；26 号票 **330 passed, 94.11% 覆盖率**，均与自报一致。
+- 两者依次合并、合并树上独立重跑 CI 全六步：**369 passed, 94.11% 覆盖率**，全绿。
+- 六条既有回归锚点合并树上逐位复核，与账本钉死数值完全一致。
+- 手测交叉验证：合并树上 `report.md` 在无 Ollama 环境下确认**不含**任何 `Interpretation`/`AI-GENERATED` 字样（`grep -c` 结果为 0），`gmxa chat` 优雅退出行为不变。
+- 清理：`ticket/24-chat-session-state`、`ticket/26-report-interpretation` 对应的隔离 worktree 与分支均已清理。
+
+**至此 24/25/26 三票全部落地。剩余 27 号票（基准测试）与批量复核修复轮（`fix/batch-review-correctness-bugs`）仍在跑。**
 
 ## 22 号票落地记录（2026-09-03，本轮）
 
