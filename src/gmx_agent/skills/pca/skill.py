@@ -28,6 +28,7 @@ from gmx_agent.core.artifact import (
     write_json_artifact,
 )
 from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_pca_scree_and_projection
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.core.units import angstrom_to_nm_series
@@ -76,37 +77,6 @@ class PcaParams(BaseModel):
             "components when available."
         ),
     )
-
-
-def _require_existing_trajectory_files(topology: Path, trajectory: Path) -> None:
-    for cli_flag, path in (("--topology", topology), ("--trajectory", trajectory)):
-        if not path.exists():
-            raise UserInputError(
-                f"{cli_flag} file not found: {path}. Check the path, or pass --demo to "
-                "run against the bundled MDAnalysis sample trajectory instead."
-            )
-
-
-def _resolve_demo_files() -> tuple[Path, Path]:
-    try:
-        from MDAnalysis.tests.datafiles import DCD, PSF
-    except ImportError as exc:
-        raise UserInputError(
-            "The --demo dataset requires the optional 'MDAnalysisTests' package, "
-            "which is not installed. Install it with `uv sync --group test`, or "
-            "supply --trajectory and --topology to analyse your own data."
-        ) from exc
-    return Path(PSF), Path(DCD)
-
-
-def _resolve_input_paths(params: PcaParams) -> tuple[Path, Path]:
-    if params.demo:
-        return _resolve_demo_files()
-    if params.trajectory is None or params.topology is None:
-        raise UserInputError("Both --trajectory and --topology are required unless --demo is set.")
-    topology, trajectory = params.topology, params.trajectory
-    _require_existing_trajectory_files(topology, trajectory)
-    return topology, trajectory
 
 
 def _select_atoms_or_raise(universe: mda.Universe, selection: str) -> mda.AtomGroup:
