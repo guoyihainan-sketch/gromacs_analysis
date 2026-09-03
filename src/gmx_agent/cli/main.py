@@ -7,6 +7,7 @@ import uuid
 import typer
 
 import gmx_agent.skills  # noqa: F401  -- import side effect: registers built-in skills
+from gmx_agent.cli.benchmark import benchmark_command
 from gmx_agent.cli.config import config_app
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.plan import plan_command
@@ -85,7 +86,4 @@ def chat(ctx: typer.Context) -> None:
     _not_implemented("chat")
 
 
-@app.command()
-def benchmark() -> None:
-    """Benchmark backend performance (not implemented yet)."""
-    _not_implemented("benchmark")
+app.command(name="benchmark")(benchmark_command)

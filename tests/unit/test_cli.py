@@ -25,14 +25,12 @@ def test_help_lists_all_placeholder_subcommands() -> None:
         assert subcommand in result.stdout
 
 
-@pytest.mark.parametrize("subcommand", ["benchmark"])
-def test_placeholder_subcommand_exits_nonzero_with_human_readable_message(
-    subcommand: str,
-) -> None:
-    result = runner.invoke(app, [subcommand])
+def test_benchmark_help_documents_its_options() -> None:
+    result = runner.invoke(app, ["benchmark", "--help"])
 
-    assert result.exit_code != 0
-    assert "not implemented yet" in result.output
+    assert result.exit_code == 0
+    for flag in ("--skills", "--workers", "--repeats", "--output-dir"):
+        assert flag in result.output
 
 
 def test_chat_without_llm_service_exits_zero_with_install_hint(
