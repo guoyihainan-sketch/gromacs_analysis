@@ -156,12 +156,12 @@
 | 12 | 氢键 | **landed, 待批量复核** | 隔离分支 `ea828a2` + 合并 `d566e81` |
 | 13 | 回旋半径（自实现可并行类） | **landed, 待批量复核** | 隔离分支 `877f78b` + 合并 `bc9988f` |
 | 14 | 主成分分析 | **landed, 待批量复核** | 隔离分支 `b2e69ca` + 合并 `2d65970` |
-| 15 | 自由能景观与依赖自动补全实证 | **landed, 待批量复核** | 隔离分支 `ticket/15-fel-skill`（编排者独立验证）+ 合并进 `rewrite/cli-agent` |
-| 16 | 帧级并行与支持矩阵守护 | **实现完成，编排者已独立验证，待合并**（合并顺序 15→16→20） | 隔离分支 `ticket/16-frame-parallel-support-matrix`，commit `2180de1` |
+| 15 | 自由能景观与依赖自动补全实证 | **landed, 待批量复核** | 隔离分支 `ticket/15-fel-skill` → 合并 `b953505`，已进 `rewrite/cli-agent` |
+| 16 | 帧级并行与支持矩阵守护 | **landed, 待批量复核** | 隔离分支 `ticket/16-frame-parallel-support-matrix` → 合并 `e1e0220` + 缺口修复 `176db0b`，已进 `rewrite/cli-agent` |
 | 17 | 真实数据与双后端一致性 | **blocked** | 等外部数据，见下 |
 | 18 | 图表与三件产物 | todo | |
 | 19 | 汇总报告 | todo | |
-| 20 | 终端富文本与中英切换 | todo | |
+| 20 | 终端富文本与中英切换 | **实现完成，编排者已独立验证，待合并**（与主线有 3 处冲突：`pyproject.toml`/`cli/run.py`/`uv.lock`，见「下一个会话的第一件事」） | 隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061` |
 | 21 | 模型可选性与服务探测 | **landed, 待批量复核** | 隔离分支 `f943ad3`（基于 07 的 `8c6e8a0`）+ 合并 `e88cb5c` |
 | 22 | 计划文件通道与 dry-run | todo | |
 | 23 | 自然语言规划与闭环自校正 | todo | |
@@ -287,6 +287,24 @@
 | RMSF 尚无回归锚点 | 03 的六位 RMSD 锚点是编排者独立复现后钉死的。RMSF 没有对应基准，**要求实现 agent 报出全部数值到六位小数，由编排者独立用 MDAnalysis 直算复现后再钉进账本**。单位同样是 nm，埃→纳米换算在后端出口完成（与 RMSD 一致，单位模块本身归 09 号票） |
 | YAML 依赖 | `SKILL.md` frontmatter 需要 YAML 解析器，`pyyaml` 进运行时依赖、`types-PyYAML` 进 dev 依赖（mypy strict 需要）。守卫只拦 Web 框架，不拦这个 |
 | `produces` 一致性 | rmsf 的清单 `produces` 必须与类属性一致，且都是**产物种类**（`per_residue`），不是指标名——见 04 号票的语义纠正 |
+
+## 16 号票合并、fel/supports_frame_parallel 缺口修复、20 号票待合并（2026-09-03 09:xx）
+
+15 与 16 已按裁定顺序合入 `rewrite/cli-agent`（当前 HEAD `176db0b`）：
+
+- 15 → 16 合并时，`core/orchestrator.py` 出现预判中的冲突：`WorkerPayload` 与 `execute_plan_layer` 各自新增了不同的纯加法字段/关键字参数（15 的 `upstream_artifacts`、16 的 `frame_parallel`），两边都保留即可，编排者手工解决（`e1e0220`）。`cli/run.py` 自动合并无冲突，且事后读代码确认两处改动组合后语义正确（`_execute_plan` 既维护跨层 `ArtifactStore` 累积，又正确穿线 `frame_parallel`，互不干扰）。
+- 合并后编排者独立重跑 CI 全六步，撞上**又一个语义冲突**（同类耦合：A 票加约束、B 票的旧代码看不见）：16 号票的支持矩阵守护测试要求 `all_skills()` 里每个技能都显式声明 `supports_frame_parallel`，其矩阵字典里把 `fel: False` 写死（正确——fel 是对已算好的 PC 投影做一次性 numpy 直方图，没有逐帧可分片的工作），但 15 号票的 `FelSkill` 从未声明这个字段（继承默认 `True`），因为 15 号票在编写时 16 号票的矩阵要求还不存在。**编排者已直接修复**（`176db0b`，一行加法：`FelSkill.supports_frame_parallel = False`，理由注释已写明），不派子 agent（改动足够小、足够确定，不值得一轮子 agent 往返）。修复后独立重跑全量测试：**235 passed，94.35% 覆盖率**，全绿。
+- **20 号票已完成实现**（隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061`），编排者已独立验证其**在自己 base（`0bb8207`，早于 15/16）上**的 CI 全六步：225 passed，93.62% 覆盖率，全绿。**尚未合并**——尝试合入 `rewrite/cli-agent` 时在 `pyproject.toml`、`src/gmx_agent/cli/run.py`、`uv.lock` 三处产生冲突（`cli/run.py` 是预料中的——15/16 都改过这个文件，20 的改动范围本应局限在 `_print_result`/`_summarize_and_exit`/包裹 `_execute_plan(...)` 调用那一行，需要人工核对合并后三方语义是否兼容；`pyproject.toml`/`uv.lock` 冲突大概率是依赖新增顺序不同——15 加了 `scipy`，20 加了 `rich`，两者都是纯追加，正常应可平凡合并）。**编排者已主动 `git merge --abort` 让主树保持干净，未强行解决**，留给下一个会话作为第一件事处理。
+
+### 下一个会话的第一件事：合并 20 号票
+
+1. `git merge --no-ff ticket/20-rich-terminal-i18n -m "merge: Rich terminal output and GMXA_LANG i18n toggle (ticket 20)"`，预期在 `pyproject.toml`/`cli/run.py`/`uv.lock` 三处冲突。
+2. `pyproject.toml`/`uv.lock`：两边都是纯追加依赖（15 加 `scipy`、20 加 `rich`），保留两者的追加即可；`uv.lock` 冲突建议手工合并 toml 后跑一次 `uv lock` 重新生成，而不是手工编辑锁文件。
+3. `cli/run.py`：20 号票的改动范围（按派票 prompt 的裁定）应严格限于 `_print_result`、`_summarize_and_exit`、`_run_targets` 里包裹 `_execute_plan(...)` 调用那一行的 spinner，以及给这两个函数新增 `locale: Locale` 参数——逐一确认合并结果里这几处改动完整保留，且没有意外覆盖 15/16 已落地的 `frame_parallel`/`accumulated_artifacts` 逻辑（20 号票派票时明确禁止它触碰 `_execute_plan` 内部，理论上不会冲突到同一批代码，但合并工具的行级 diff 可能会把 20 新增的 `locale` 参数插入位置和 15/16 已加的 `frame_parallel`/`workers` 参数插入位置搞乱参数顺序——`_run_targets`/`_execute_plan`/`_print_result`/`_summarize_and_exit` 都是纯关键字参数调用，插入顺序本不影响正确性，但仍需读一遍确认没有截断括号之类的机械错误）。
+4. 合并后必须独立重跑 CI 全六步 + 全部回归锚点（rmsd/rmsf/gyrate/hbond/pca/fel，含 `--frame-parallel` 场景），另外单独验证 20 号票自己的验收项：`GMXA_LANG=zh uv run gmxa run rmsd --demo` 应看到中文前缀；`uv run gmxa run rmsd --demo > /tmp/out.txt` 后 `/tmp/out.txt` 不含 ANSI 转义序列。
+5. 合并、验证通过后：更新账本状态表（15/16/20 三行改成 `done`）、提交；清理三个已合并的 worktree（`git worktree remove --force` + `git branch -d` 对应三个 `ticket/*` 分支）。
+6. **随后处理账本里标为「下一个会话的第一件事」的 PBC 检查缺口**（`rmsd` 是唯一调用 `ctx.backend.check_pbc()` 的技能，`rmsf`/`hbond`/`gyrate`/`pca`/`fel` 全部没有）——这是本项目当前最高优先级的技术债，建议单开一轮，方案见「交接检查」小节。
+7. 之后再铺下一层票据（15/16/20 之后的执行前沿：18、19、23 等，逐一核对前置是否已满足，按「执行协议」的分批复核节奏继续）。
 
 ## 15 号票（fel）落地记录（2026-09-02 15:2x）
 
