@@ -7,6 +7,7 @@ import uuid
 import typer
 
 import gmx_agent.skills  # noqa: F401  -- import side effect: registers built-in skills
+from gmx_agent.cli.benchmark import benchmark_command
 from gmx_agent.cli.chat import chat_command
 from gmx_agent.cli.config import config_app
 from gmx_agent.cli.errors import report_and_exit
@@ -67,16 +68,6 @@ def main(
     ctx.obj = AppState(settings=settings, trace_id=trace_id, verbose=verbose)
 
 
-def _not_implemented(command: str) -> None:
-    typer.echo(f"'{command}' is not implemented yet.", err=True)
-    raise typer.Exit(code=1)
-
-
 app.command(name="plan")(plan_command)
 app.command(name="chat")(chat_command)
-
-
-@app.command()
-def benchmark() -> None:
-    """Benchmark backend performance (not implemented yet)."""
-    _not_implemented("benchmark")
+app.command(name="benchmark")(benchmark_command)

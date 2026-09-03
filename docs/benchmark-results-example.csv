@@ -1,0 +1,7 @@
+dimension,subject,workers,duration_s,speedup
+cross_task,"rmsd,rmsf,gyrate,hbond",1,8.125175628985744,1.0
+cross_task,"rmsd,rmsf,gyrate,hbond",2,6.8342634969740175,1.188888258783598
+cross_task,"rmsd,rmsf,gyrate,hbond",4,8.348361956013832,0.9732658540437009
+frame_parallel,rmsd,1,0.06603989901486784,1.0
+frame_parallel,rmsd,2,0.453491097985534,0.14562556863458975
+frame_parallel,rmsd,4,0.7134742960042786,0.09256100659086927
