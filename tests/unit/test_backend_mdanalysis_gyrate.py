@@ -21,6 +21,14 @@ def test_gyrate_analysis_declares_multiprocessing_backend_support() -> None:
 
 
 def test_gyrate_analysis_serial_and_chunked_aggregation_match() -> None:
+    """Unit test for `merge_gyrate_chunk_results()`'s own math: manually
+    slicing `start`/`stop` and merging the pieces must reproduce a single
+    whole-trajectory serial run. This never calls `.run(backend=...)` --
+    see `test_gyrate_analysis_serial_and_multiprocessing_backend_match`
+    below for the test that actually exercises MDAnalysis's real
+    multiprocessing dispatch (ticket 32 item 4: this test's docstring, pre-
+    fix, was mistakenly read as covering that too).
+    """
     from MDAnalysis.tests.datafiles import DCD, PSF
 
     universe = mda.Universe(PSF, DCD)
@@ -39,6 +47,31 @@ def test_gyrate_analysis_serial_and_chunked_aggregation_match() -> None:
 
     assert np.allclose(full.results.rg, merged_rg)
     assert np.allclose(full.results.gyration_eigenvalues, merged_eigenvalues)
+
+
+def test_gyrate_analysis_serial_and_multiprocessing_backend_match() -> None:
+    """Real backend="multiprocessing" consistency check (ticket 32 item 4).
+
+    Unlike the manual-chunking test above, this drives MDAnalysis's own
+    `AnalysisBase.run(backend=...)` dispatch directly -- the same mechanism
+    `MDAnalysisBackend.compute_gyrate(frame_parallel=True)` uses in
+    production (see `_analysis_run_kwargs()`) -- so a real multiprocessing
+    pool actually computes `parallel.results`, not just a hand-spliced
+    array pretending to be one.
+    """
+    from MDAnalysis.tests.datafiles import DCD, PSF
+
+    universe = mda.Universe(PSF, DCD)
+    atomgroup = universe.select_atoms("protein and name CA")
+
+    serial = GyrateAnalysis(atomgroup)
+    serial.run(backend="serial")
+
+    parallel = GyrateAnalysis(atomgroup)
+    parallel.run(backend="multiprocessing")
+
+    assert np.allclose(serial.results.rg, parallel.results.rg)
+    assert np.allclose(serial.results.gyration_eigenvalues, parallel.results.gyration_eigenvalues)
 
 
 def test_compute_gyrate_returns_nm_normalized_lengths() -> None:
