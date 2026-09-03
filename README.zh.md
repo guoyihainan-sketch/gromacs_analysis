@@ -1,0 +1,172 @@
+Read this in 中文 / [English](README.md)
+
+# gmx-agent
+
+![由 `gmxa run fel --demo` 在内置演示轨迹上计算得到的自由能景观](docs/images/fel_contour_header.png)
+
+CLI 优先的 GROMACS 分子动力学轨迹分析智能体框架。
+
+`gmx-agent` 把一批标准 MD 分析（RMSD、RMSF、氢键、回转半径、PCA、自由能景观）封装成声明式、自描述的**技能（skill）**，交给一个感知依赖关系的编排器独立运行、串联执行，或由自然语言计划驱动——全程不需要 GROMACS、GPU，也不需要真的跑起一个 LLM。
+
+## 快速开始
+
+不装 GROMACS，不装推理服务，不需要外部数据。全部步骤就是：
+
+```bash
+uv sync
+uv run gmxa run rmsd --demo
+```
+
+`--demo` 跑的是 `MDAnalysisTests` 包自带的轨迹（98 帧、3341 个原子），所以任何装好 `uv` 的机器上跑上面这条命令都会产出一个真实、可复现的结果。输出落在一个自包含的
+`runs/<timestamp>-<trace_id>/` 目录下（`manifest.json`、`plan.json`、`trace.json`、
+`artifacts/`、`report.md`）——每个文件是什么见下方[架构](#架构)一节。
+
+```
+rmsd (mdanalysis backend, 0.171s)
+  rmsd_mean: 0.437884 nm
+  rmsd_max: 0.683341 nm
+  rmsd_min: 0.000000 nm
+  rmsd_std: 0.203347 nm
+  n_frames: 98
+  converged: no
+run directory: runs/20260903T062435Z-0ebe7e6d
+```
+
+继续探索：
+
+```bash
+uv run gmxa skills list          # 所有已注册技能及其验证状态
+uv run gmxa skills show fel      # 单个技能的 SKILL.md 与参数表
+uv run gmxa run fel --demo       # 自动先跑 pca，再跑 fel（见下方「架构」）
+uv run gmxa config show          # 生效配置，及每项值来自哪一层
+```
+
+可选的本地 LLM（Ollama）会解锁 `gmxa chat` 与自然语言形式的
+`gmxa plan "<请求>"`。上面所有命令在没有它时都能正常工作：
+
+```bash
+bash scripts/setup_ollama.sh   # 可选，绝不会被自动执行
+```
+
+「LLM 是可选项」这条边界的完整说明见 `docs/architecture-principles.md`；面向 agent 的仓库约定见 `AGENTS.md`。
+
+## 架构
+
+```mermaid
+graph TD
+    CLI["CLI (Typer)<br/>gmxa run / plan / chat / skills / benchmark / config"]
+    DAG["DAG 编排<br/>core/dag.py, core/orchestrator.py<br/>拓扑排序 · 依赖自动补全 · 进程池并行"]
+    Skill["Skill<br/>skills/{rmsd,rmsf,hbond,gyrate,pca,fel}/skill.py<br/>声明 requires / produces / Params"]
+    Backend["Backend<br/>backends/base.py, backends/mdanalysis_backend.py<br/>PBC 检查 · 单位换算 · 帧级并行"]
+    Artifact["Artifact / Report<br/>core/artifact.py, core/run_directory.py<br/>runs/&lt;id&gt;/{manifest,plan,trace}.json + artifacts/&lt;skill&gt;/ + report.md"]
+    LLM["llm/（可选）<br/>probe · client · prompting · interpretation"]
+
+    CLI --> DAG
+    DAG --> Skill
+    Skill --> Backend
+    Skill --> Artifact
+    LLM -. 可选：仅用于自然语言规划 .-> CLI
+    LLM -. 可选：仅用于报告解读文字 .-> Artifact
+```
+
+- **CLI**：解析参数（自动从每个技能的 `Params` 模型映射而来，从不手写重复定义）并派发给编排器。默认完全确定性；LLM 只在 `gmxa chat` 与自然语言 `gmxa plan` 中被咨询，且永远不参与数值本身的计算。
+- **DAG 编排**：把请求的技能集合展开成依赖已解析的执行图（`fel` 声明 `requires=("pca",)` 会自动补上一个 `pca` 步骤），把互不依赖的技能分派到进程池并行执行，并在 `--resume` 时跳过指纹未变化的步骤。
+- **Skill**：每个分析能力一个目录（`skill.py` + `SKILL.md`）；新增一个技能不需要改动任何既有框架文件。
+- **Backend**：技能调用的计算层。`MDAnalysisBackend` 是目前唯一的后端（无需外部二进制），PBC 检查、单位换算（Å → nm）、帧级并行（`analysis.run(backend="multiprocessing")`）都在这里。
+- **Artifact / Report**：每个技能把数据、图表、元数据写进一个带时间戳的 run 目录；`report.md` 把这些聚合成一页，评审者不用碰 CLI 就能看完。
+
+上面提到的目录名是 `src/gmx_agent/` 下真实存在的名字（`core/`、`cli/`、`backends/`、`skills/`、`llm/`）——不是早期设计草稿里出现过、但从未真正以那些名字落地的 `orchestration/`/`artifacts/`。
+
+### 执行图预演（`plan --dry-run`）
+
+`gmxa plan --from-file <plan.yaml> --dry-run` 会展开依赖并打印出结果图——树形与 Mermaid 两种形式，都是纯文本，在 git 里能干净地 diff，在 GitHub 上直接渲染，不需要截图。下面这次运行只要求 `fel`；图中可见 `pca` 被自动补上，作为它的上游依赖：
+
+```
+Execution plan — Check trajectory stability and look for free-energy basins.
+├── Layer 0
+│   └── pca (auto) — backend=mdanalysis, fingerprint=501f3962632a95a2...
+└── Layer 1
+    └── fel — backend=mdanalysis, fingerprint=1f534641dcf03d45...
+            rationale: Free-energy landscape from the first two PCA modes.
+```
+
+```mermaid
+graph TD
+    n0["pca (auto)<br/>mdanalysis<br/>fp:501f3962632a..."]
+    n1["fel<br/>mdanalysis<br/>fp:1f534641dcf0..."]
+    n0 --> n1
+```
+
+产出这个结果不需要任何轨迹数据或 MD 工具——它就是 `uv run gmxa plan --from-file <path> --dry-run` 的原样输出。
+
+## 能力与验证状态
+
+三档，如实标注，不为了好看虚报：
+
+| 档位 | 含义 |
+|---|---|
+| `verified-against-gmx` | 已在真实 MD 体系上，与真实 GROMACS 算出的基准数值比对过。 |
+| `integration-tested` | 在 MDAnalysis 内置测试轨迹上跑通，并有集成测试覆盖这条路径；没有做过与 GROMACS 的比对。 |
+| `experimental` | 无测试覆盖，或已知不稳定/形态仍在变化中。 |
+
+| 技能 / 特性 | 验证状态 | 依据 |
+|---|---|---|
+| `rmsd` | `integration-tested` | 在 `tests/integration/` 里跑 MDAnalysis 演示轨迹；已钉死回归锚点（`rmsd_mean=0.437884 nm`，98 帧，`--demo`）。 |
+| `rmsf` | `integration-tested` | 同上；已钉死回归锚点（214 个残基上 `rmsf_mean=0.198534 nm`，柔性区段 `33-59/124-133/140-157`，`--demo`）。 |
+| `hbond` | `integration-tested` | 同上；已钉死回归锚点（每帧平均 `110.795918` 个氢键，榜首供受体对 `ARG71-ASP76(188)`，`--demo`）。 |
+| `gyrate` | `integration-tested` | 同上；已钉死回归锚点（`mean=1.812329 nm`，三主轴分量 `0.781858/0.971337/1.312757 nm`，`--demo`）。 |
+| `pca` | `integration-tested` | 同上；已钉死回归锚点（前三个主成分的 `cumulated_variance` 为 `0.892400/0.950081/0.965196`，`--demo`）。 |
+| `fel` | `integration-tested` | 同上；已钉死回归锚点（`n_basins=4`，`min=0.0`/`max=2.740311 kJ/mol`，`--demo`）。依赖 `pca`（自动跑）。 |
+| `--react` 模式（`gmxa plan ... --react`） | `experimental` | 自主选择、不预先出计划的编排方式；在本项目面向的本地 7B 级模型上不稳定——见下方[实验特性：ReAct 模式](#实验特性react-模式gmxa-plan---react)。默认关闭。 |
+
+目前没有任何技能达到 `verified-against-gmx` 这一档：与真实 GROMACS 输出比对需要一个真实 MD 体系以及 `gmx` 算出的基准 `.xvg` 文件，两者都卡在外部数据交付上（见项目账本的 17 号票）。MDAnalysis 后端是本项目目前唯一实际交付的后端。
+
+## 帧级并行支持矩阵
+
+帧级并行是在单次分析内把轨迹帧切分给多个工作进程。它是**显式开启**（`--frame-parallel`）且**默认关闭**的：MDAnalysis 没有给出一个通用安全的默认工作进程数,高并行度配合大帧还可能耗尽内存。
+
+在任意 `gmxa run` 命令（单技能或多技能）上用 `--frame-parallel` / `--no-frame-parallel` 请求帧级并行执行（若该技能支持）。
+
+| 技能 | 帧级并行 | 依据 |
+|---|---|---|
+| `rmsd` | 支持 | MDAnalysis 2.8 首批引入 RMSD 的帧级并行执行 |
+| `hbond` | 支持 | 2.9 版本启用 |
+| `gyrate` | 支持（本项目自实现） | 没有内置的 MDAnalysis 类；见 13 号票 |
+| `rmsf` | 仅串行 | MDAnalysis 自身的实现目前无法做 split-apply-combine |
+| `pca` | 仅串行 | MDAnalysis 2.9 CHANGELOG 明确标注不可并行 |
+| `fel` | 仅串行 | 纯 numpy 直方图，本身已经很快 |
+
+这张表是被强制守护的，不只是写在文档里：`tests/unit/test_frame_parallel_support_matrix.py` 会遍历每一个已注册的技能，任何一个缺少显式 `supports_frame_parallel` 声明就会报错，因此这份清单不会悄悄和代码脱节。
+
+## 实测并行加速比
+
+`gmxa benchmark` 对上面两条并行轴分别实测真实的墙钟加速比——跨任务轴（`core/orchestrator.py` 的进程池，由 `gmxa run <skills> --workers N` 驱动）与帧级轴（上表，由 `--frame-parallel` 驱动）——并写出一份机器可读的数据表与一张加速比曲线。它只是调用这两个既有的执行入口并计时，不实现也不改变任何并行本身。
+
+```bash
+uv run gmxa benchmark --skills rmsd,gyrate --workers 1,2,4 --repeats 3
+```
+
+`--skills` 选择要测量的能力（作为一个 DAG 一起跑,用于跨任务轴；列表中第一个支持帧级并行的技能被用于帧级轴）。`--workers` 是要测量的并行度列表,第一个值作为串行基线。`--repeats` 控制每个数据点背后有多少次计时采样（报出的是**中位数**,这样一次因操作系统调度抖动而变慢的重复不会带偏结果）。输出落在 `benchmarks/<UTC 时间戳>/`（刻意与 `gmxa run` 的 `runs/<...>` 目录分开,后者是另一套分析-运行形状的 schema）：`results.json`（完整细节,含每次原始重复采样与测试环境）、`results.csv`（扁平表格）、`speedup.png`（下方曲线）、`report.md`（对以上内容的人类可读汇总）。全程跑在 MDAnalysis 自带的 AdK 测试轨迹上（98 帧、3341 个原子——与每个技能自己的 `--demo` 标志用的是同一份数据），因此不需要装 GROMACS、也不需要用户提供数据。
+
+![gmx-agent 并行加速比：跨任务 vs 帧级，对照理想线性参考线](docs/images/speedup_curve.png)
+
+这是用上面那条命令原样跑出的真实测量结果（本机 12 核 CPU，98 帧/3341 原子的演示轨迹），不是示意性草图：跨任务加速比（`rmsd`+`gyrate` 一起跑）在 2 个工作进程时达到 1.637 倍、4 个时 1.662 倍；而 `rmsd` 的帧级并行反而比串行**更慢**（2 个工作进程时 0.158 倍、4 个时 0.106 倍）。两者都是这条轨迹上真实、可复现的数字，不是 benchmark 本身的 bug：98 帧的实际计算量只有几毫秒,进程派生与 Python 导入开销（每个 worker 都要重新 import MDAnalysis/NumPy）以及 MDAnalysis 自身的分帧/序列化成本主导了墙钟时间——这正是 Amdahl 定律提醒我们的地方：脱离"并行的到底是什么、开销相对多大"这个问题,单看加速比曲线是会误导人的。一条生产规模的轨迹（几千帧）会把这份固定的单 worker 开销摊薄到更多的计算量上，曲线理应更接近理想线,然后出于同样的原因在更高的 worker 数上趋于平坦。
+
+## 实验特性：ReAct 模式（`gmxa plan ... --react`）
+
+`gmxa plan` 默认走**确定性的先出计划再执行**路径：模型（或一份手写的 YAML 文件）一次性产出一份完整计划，该计划被展开成依赖已解析的执行图（`core/dag.py`），然后这张图被原样执行。这是本项目的默认路径，不受下面这个开关影响。
+
+`--react` 切换到一种本质不同的、**实验性**的编排风格：模型每次只选一个技能，看到这一步的结果，然后自己决定是再跑一个技能还是宣布请求已满足——从不预先产出一份计划。加入这个模式是为了演示两种编排范式及各自的代价，**不是因为推荐日常使用它**。
+
+```bash
+gmxa plan "check trajectory stability" --react                 # 步数上限默认 15
+gmxa plan "check trajectory stability" --react --max-steps 5   # 更紧的预算
+```
+
+**为什么默认关闭。** 自主、多轮的工具调用对模型的要求比生成一份结构化计划高得多：它必须一轮接一轮持续做出正确选择，且始终不丢失"任务到底有没有完成"这根线。在本项目面向的本地 7B 级模型上，这种要求可靠地表现为：
+
+- 参数值（路径、选择字符串）在后面几轮悄悄出错或被幻觉出来——一旦模型开始推理自己此前的输出，而不是用户最初的请求。
+- 从不输出 `"done": true`——模型无限期地提议"再查一项"。
+- 几轮之后结构化输出彻底崩坏（非法 JSON，或者既不匹配"跑一个技能"也不匹配"完成"这两种 schema 中的任何一种）。
+
+硬性步数上限（`--max-steps`，默认 15）是唯一能挡住这种失败模式滑向无限循环的东西。到达上限时，循环被强制停止，一条明确的告警说明这一点（这是预算截断，不是真正的完成），已经产出的结果仍会被返回而不是丢弃。每一步选择的动作与结果都会写入运行目录下的 `react_trace.json`，与常规运行产物放在一起。
