@@ -518,6 +518,31 @@
 
 **至此 24/25/26 三票全部落地。剩余 27 号票（基准测试）与批量复核修复轮（`fix/batch-review-correctness-bugs`）仍在跑。**
 
+## 交接检查 + 29/32 号票派出（2026-09-03 14:1x，本轮）
+
+**开工核验**（按教训清单逐项做）：`git log --oneline -8`/`git status --short`/`git worktree list`/`git branch -a` 与交接文本描述一致——HEAD `d14c83e`，工作树干净，只有主工作树，无残留隔离分支。`ticket/10-gmx-backend` 分支在本仓库**仍不存在**（用户手动派出的 10 号票尚未出现，不重复派发，等它出现后再验证合并）。
+
+**前置核验（11/28/29/30/31）**：
+- 11 blocked by 10 → 10 未完成，11 暂不派。
+- 28 blocked by 02（done）、17（**blocked**，等外部数据）→ 28 暂不派。
+- 29 blocked by 18（done）、27（done）→ **满足，已派**。
+- 30 blocked by 29（未完成）→ 暂不派。
+- 31 blocked by 30（未完成）→ 暂不派。
+
+**技术债处置裁定**：遗留清单共九项，判定为"不宜无限期挂着"。本轮**不一次性清空**（部分是更大的架构/产品决策，塞进一轮会放大合并冲突面），而是拆成两轮：
+- **本轮开新票 32**（`.scratch/cli-agent-rewrite/issues/32-tech-debt-cleanup-round-1.md`）覆盖四项风险可控、范围明确的子集：① DAG 双实现统一（见下方「重要发现」，已升级为活跃 bug）、② PCA `backend_used` 诚实性、③ 08 号票并行加速验收断言硬编码常数（待核实）、④ gyrate 串并一致性测试未走真实并行后端（待核实）。
+- **明确排除、留给后续 33 号票**（尚未开票，下一个自然时间点处理）：五技能输入解析样板重复、指纹计算三处重复、无 `--resume` 自动缓存扫描缺失、CLI 配置层未接进 `gmxa run`、`cli/run.py` 单文件四职责过重。这些需要架构/产品层面的取舍（例如"自动缓存扫描"到底要不要做、`cli/run.py` 怎么拆），不适合在同一轮里和上面四项一起赶工。
+
+**重要发现（本轮核查时发现，已写入 32 号票正文，供合并时重点核验）**：账本此前把"DAG 调度双实现死代码（`core/orchestrator.py::execute_execution_plan` 不可达）"记成了纯代码异味，**实际上它已经不是死代码**——27 号票的 `core/benchmark.py` 正在调用它（`from gmx_agent.core.orchestrator import execute_execution_plan`）。但它从未获得 15 号票的"跨层 `ArtifactStore` 累积"修复：函数体内调用 `execute_plan_layer()` 时不传 `upstream_artifacts=`/`upstream_fingerprints=`。核实后果：`gmxa benchmark --skills fel`（或任何依赖链非空的技能组合）会因 `fel` 拿不到 `pca` 产物而失败——目前不活跃只因为 `DEFAULT_CROSS_TASK_SKILLS = ("rmsd", "rmsf", "gyrate", "hbond")` 恰好互相独立。**这是一个真实的、有具体触发条件的正确性 bug，不只是代码整洁问题**，已相应提升在 32 号票里的优先级与描述精度。
+
+**已派出**（均 `generalPurpose` 子 agent，各自独立 worktree，从 `d14c83e` 分出）：
+- 29 号票：`/home/administrator/gmx-agent-ticket29`，分支 `ticket/29-readme-bilingual-diagrams`。范围：README.md（英）+ README.zh.md（中）、`docs/images/` 下两张真实生成的图（`fel --demo` 的等高线图作头图、`benchmark` 的加速比曲线）、Mermaid 架构图、三档验证状态标注（如实反映现状：**当前没有任何技能达到 `verified-against-gmx` 档**，因 17 号票被外部数据阻塞）。预期不改任何 `src/` 代码。
+- 32 号票：`/home/administrator/gmx-agent-ticket32`，分支 `ticket/32-tech-debt-round1`。范围见上方「技术债处置裁定」。
+
+两者文件所有权互不重叠（29 只碰 README/docs；32 只碰 `core/orchestrator.py`/`core/benchmark.py`（可能）/`skills/pca/skill.py`（可能）/相关测试文件），预期可平行合并，合并顺序待两者实际完成后按改动面大小与风险重新判断。
+
+**下一步**（留给下一个会话或本会话后续）：等待 29、32 完成，各自独立核验（29 按纯文档类——编排者直接核验；32 涉及真实逻辑但非高风险清单里的算法密集票，按单轴 Spec 复核，编排者读 diff+独立重跑 CI+回归锚点，不派两轴）；合并后重跑 CI 全六步 + 六条回归锚点；持续关注 `ticket/10-gmx-backend` 分支是否出现；33 号票（技术债轮 2）待找下一个自然时间点开票。
+
 ## 22 号票落地记录（2026-09-03，本轮）
 
 隔离分支 `ticket/22-plan-file-dry-run`（commit `e2c16d6`）→ 合并 `rewrite/cli-agent`（`0a93794`，`--no-ff`，**无冲突**——预判中与 18 号票的改动面确实不重叠）。编排者独立复核（非采信自报）：
