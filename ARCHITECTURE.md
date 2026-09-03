@@ -1,0 +1,291 @@
+# Architecture
+
+Design reference for **gmx-agent**: how modules fit together, how a skill runs from CLI invocation to artifacts on disk, and why the major choices were made.
+
+For a quick tour and copy-paste commands, see [README.md](README.md). For product goals and a full decision log, see [docs/PRD.md](docs/PRD.md). For adding a new analysis capability, see [CONTRIBUTING.md](CONTRIBUTING.md). For the LLM optionality boundary in one page, see [docs/architecture-principles.md](docs/architecture-principles.md).
+
+![Architecture overview — same diagram as README](docs/images/fel_contour_header.png)
+
+The diagram above is the project header image (FEL from `gmxa run fel --demo`); the structural diagram lives in [README.md § Architecture](README.md#architecture) as Mermaid source you can edit in git.
+
+---
+
+## 1. Design stance
+
+**gmx-agent** is a CLI-first framework for declarative MD trajectory analysis. The engineering bet is on **testable seams** (Skill contract, Backend ABC, DAG builder, artifact store, error taxonomy) rather than on model magic or web UI.
+
+Capabilities are packaged as **skills** — one directory per analysis, discovered at import time, orchestrated by a dependency-aware DAG, executed against a pluggable **backend**, and recorded under a timestamped **run directory** (`manifest.json`, `plan.json`, `trace.json`, `artifacts/`, `report.md`).
+
+### Why not a monolithic script pipeline?
+
+A flat “parse paths → call gmx → print text” script (the pre-rewrite baseline) cannot express **cross-skill dependencies** (`fel` needs `pca` projections), **parallel scheduling**, **resume**, or **consistent metadata** without rewriting the glue on every new analysis. The framework cost is paid once; each new skill stays local to its directory. *(ADR Q1, Q9)*
+
+---
+
+## 2. Module map
+
+Source lives under `src/gmx_agent/`. Names below are the shipped layout (not the `orchestration/` names from early drafts).
+
+| Module | Responsibility |
+|---|---|
+| `cli/` | Typer entry (`gmxa`), argument mapping from each skill's `Params` model, run/plan/chat/skills/benchmark/config commands, terminal rendering (Rich + i18n). |
+| `core/` | Domain types: `Skill`, `SkillResult`, `Artifact`, DAG (`dag.py`), process-pool orchestration (`orchestrator.py`), fingerprints, run-directory writers, errors, units, PBC helpers, plotting, benchmark timing. |
+| `skills/` | One subpackage per analysis (`rmsd/`, `rmsf/`, …). Each contains `skill.py` + `SKILL.md`. Discovery is automatic — see `skills/discovery.py`. |
+| `backends/` | Compute engines implementing `Backend` (`compute_rmsd`, `compute_rmsf`, …). `MDAnalysisBackend` is the default; a GROMACS subprocess backend is planned separately. |
+| `config/` | `Settings` via pydantic-settings; **only** place allowed to read environment variables (enforced by `scripts/boundary_guard.py`). |
+| `llm/` | Optional natural-language planning, chat, report interpretation. **Not imported** from skill or backend code. |
+
+### Why not microservices or a plugin host process?
+
+This is a **single-process CLI** (plus worker processes for parallelism). A sidecar service would break “clone repo → `uv sync` → run demo” reproducibility, add deployment surface, and complicate CI. Third-party extension uses Python **entry points** (`gmx_agent.skills` group) instead. *(ADR Q14, Q23)*
+
+---
+
+## 3. Skill contract and lifecycle
+
+Every analysis implements `Skill[ParamsT]` in `core/skill.py`:
+
+| Class attribute | Purpose |
+|---|---|
+| `name` | CLI subcommand name (`gmxa run <name>`). |
+| `description` | One-line summary for `gmxa skills list`. |
+| `Params` | Pydantic model — **single source of truth** for defaults, types, and CLI `--help` text. |
+| `requires` | Upstream skill names for DAG auto-completion (e.g. `fel` → `("pca",)`). |
+| `produces` | **Artifact kinds** (`timeseries`, `per_residue`, `pca_projection`, …), not metric names. |
+| `required_capabilities` | Backend features the skill needs (`Capability.RMSF`, …). |
+| `supports_frame_parallel` | Opt-out for analyses MDAnalysis cannot split across frames. |
+| `calls_backend` | Whether `run()` actually invokes `Backend.compute_*` (false for `pca`, `fel`). |
+
+Each skill also ships **`SKILL.md`** with YAML frontmatter (`name`, `requires`, `produces`, `validation`, …). At startup, `core/manifest.py` validates frontmatter against the class — a mismatch fails the entire CLI immediately.
+
+### Lifecycle (one step in a run)
+
+```
+CLI resolves Params
+  → build_execution_plan() expands requires
+  → orchestrator assigns layer + optional ProcessPool worker
+  → worker: set_trace_id, rebuild SkillContext + ArtifactStore (+ upstream artifacts)
+  → describe_inputs() → step fingerprint (cache / --resume)
+  → pbc_check_inputs() → orchestrator calls Backend.check_pbc() once
+  → skill.run(ctx, params) → SkillResult
+  → artifacts written under run_dir; metrics rendered; trace.json updated
+```
+
+Key hooks skills must implement for correctness:
+
+- **`describe_inputs(params)`** — input file identity for fingerprints (`InputFile`: path, size, mtime; or content hash with `--strict-hash`).
+- **`pbc_check_inputs(params)`** — return `(topology, trajectory)` if this skill loads trajectory data; return `None` only when the skill consumes upstream artifacts exclusively (`requires` non-empty). The orchestrator is the **only** caller of `check_pbc()` — skills must not call it themselves.
+- **`run(ctx, params)`** — returns `SkillResult` with typed `Metric` values, artifact list, warnings, `input_files` for `manifest.json`.
+
+`SkillContext` carries `backend`, `settings`, `trace_id`, `run_dir`, `artifacts` (`ArtifactStore`), `strict_hash`, and `frame_parallel`. It deliberately does **not** embed trajectory paths — each skill resolves inputs from its own `Params` (including `--demo`).
+
+### Why not pure SKILL.md / no Python base class?
+
+A manifest-only skill would still need an execution entry point somewhere, doubling the contract surface without removing code. Pure dynamic plugins also fight static typing (`mypy strict` on `src/`) and test seams. The chosen split: **Python for behavior + SKILL.md for human/agent-readable declaration**, validated together. *(ADR Q4)*
+
+### Why not let the LLM wire dependencies at runtime?
+
+`requires` is declared on the class; `build_execution_plan()` performs deterministic closure and cycle detection. Letting a 7B model infer edges would make correctness probabilistic and break `--dry-run` / plan files. LLM involvement stays in optional `plan` / `chat` paths. *(ADR Q3, Q9, Q20)*
+
+---
+
+## 4. Dependency-driven DAG orchestration
+
+`core/dag.py::build_execution_plan(targets, get_skill=...)`:
+
+1. DFS-walks each target's `requires`, detecting cycles (`InternalError: dependency cycle detected: a -> b -> c -> a`).
+2. Topologically orders nodes (post-order visit list).
+3. Assigns **parallel layers** by longest-path depth: steps in the same layer have no dependency edge between them and may run concurrently.
+4. Marks steps not in the original target list as `auto_added=True` (e.g. `pca` when user asks only for `fel`).
+
+`core/orchestrator.py` executes layer-by-layer with `ProcessPoolExecutor`. Each worker receives serialized params, settings, upstream artifacts/fingerprints, and re-establishes `trace_id` via `set_trace_id()` (contextvars do not cross processes).
+
+`plan.json` records `{trace_id, targets, layers, steps:[{skill, requires, auto_added, layer}]}`.
+
+### Why not sequential-only or ad-hoc shell scripts?
+
+Independent skills (`gmxa run rmsd rmsf`) would waste wall clock if run serially on separate cores. A shell `&&` chain cannot auto-insert `pca` before `fel` or skip unchanged steps on `--resume`. *(ADR Q9, Q10)*
+
+### Why not threads for cross-task parallelism?
+
+MDAnalysis work is **CPU-bound**; Python threads contend on the GIL. Process pools isolate memory and match MDAnalysis's multiprocessing backend model. *(ADR Q10, FR-PAR-1)*
+
+---
+
+## 5. Parallel execution (two axes)
+
+| Axis | Mechanism | CLI |
+|---|---|---|
+| **L1 — cross-task** | DAG layers → `ProcessPoolExecutor` | `--workers N` on `gmxa run` |
+| **L2 — frame-level** | `Backend.compute_* (frame_parallel=True, n_workers=…)` | `--frame-parallel` / `--no-frame-parallel` (default **off**) |
+
+Skills opt out with `supports_frame_parallel = False` (`rmsf`, `pca`, `fel`). Unsupported requests produce a **warning** and run serially — there is no force/bypass flag.
+
+The support matrix is documented in [README.md](README.md#frame-level-parallel-execution-support-matrix) and enforced by `tests/unit/test_frame_parallel_support_matrix.py`.
+
+### Why not parallelize everything (RMSF, PCA, FEL)?
+
+MDAnalysis marks RMSF and PCA as not split-apply-combine-safe; FEL is cheap NumPy histogram work. Forcing frame-parallel would risk wrong numerics or add complexity without measurable gain. `gyrate` is the one analysis where this project supplies a custom parallel `AnalysisBase` subclass. *(ADR Q10/Q15)*
+
+---
+
+## 6. Artifacts, fingerprints, and resume
+
+**Artifacts** (`core/artifact.py`) store **paths + JSON sidecar metadata** under `runs/<timestamp>-<trace_id>/artifacts/<skill>/`. Kinds are strings (`timeseries`, `table`, `plot`, `pca_projection`, …). `ArtifactStore.get(kind, producer=...)` requires an explicit producer when multiple skills could share a kind.
+
+Two fingerprint concepts (do not conflate):
+
+| Fingerprint | Inputs | Used for |
+|---|---|---|
+| **Step fingerprint** | `describe_inputs`, serialized params, `skill.version`, backend name, hash mode | `--resume` skip (`SKIPPED` + `cache_hit=True`) |
+| **Artifact fingerprint** | File content sha256 | Diffing artifact files between runs |
+
+Run directory layout (always created for `gmxa run`, not for `config`/`skills` listing):
+
+```
+runs/<timestamp>-<trace_id[:8]>/
+├── manifest.json
+├── plan.json
+├── trace.json
+├── artifacts/<skill>/...
+└── report.md
+```
+
+Upstream artifacts accumulate across DAG layers (`WorkerPayload.upstream_artifacts`) so layer-1 skills can read layer-0 outputs (e.g. `fel` reading `pca_projection`).
+
+### Why not in-memory artifact caches?
+
+Disk paths keep runs **diffable**, **resumable**, and inspectable without a long-lived daemon. Storing only paths (not ndarray payloads) keeps worker IPC small. *(ADR Q13, FR-ART-1)*
+
+---
+
+## 7. Backend abstraction
+
+`backends/base.py` defines `Backend` with one typed method per capability (`compute_rmsd`, `compute_rmsf`, `compute_hbonds`, `compute_gyrate`, …). Results are plain dataclasses with **nm** as the internal unit for spatial quantities.
+
+`backends/registry.py` resolves the configured backend name (`Settings.default_backend`, default `mdanalysis`). Skills call `ctx.backend.compute_*`; they do not spawn subprocesses directly.
+
+`Backend.check_pbc()` returns heuristic warnings (empty default on ABC); MDAnalysis backend implements trajectory box checks. GROMACS backend must override this — a no-op there would **silently** skip warnings.
+
+Some skills bypass backend compute methods by design:
+
+- **`pca`** calls `MDAnalysis.analysis.pca.PCA` directly (covariance needs full-trajectory statistics).
+- **`fel`** consumes upstream `pca_projection` artifacts only.
+
+Both set `calls_backend = False` so `SkillResult.backend_used` is not misread as proof the backend computed the numbers.
+
+### Why not a single `compute(kind, **kwargs)` dispatch?
+
+Per-method typing catches missing capabilities at compile time and keeps unit tests focused. A stringly dispatch would push errors to runtime and obscure which backends implement what. *(implicit in FR-BE-1 evolution)*
+
+### Why dual backend (MDAnalysis + gmx) instead of one?
+
+Pure **gmx** requires a local GROMACS install — CI and first-time contributors cannot run tests. Pure **MDAnalysis** loses alignment with GROMACS-native workflows and index-group semantics. Default MDAnalysis + optional gmx matches “works everywhere” and “faithful to GROMACS when available”. *(ADR Q2)*
+
+### Why internal nm, converting at MDAnalysis export?
+
+GROMACS and MDAnalysis habits differ (Å vs nm). Converting at backend boundaries via `core/units.py` keeps skill code and metrics homogeneous; duplicating unit fields on every artifact would push conversion burden to every consumer. *(ADR Q16)*
+
+---
+
+## 8. Error taxonomy
+
+Four user-visible classes in `core/errors.py`:
+
+| Class | Meaning | Retry? |
+|---|---|---|
+| `UserInputError` | Bad paths, bad args, missing upstream artifact | Never |
+| `BackendError` | Compute engine failure | Retriable |
+| `LLMError` | Reachable LLM service misbehaved | Retriable |
+| `InternalError` | Broken invariant (duplicate skill, cycle, manifest mismatch) | Never |
+
+Everything passes through **`classify(exc)`** before reaching the CLI — one mapping from raw exceptions (`FileNotFoundError` → `UserInputError`, generic `OSError` → `BackendError`, …).
+
+`SkillStatus` in results/trace: `OK`, `FAILED`, `SKIPPED` (cache hit), `BLOCKED` (upstream failed).
+
+### Why not MatwingsVenus-style multi-domain fault trees?
+
+Full three-domain, three-strategy fault models excel in long-running services but add types nobody invokes in a single-user CLI. Four classes plus `RetryPolicy` cover actionable user messaging without ceremony. *(ADR Q19)*
+
+---
+
+## 9. Configuration layering
+
+`config/settings.py` merges five layers (highest wins):
+
+1. CLI flags (where wired)
+2. Environment (`GMXA_*`)
+3. Project file `./gmxa.toml`
+4. User file `~/.gmx-agent/gmxa.toml`
+5. Code defaults
+
+Business code reads **`load_settings()`** only — direct `os.environ` access outside `gmx_agent/config/` fails CI boundary guard.
+
+Notable defaults: `default_backend=mdanalysis`, logs under `~/.gmx-agent/gmx-agent.log`, `run_root=runs` (relative to cwd).
+
+### Why not environment-only configuration?
+
+Version-controlled `./gmxa.toml` lets labs pin backend choice, worker counts, and language without shell profile edits. A single env layer cannot express “project defaults vs user overrides” cleanly. *(ADR Q22)*
+
+---
+
+## 10. Optional LLM layer
+
+Language models **never** execute analyses. They may:
+
+- Turn natural language into a structured plan (`gmxa plan "…"`).
+- Drive experimental multi-step `--react` mode.
+- Add narrative paragraphs to reports (clearly separated from computed metrics).
+
+Core commands (`run`, `skills`, `benchmark`, `config`, `plan --from-file`) must succeed with **no** inference service. See [docs/architecture-principles.md](docs/architecture-principles.md).
+
+### Why not cloud LLM SDKs or mandatory Ollama?
+
+Local-first reproducibility for reviewers and CI; no API keys in the default path. Cloud fallback would contradict offline test requirements. *(ADR Q20, G4)*
+
+### Why not RAG over GROMACS docs?
+
+At six skills, deterministic `SKILL.md` summaries beat vector retrieval latency and the old project's mismatched Chinese embedding model vs English documentation. *(ADR Q6/Q8)*
+
+---
+
+## 11. Architecture-relevant decisions
+
+Full 25-row log: [docs/PRD.md § Appendix A](docs/PRD.md#appendix-a-decision-record). Subset most tied to this document:
+
+| # | Decision | Chosen | Main reason alternatives were rejected |
+|---|---|---|---|
+| Q2 | Compute backend | MDAnalysis default + optional gmx | Pure gmx breaks CI/install; pure MDAnalysis drops GROMACS alignment |
+| Q3 | Orchestration | Plan-DAG default; `--react` experimental | Pure ReAct unreliable on small local models |
+| Q4 | Skill shape | Python `Skill` + `SKILL.md` | Manifest-only is ceremony without removing code |
+| Q9 | Inter-skill data | Declarative `requires` + `ArtifactStore` | Independent skills repeat work; LLM-chosen deps are unsafe |
+| Q10/Q15 | Parallelism | L1 process pool + L2 per official matrix | Not all analyses are parallelizable; custom parallel RMSF/PCA out of scope |
+| Q16 | Units | Internal nm via `core/units.py` | Per-artifact units force callers to convert everywhere |
+| Q17 | Parameter defaults | Pydantic `Field` only | Dual defaults in SKILL.md diverge |
+| Q19 | Errors | Four-class taxonomy + `classify()` | Full enterprise fault model too heavy for CLI |
+| Q20 | LLM role | Optional orchestration only | Execution must not depend on inference |
+| Q22 | Config | Five-layer merge + `config show` | Env-only blocks versioned project config |
+| Q12 | CLI surface | Typer verb groups | Single NL entry unusable without LLM |
+
+---
+
+## 12. Testing and CI seams (pointer)
+
+Tests mirror module boundaries:
+
+- **`tests/unit/`** — pure functions, skill `run()` with constructed `SkillContext`, DAG/orchestrator logic, manifest validation, CLI via `CliRunner`.
+- **`tests/integration/`** — full `gmxa run` / `plan` / `benchmark` subprocess paths, run-directory JSON contracts, cache/resume.
+
+Default `pytest` excludes `@pytest.mark.requires_data` (real trajectory fixtures for ticket 17). CI runs six steps — see [CONTRIBUTING.md § Verify locally](CONTRIBUTING.md#verify-locally).
+
+---
+
+## 13. Related documents
+
+| Document | Audience |
+|---|---|
+| [README.md](README.md) / [README.zh.md](README.zh.md) | Users — quick start, capability table, verification tiers |
+| [docs/PRD.md](docs/PRD.md) | Stakeholders — goals, FR summary, full ADR table |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contributors — skill tutorial, test layout |
+| [docs/architecture-principles.md](docs/architecture-principles.md) | LLM optionality boundary |
+| [AGENTS.md](AGENTS.md) | Agent/coding conventions |

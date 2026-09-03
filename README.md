@@ -57,6 +57,14 @@ bash scripts/setup_ollama.sh   # optional, never run automatically
 See `docs/architecture-principles.md` for the optionality boundary. `AGENTS.md`
 has agent-facing conventions for this repo.
 
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Module map, skill lifecycle, DAG, errors, backends — design deep-dive |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to add a skill, test layout, local CI steps |
+| [docs/PRD.md](docs/PRD.md) | Public product requirements and decision log |
+
 ## Architecture
 
 ```mermaid

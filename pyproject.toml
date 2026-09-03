@@ -3,6 +3,7 @@ name = "gmx-agent"
 version = "0.1.0"
 description = "CLI-first GROMACS molecular-dynamics trajectory analysis agent framework"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "matplotlib>=3.8",
