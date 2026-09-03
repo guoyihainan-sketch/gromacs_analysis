@@ -543,6 +543,28 @@
 
 **下一步**（留给下一个会话或本会话后续）：等待 29、32 完成，各自独立核验（29 按纯文档类——编排者直接核验；32 涉及真实逻辑但非高风险清单里的算法密集票，按单轴 Spec 复核，编排者读 diff+独立重跑 CI+回归锚点，不派两轴）；合并后重跑 CI 全六步 + 六条回归锚点；持续关注 `ticket/10-gmx-backend` 分支是否出现；33 号票（技术债轮 2）待找下一个自然时间点开票。
 
+## 29 号票落地记录（2026-09-03，本轮）
+
+隔离分支 `ticket/29-readme-bilingual-diagrams`（commit `ef169d6`）→ 合并 `rewrite/cli-agent`（`2af8e8f`，`--no-ff`，**无冲突**，改动面（`README.md`/`README.zh.md`/`docs/images/`/`.gitignore`）不碰任何 `.py`）。编排者独立复核（非采信自报）：
+
+- 隔离 worktree 里独立重跑 CI 全六步：`ruff format --check`（161 files）→ `ruff check`（全过）→ `mypy`（无参数，61 files 通过）→ boundary guard（exit 0）→ boundary guard self-tests（正确用 `--no-cov`，20 passed）→ `pytest`（**398 passed, 1 deselected, 94.83% 覆盖率**）——与 agent 自报逐位一致。
+- 独立读 `git diff --stat d14c83e..HEAD` 确认未触碰任何 `src/gmx_agent/` 文件，与自报一致。
+- 手测 `uv run gmxa run rmsd --demo`/`fel --demo` 两条回归锚点逐位吻合；`docs/images/{fel_contour_header,speedup_curve}.png` 均存在且非空；`README.md`/`README.zh.md` 页首互链、无 `docs/benchmark-speedup.png`（已删除的旧图）残留引用。
+- 合并后合并树上再独立重跑 CI 全六步：同样 398 passed, 94.83% 覆盖率，全绿。
+- 六条既有回归锚点（rmsd/rmsf/gyrate/hbond/pca/fel `--demo`）合并树上逐位复核，与账本钉死数值完全一致（本票只改文档，理应不变，核验通过）。
+- 清理：`ticket/29-readme-bilingual-diagrams` 对应的隔离 worktree 与分支已清理。
+
+**29 号票已落地。30 号票（blocked by 29）前置现已满足，可派——留给下一步。**
+
+## 32 号票（技术债轮 1）进度记录（2026-09-03，本轮）
+
+隔离分支 `ticket/32-tech-debt-round1`，实现子 agent 中途遇到一次连接故障中断（`status: error, "Connection failed repeatedly"`），但**工作树在中断前已干净提交**，未留下半成品改动。编排者核验后确认已完成前三项：
+- `1114633` DAG 累积修复（`core/orchestrator.py`/`core/benchmark.py`）
+- `b3d12ec` backend_used 诚实性（`core/skill.py`/`skills/pca/skill.py`/`skills/fel/skill.py`/新测试 `test_backend_used_honesty.py`）
+- `9e4df65` benchmark 硬编码常数修复（`tests/unit/test_orchestrator.py`/`tests/integration/test_cli_benchmark.py`/`test_cli_run_multi.py`）
+
+第 4 项（gyrate 串并一致性测试未走真实并行后端）在中断前**尚未开始**（diff 里无 gyrate 相关测试文件改动）。已用 `resume` 续接同一 agent（同一隔离 worktree/分支，理由：连接故障非质量问题，不是需要新 agent 加修复清单的返工场景）要求补完第 4 项 + 跑 CI 全六步 + 手测 `gmxa benchmark --skills fel --workers 1,2` + 给出完整回报。**尚未完成，等待续接结果。**
+
 ## 22 号票落地记录（2026-09-03，本轮）
 
 隔离分支 `ticket/22-plan-file-dry-run`（commit `e2c16d6`）→ 合并 `rewrite/cli-agent`（`0a93794`，`--no-ff`，**无冲突**——预判中与 18 号票的改动面确实不重叠）。编排者独立复核（非采信自报）：
