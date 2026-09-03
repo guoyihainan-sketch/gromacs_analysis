@@ -16,6 +16,7 @@ from gmx_agent.backends.registry import resolve_backend
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run import run_from_targets
 from gmx_agent.cli.state import AppState
+from gmx_agent.config.settings import Settings
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.fingerprint import HASH_MODE_IDENTITY, compute_step_fingerprint
@@ -28,10 +29,7 @@ from gmx_agent.core.plan import (
     rationales_by_skill,
     validate_user_plan,
 )
-from gmx_agent.core.run_directory import (
-    find_run_directory_by_trace_id,
-    merge_plan_generation_metadata,
-)
+from gmx_agent.core.run_directory import create_run_directory, write_plan
 from gmx_agent.llm.availability import LLM_UNAVAILABLE_HINT, is_llm_available
 from gmx_agent.llm.client import generate
 from gmx_agent.skills.registry import get_skill
@@ -172,28 +170,9 @@ def _validate_capabilities(skill_cls: type[Any], backend: Any) -> None:
     validate_skill_capabilities(skill_cls, backend)
 
 
-def _preview_user_plan(
-    user_plan: UserPlan,
-    *,
-    backend_name: str,
-) -> list[_PreviewStep]:
-    targets = [step.skill for step in user_plan.steps]
-    execution_plan = build_execution_plan(targets, get_skill=get_skill)
-    params_by_skill = _params_for_execution_plan(user_plan, execution_plan)
-    for dag_step in execution_plan.steps:
-        _validate_capabilities(get_skill(dag_step.skill), resolve_backend(backend_name))
-    return _build_preview_steps(
-        user_plan,
-        execution_plan,
-        backend_name=backend_name,
-        params_by_skill=params_by_skill,
-    )
-
-
 def _execute_user_plan(
     ctx: typer.Context, user_plan: UserPlan, *, generation: PlanGenerationResult
 ) -> None:
-    state: AppState = ctx.obj
     targets = [step.skill for step in user_plan.steps]
     run_from_targets(
         ctx,
@@ -201,17 +180,15 @@ def _execute_user_plan(
         thought=user_plan.thought,
         rationales=rationales_by_skill(user_plan),
         use_process_pool=len(targets) > 1,
+        generation=generation.to_plan_json_metadata(),
         **merged_run_kwargs(user_plan),
     )
-    run_dir = find_run_directory_by_trace_id(state.settings.run_root, state.trace_id)
-    if run_dir is not None:
-        merge_plan_generation_metadata(run_dir, generation.to_plan_json_metadata())
 
 
 def _resolve_user_plan_from_nl(
     request: str,
     *,
-    settings: Any,
+    settings: Settings,
 ) -> PlanGenerationResult:
     if not is_llm_available(settings):
         raise UserInputError(LLM_UNAVAILABLE_HINT)
@@ -255,8 +232,20 @@ def plan_command(
             generation = _resolve_user_plan_from_nl(request or "", settings=state.settings)
             _print_generation_trace(generation)
             if generation.degraded or generation.plan is None:
-                typer.echo(generation.degradation_message or "plan generation failed")
-                return
+                degradation_message = generation.degradation_message or "plan generation failed"
+                run_dir, _created_at = create_run_directory(
+                    state.settings.run_root, trace_id=state.trace_id
+                )
+                write_plan(
+                    run_dir,
+                    trace_id=state.trace_id,
+                    targets=[],
+                    layers=[],
+                    steps=[],
+                    generation=generation.to_plan_json_metadata(),
+                )
+                typer.echo(degradation_message)
+                raise UserInputError(degradation_message)
             user_plan = generation.plan
 
         backend = resolve_backend(state.settings.default_backend)
@@ -290,7 +279,3 @@ def plan_command(
         )
     except Exception as exc:
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
-
-
-# Backward-compatible alias for tests importing the old entry point name.
-plan_from_file = plan_command

@@ -67,6 +67,7 @@ def build_planning_prompt(
     *,
     skill_catalog: str,
     correction: str | None = None,
+    previous_raw_output: str | None = None,
 ) -> str:
     """Compose the NL planning prompt sent to the model."""
     parts = [
@@ -98,6 +99,14 @@ def build_planning_prompt(
                 correction,
             ]
         )
+        if previous_raw_output:
+            parts.extend(
+                [
+                    "",
+                    "Your previous raw output was:",
+                    previous_raw_output,
+                ]
+            )
     return "\n".join(parts)
 
 

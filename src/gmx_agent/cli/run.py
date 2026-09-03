@@ -519,6 +519,7 @@ def run_from_targets(
     executor_factory: Any | None = None,
     thought: str | None = None,
     rationales: dict[str, str] | None = None,
+    generation: dict[str, object] | None = None,
     **kwargs: Any,
 ) -> None:
     state: AppState = ctx.obj
@@ -564,6 +565,7 @@ def run_from_targets(
             layers=[list(layer) for layer in plan.layers],
             steps=plan_step_records(plan, rationales=rationales),
             thought=thought,
+            generation=generation,
         )
 
         status_message = translate("run.status_running", locale, n=len(plan.steps))

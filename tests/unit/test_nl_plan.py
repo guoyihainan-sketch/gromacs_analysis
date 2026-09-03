@@ -116,6 +116,20 @@ def test_generate_user_plan_feeds_structured_errors_back_into_prompt() -> None:
     assert "unknown skill" in prompts[1].lower()
 
 
+def test_generate_user_plan_feeds_previous_raw_output_back_into_prompt() -> None:
+    prompts: list[str] = []
+    first_raw_output = _valid_plan_json(skill="bogus-skill")
+    responses = [first_raw_output, _valid_plan_json()]
+
+    def generate(prompt: str) -> str:
+        prompts.append(prompt)
+        return responses[len(prompts) - 1]
+
+    generate_user_plan_from_nl("analyze", generate=generate)
+
+    assert first_raw_output in prompts[1]
+
+
 def test_plan_generation_result_serializes_for_plan_json() -> None:
     result = PlanGenerationResult(
         plan=None,

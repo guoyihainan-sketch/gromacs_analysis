@@ -130,9 +130,31 @@ def test_plan_nl_dry_run_degraded_lists_candidate_skills(monkeypatch: pytest.Mon
 
     result = runner.invoke(app, ["plan", "do analysis", "--dry-run"])
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code != 0, result.output
     assert "rmsd" in result.stdout
     assert "degrad" in result.stdout.lower() or "candidate" in result.stdout.lower()
+
+
+def test_plan_nl_degraded_writes_run_directory_with_plan_json(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("gmx_agent.cli.plan.is_llm_available", lambda _settings: True)
+
+    def always_invalid(_prompt: str, **_kwargs: object) -> str:
+        return _valid_plan_response(skill="always-invalid-skill-name")
+
+    monkeypatch.setattr("gmx_agent.cli.plan.generate", always_invalid)
+
+    result = runner.invoke(app, ["plan", "do analysis"])
+
+    assert result.exit_code != 0
+    run_dirs = list((tmp_path / "runs").iterdir())
+    assert len(run_dirs) == 1
+    plan_json = json.loads((run_dirs[0] / "plan.json").read_text())
+    assert plan_json["generation"]["mode"] == "natural_language"
+    assert plan_json["generation"]["degraded"] is True
+    assert plan_json["generation"]["attempt_count"] == 4
+    assert plan_json["steps"] == []
 
 
 def test_plan_nl_execute_writes_generation_metadata_to_plan_json(

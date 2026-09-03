@@ -174,9 +174,15 @@ def generate_user_plan_from_nl(
     catalog = skill_catalog if skill_catalog is not None else build_skill_catalog_text()
     attempt_errors: list[str] = []
     correction: str | None = None
+    previous_raw_output: str | None = None
 
     for attempt in range(1, MAX_NL_PLAN_ATTEMPTS + 1):
-        prompt = build_planning_prompt(request, skill_catalog=catalog, correction=correction)
+        prompt = build_planning_prompt(
+            request,
+            skill_catalog=catalog,
+            correction=correction,
+            previous_raw_output=previous_raw_output,
+        )
         raw_text = generate(prompt)
         try:
             raw_dict = extract_json_from_model_text(raw_text)
@@ -195,6 +201,7 @@ def generate_user_plan_from_nl(
             message = str(exc)
             attempt_errors.append(message)
             correction = message
+            previous_raw_output = raw_text
 
     return PlanGenerationResult(
         plan=None,
