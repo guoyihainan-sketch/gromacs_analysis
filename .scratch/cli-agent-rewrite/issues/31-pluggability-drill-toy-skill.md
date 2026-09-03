@@ -8,7 +8,7 @@
 
 **Blocked by:** 30
 
-**Status:** ready-for-agent
+**Status:** done
 
 **PRD:** 目标 G2、M4-5
 

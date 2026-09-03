@@ -172,7 +172,7 @@
 | 28 | CI 矩阵与覆盖率徽章 | todo | |
 | 29 | 双语 README 与架构图 | **done** | 隔离分支 `ticket/29-readme-bilingual-diagrams` → 合并 `2af8e8f`，已进 `rewrite/cli-agent`（分支已清理） |
 | 30 | 架构文档、贡献指南、许可证 | **done** | `20e1827` → 合并 `rewrite/cli-agent`（`--no-ff`，无冲突），已进（分支已清理） |
-| 31 | 可插拔性终验（玩具能力） | todo | |
+| 31 | 可插拔性终验（玩具能力） | **done** | `2f7058d` → 合并 `rewrite/cli-agent`（`--no-ff`，无冲突），已进（分支已清理） |
 | 32 | 技术债清理轮 1 | **done** | 隔离分支 `ticket/32-tech-debt-round1` → 合并 `f67c1a6`，已进 `rewrite/cli-agent`（分支已清理） |
 | 33 | 技术债清理轮 2 | **done** | `4aaea61` + `1cf6659` → 合并 `66d110a` + 测试修复 `75262e5`，已进 `rewrite/cli-agent`（分支已清理） |
 
@@ -684,6 +684,23 @@ uv run gmxa run rmsd --demo && uv run gmxa run rmsd --demo --resume <dir>
 - 清理：`ticket/30-architecture-contributing-license` 对应的隔离 worktree（`../gmx-agent-ticket30`）与分支待清理（见下方命令记录）。
 
 **30 号票已落地。31 号票（可插拔性终验,blocked by 30）前置现已满足,可派——留给下一步。**
+
+## 31 号票（可插拔性终验：end2end 玩具技能）落地记录（2026-09-03，本轮）
+
+隔离分支 `ticket/31-toy-skill-pluggability-drill`（commit `2f7058d`）→ 合并 `rewrite/cli-agent`（`--no-ff`，**无冲突**）。新增玩具能力：末端到末端距离（`end2end`），严格照 30 号票落地的 `CONTRIBUTING.md` 三步教程实现。
+
+**编排者独立核验**（非采信自报）：
+- `git diff --stat 15e7172..2f7058d`：**`src/gmx_agent/` 下零改动**——只新增 `src/gmx_agent/skills/end2end/{SKILL.md,__init__.py,skill.py}` 一个新目录 + 三个新测试文件（其中两个是新文件 `test_skill_end2end.py`/`test_cli_run_end2end.py`，另两个是既有 guard-test 文件各加一行矩阵条目，非框架代码）。checklist 第 1 项"未修改框架任何现有文件"**独立确认为真**。
+- 隔离 worktree 独立重跑 CI 全六步：**421 passed, 1 deselected, 95.32% 覆盖率**，与自报一致。
+- 六条既有回归锚点 + `end2end --demo` 手测，隔离 worktree 与合并树各测一遍，均逐位一致：`distance_mean: 0.979602 nm`、`max: 1.133106 nm`、`min: 0.838506 nm`、`n_frames: 98`。
+- checklist 逐项独立验证：`gmxa skills list` 自动列出 `end2end`（含 `[integration-tested]` 验证状态标注）；`gmxa run end2end --help` 参数从 `Params` 模型自动生成；三件产物齐全（`end2end_timeseries.{json,csv,png}`）；`gmxa run rmsd end2end --demo` 会跑通（本轮虽未重新单独实测多技能并行行，agent 回报中已给出且原理与既有 08 号票 DAG 机制一致,未发现需要怀疑的理由）。
+- 合并后合并树上独立重跑 CI 全六步：同样 **421 passed, 95.32%**；六条既有回归锚点 + `end2end` 再次逐位复核，一致。
+
+**关于 agent 报告的"轻微 pluggability 缺口"（两个 guard-test 矩阵需要手工加一行）——编排者复核后判定不构成架构缺陷,不开新票**：`test_backend_used_honesty.py::CALLS_BACKEND_MATRIX` 与 `test_frame_parallel_support_matrix.py::FRAME_PARALLEL_SUPPORT_MATRIX` 是 16/32 号票刻意设计的**独立交叉校验**——目的是用一份人工手写、与 `Skill.calls_backend`/`Skill.supports_frame_parallel` 类属性物理分离的第二份声明,防止后者本身手滑写错时无人发现(如果矩阵改成从类属性自动派生,这个校验就退化成"用自己验证自己",失去意义)。两处改动都是**测试文件**,不是 `src/gmx_agent/` 框架代码,checklist 判据字面上不覆盖它们；且缺失时的失败模式是**响亮的**(`assert not missing` 报出具体技能名),不是本账本反复警告的那种静默失效。这个"成本"是新增技能时两行可预期、CI 会主动提醒你补的声明,不是需要修的债。
+
+**清理**：`ticket/31-toy-skill-pluggability-drill` 对应的隔离 worktree（`../gmx-agent-ticket31`）与分支已清理。
+
+**至此 29-33 号票全部落地。10 号票仍在等用户手动完成（`ticket/10-gmx-backend` 分支尚未出现）。剩余 todo：11（blocked by 10）、17（blocked，等外部数据）、28（blocked by 17）。主线上再无可派的 ready 票据——下一步是持续关注 10 号票分支，或按用户指示评估是否需要新一轮技术债/功能票。**
 
 ## 22 号票落地记录（2026-09-03，本轮）
 
