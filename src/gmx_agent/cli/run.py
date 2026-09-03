@@ -37,11 +37,7 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import BackendError, InternalError, LLMError, classify
-from gmx_agent.core.fingerprint import (
-    HASH_MODE_CONTENT,
-    HASH_MODE_IDENTITY,
-    compute_step_fingerprint,
-)
+from gmx_agent.core.fingerprint import fingerprint_for_skill_step
 from gmx_agent.core.i18n import Locale, resolve_locale, translate
 from gmx_agent.core.orchestrator import (
     StepExecution,
@@ -310,18 +306,13 @@ def _fingerprint_for_step(
     strict_hash: bool,
     upstream_fingerprints: dict[str, str] | None = None,
 ) -> tuple[str, list[InputFile]]:
-    skill = skill_cls()
-    input_files = skill.describe_inputs(params, strict_hash=strict_hash)
-    hash_mode = HASH_MODE_CONTENT if strict_hash else HASH_MODE_IDENTITY
-    fingerprint = compute_step_fingerprint(
-        input_files=input_files,
-        params=params,
-        skill_version=skill_cls.version,
+    return fingerprint_for_skill_step(
+        skill_cls,
+        params,
         backend_name=backend.name,
-        hash_mode=hash_mode,
+        strict_hash=strict_hash,
         upstream_fingerprints=upstream_fingerprints,
     )
-    return fingerprint, input_files
 
 
 def _cached_execution(

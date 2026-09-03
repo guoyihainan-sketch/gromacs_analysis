@@ -21,7 +21,7 @@ from gmx_agent.core.artifact import (
     write_json_artifact,
 )
 from gmx_agent.core.capability import Capability
-from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_rmsd_timeseries
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.skills.registry import register
@@ -64,37 +64,6 @@ class RmsdParams(BaseModel):
             "MDAnalysis's own RMSD user-guide tutorial."
         ),
     )
-
-
-def _require_existing_trajectory_files(topology: Path, trajectory: Path) -> None:
-    for cli_flag, path in (("--topology", topology), ("--trajectory", trajectory)):
-        if not path.exists():
-            raise UserInputError(
-                f"{cli_flag} file not found: {path}. Check the path, or pass --demo to "
-                "run against the bundled MDAnalysis sample trajectory instead."
-            )
-
-
-def _resolve_input_paths(params: RmsdParams) -> tuple[Path, Path]:
-    if params.demo:
-        return _resolve_demo_files()
-    if params.trajectory is None or params.topology is None:
-        raise UserInputError("Both --trajectory and --topology are required unless --demo is set.")
-    topology, trajectory = params.topology, params.trajectory
-    _require_existing_trajectory_files(topology, trajectory)
-    return topology, trajectory
-
-
-def _resolve_demo_files() -> tuple[Path, Path]:
-    try:
-        from MDAnalysis.tests.datafiles import DCD, PSF
-    except ImportError as exc:
-        raise UserInputError(
-            "The --demo dataset requires the optional 'MDAnalysisTests' package, "
-            "which is not installed. Install it with `uv sync --group test`, or "
-            "supply --trajectory and --topology to analyse your own data."
-        ) from exc
-    return Path(PSF), Path(DCD)
 
 
 def _is_converged(rmsd_nm: list[float]) -> bool:

@@ -17,11 +17,7 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.dag import ExecutionPlan
 from gmx_agent.core.errors import GmxAgentError, classify
-from gmx_agent.core.fingerprint import (
-    HASH_MODE_CONTENT,
-    HASH_MODE_IDENTITY,
-    compute_step_fingerprint,
-)
+from gmx_agent.core.fingerprint import fingerprint_for_skill_step
 from gmx_agent.core.logging_setup import get_trace_id, set_trace_id
 from gmx_agent.core.skill import Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.skills.registry import get_skill
@@ -105,21 +101,14 @@ def _run_skill_worker(payload: WorkerPayload) -> StepExecution:
         frame_parallel=payload.frame_parallel,
     )
     skill = skill_cls()
-    input_files = tuple(skill.describe_inputs(params, strict_hash=payload.strict_hash))
-    hash_mode = HASH_MODE_CONTENT if payload.strict_hash else HASH_MODE_IDENTITY
-    upstream_fingerprints = {
-        dep: payload.upstream_fingerprints[dep]
-        for dep in skill_cls.requires
-        if dep in payload.upstream_fingerprints
-    }
-    fingerprint = compute_step_fingerprint(
-        input_files=list(input_files),
-        params=params,
-        skill_version=skill_cls.version,
+    fingerprint, input_files_list = fingerprint_for_skill_step(
+        skill_cls,
+        params,
         backend_name=backend.name,
-        hash_mode=hash_mode,
-        upstream_fingerprints=upstream_fingerprints,
+        strict_hash=payload.strict_hash,
+        upstream_fingerprints=payload.upstream_fingerprints,
     )
+    input_files = tuple(input_files_list)
     try:
         pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
         result = skill.run(skill_ctx, params)
@@ -207,21 +196,14 @@ def run_skill_in_process(
     )
     start = time.monotonic()
     skill = skill_cls()
-    input_files = tuple(skill.describe_inputs(params, strict_hash=strict_hash))
-    hash_mode = HASH_MODE_CONTENT if strict_hash else HASH_MODE_IDENTITY
-    dep_fingerprints = {
-        dep: upstream_fingerprints[dep]
-        for dep in skill_cls.requires
-        if upstream_fingerprints and dep in upstream_fingerprints
-    }
-    fingerprint = compute_step_fingerprint(
-        input_files=list(input_files),
-        params=params,
-        skill_version=skill_cls.version,
+    fingerprint, input_files_list = fingerprint_for_skill_step(
+        skill_cls,
+        params,
         backend_name=effective_ctx.backend.name,
-        hash_mode=hash_mode,
-        upstream_fingerprints=dep_fingerprints,
+        strict_hash=strict_hash,
+        upstream_fingerprints=upstream_fingerprints,
     )
+    input_files = tuple(input_files_list)
     try:
         pbc_warnings = _pbc_warnings_before_run(skill, params, effective_ctx)
         result = skill.run(effective_ctx, params)
