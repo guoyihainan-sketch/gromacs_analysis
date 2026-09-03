@@ -156,12 +156,12 @@
 | 12 | 氢键 | **landed, 待批量复核** | 隔离分支 `ea828a2` + 合并 `d566e81` |
 | 13 | 回旋半径（自实现可并行类） | **landed, 待批量复核** | 隔离分支 `877f78b` + 合并 `bc9988f` |
 | 14 | 主成分分析 | **landed, 待批量复核** | 隔离分支 `b2e69ca` + 合并 `2d65970` |
-| 15 | 自由能景观与依赖自动补全实证 | **landed, 待批量复核** | 隔离分支 `ticket/15-fel-skill` → 合并 `b953505`，已进 `rewrite/cli-agent` |
-| 16 | 帧级并行与支持矩阵守护 | **landed, 待批量复核** | 隔离分支 `ticket/16-frame-parallel-support-matrix` → 合并 `e1e0220` + 缺口修复 `176db0b`，已进 `rewrite/cli-agent` |
+| 15 | 自由能景观与依赖自动补全实证 | **done** | 隔离分支 `ticket/15-fel-skill` → 合并 `b953505`，已进 `rewrite/cli-agent`（分支已清理） |
+| 16 | 帧级并行与支持矩阵守护 | **done** | 隔离分支 `ticket/16-frame-parallel-support-matrix` → 合并 `e1e0220` + 缺口修复 `176db0b`，已进 `rewrite/cli-agent`（分支已清理） |
 | 17 | 真实数据与双后端一致性 | **blocked** | 等外部数据，见下 |
 | 18 | 图表与三件产物 | todo | |
 | 19 | 汇总报告 | todo | |
-| 20 | 终端富文本与中英切换 | **实现完成，编排者已独立验证，待合并**（与主线有 3 处冲突：`pyproject.toml`/`cli/run.py`/`uv.lock`，见「下一个会话的第一件事」） | 隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061` |
+| 20 | 终端富文本与中英切换 | **done** | 隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061` → 合并 `71b6fe5`，已进 `rewrite/cli-agent`（分支已清理） |
 | 21 | 模型可选性与服务探测 | **landed, 待批量复核** | 隔离分支 `f943ad3`（基于 07 的 `8c6e8a0`）+ 合并 `e88cb5c` |
 | 22 | 计划文件通道与 dry-run | todo | |
 | 23 | 自然语言规划与闭环自校正 | todo | |
@@ -305,6 +305,23 @@
 5. 合并、验证通过后：更新账本状态表（15/16/20 三行改成 `done`）、提交；清理三个已合并的 worktree（`git worktree remove --force` + `git branch -d` 对应三个 `ticket/*` 分支）。
 6. **随后处理账本里标为「下一个会话的第一件事」的 PBC 检查缺口**（`rmsd` 是唯一调用 `ctx.backend.check_pbc()` 的技能，`rmsf`/`hbond`/`gyrate`/`pca`/`fel` 全部没有）——这是本项目当前最高优先级的技术债，建议单开一轮，方案见「交接检查」小节。
 7. 之后再铺下一层票据（15/16/20 之后的执行前沿：18、19、23 等，逐一核对前置是否已满足，按「执行协议」的分批复核节奏继续）。
+
+### 20 号票合并完成记录（2026-09-03，本轮）
+
+三处冲突按上述步骤 1–4 逐一处理，无意外：
+
+- `pyproject.toml`：纯追加式冲突（15 的 `scipy`、20 的 `rich`），手工合并保留两者，按字母序排列。
+- `uv.lock`：`git checkout --ours` 撤回自动合并产生的冲突标记后，跑 `uv lock` 重新生成（未手改锁文件），耗时 <1s，解出 66 个包。
+- `cli/run.py`：预判命中——**冲突范围严格局限于 `_run_targets` 内包裹 `_execute_plan(...)` 调用那一段**，与 15/16 已落地的 `_execute_plan` 内部逻辑（`accumulated_artifacts`/`upstream_artifacts`）完全不重叠。手工合并 = 保留 20 号票的 rich spinner 包裹结构（`if _rich_terminal_output(): with _console().status(...): ... else: ...`），在两个分支的调用里都补上 16 号票的 `frame_parallel=frame_parallel` 关键字参数（20 的分支在其自己的 base 上没有这个参数，因为它 fork 自 `0bb8207`，早于 16 号票）。`_print_result`/`_summarize_and_exit`/`cli/errors.py` 三处均无冲突，自动合并，读代码确认 20 号票的改动范围与派票裁定一致。合并提交 `71b6fe5`。
+
+**独立验证结果**（合并树上，非子 agent 自报）：
+- CI 全六步全绿：`uv sync --all-extras` → `ruff format --check` (127 files) → `ruff check`（All checks passed）→ `mypy src`（Success, 50 files）→ `boundary guard`（exit 0）→ `boundary guard self-tests`（20 passed）→ `pytest`（**246 passed, 1 deselected, 93.40% 覆盖率**，门槛 80%）。
+- 六条回归锚点逐位核对，**全部与账本钉死的数值一致**：rmsd（mean 0.437884/max 0.683341/min 0.0/std 0.203347 nm，98 帧，converged: no）、rmsf（mean 0.198534/max 0.555320/min 0.048781/std 0.125598 nm，214 残基，flexible_regions 33-59/124-133/140-157）、gyrate（mean 1.812329 nm，三轴 0.781858/0.971337/1.312757 nm）、hbond（mean 110.795918/max 129/min 91/std 6.670005，榜首 ARG71-ASP76(188)）、pca（cumulated_variance 前三 0.892400/0.950081/0.965196）、fel（n_basins=4，min 0.0/max 2.740311 kJ/mol）。
+- `--frame-parallel` 场景：rmsd/hbond/gyrate 数值与串行逐位一致（真正走了 `multiprocessing` backend）；rmsf/pca 正确降级为串行并各自打印一条 warning（措辞与 16 号票落地记录一致），数值不变。
+- 20 号票自己的两条验收项独立验证通过：`GMXA_LANG=zh uv run gmxa run rmsd --demo` 输出 `rmsd (mdanalysis 后端, ...)` 与 `运行目录：...`（中文前缀确认存在）；`uv run gmxa run rmsd --demo > /tmp/out.txt` 后该文件 `grep -c $'\x1b'` 计数为 0（无 ANSI 转义序列，非 tty 自动降级为 `typer.echo` 纯文本路径生效）。
+- 清理：三个 worktree（`ticket15-fel-*`、`ticket16-*`、`ticket20-*`）与对应三个分支已删除。`git worktree list`/`git branch -vv` 确认只剩主工作树，`HEAD` 在 `71b6fe5`。
+
+**未处理事项，留给下一步**：`core/pbc.py` 已存在（`check_pbc` 的核心逻辑所在），但仍是账本「合并后仍未闭合的缺口」记录的同一个问题——`rmsd` 是唯一调用它的技能，`rmsf`/`hbond`/`gyrate`/`pca`/`fel` 全部未收口。本轮未处理，按任务顺序下一步开始。
 
 ## 15 号票（fel）落地记录（2026-09-02 15:2x）
 
