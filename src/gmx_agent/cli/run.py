@@ -58,7 +58,7 @@ from gmx_agent.core.run_directory import (
     resolve_resume_directory,
     write_manifest,
     write_plan,
-    write_report_placeholder,
+    write_report,
     write_trace,
 )
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
@@ -605,25 +605,31 @@ def run_from_targets(
                 input_files=[],
                 created_at=started.created_at,
             )
+            failed_trace_steps = [
+                TraceStep(
+                    skill=plan.steps[0].skill if plan.steps else targets[0],
+                    status=SkillStatus.FAILED.value,
+                    backend=started.backend.name,
+                    duration_s=time.monotonic() - start,
+                    cache_hit=False,
+                    warnings=[],
+                    artifacts=[],
+                    error={"type": type(error).__name__, "message": error.message},
+                    fingerprint="",
+                )
+            ]
             write_trace(
                 started.run_dir,
                 trace_id=state.trace_id,
                 resumed_from=started.resumed_from,
-                steps=[
-                    TraceStep(
-                        skill=plan.steps[0].skill if plan.steps else targets[0],
-                        status=SkillStatus.FAILED.value,
-                        backend=started.backend.name,
-                        duration_s=time.monotonic() - start,
-                        cache_hit=False,
-                        warnings=[],
-                        artifacts=[],
-                        error={"type": type(error).__name__, "message": error.message},
-                        fingerprint="",
-                    )
-                ],
+                steps=failed_trace_steps,
             )
-            write_report_placeholder(started.run_dir, trace_id=state.trace_id)
+            write_report(
+                started.run_dir,
+                trace_id=state.trace_id,
+                resumed_from=started.resumed_from,
+                steps=failed_trace_steps,
+            )
         report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
         return
 
@@ -656,7 +662,12 @@ def run_from_targets(
         resumed_from=started.resumed_from,
         steps=trace_steps,
     )
-    write_report_placeholder(started.run_dir, trace_id=state.trace_id)
+    write_report(
+        started.run_dir,
+        trace_id=state.trace_id,
+        resumed_from=started.resumed_from,
+        steps=trace_steps,
+    )
 
     for execution in outcome.executions:
         if execution.result is not None and not execution.blocked:
