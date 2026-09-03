@@ -13,9 +13,16 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from gmx_agent.core.artifact import InputFile, describe_input_file, write_json_artifact
+from gmx_agent.core.artifact import (
+    InputFile,
+    describe_input_file,
+    write_csv_artifact,
+    write_figure_artifact,
+    write_json_artifact,
+)
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.plotting import plot_rmsd_timeseries
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.skills.registry import register
 
@@ -109,7 +116,7 @@ class RmsdSkill(Skill[RmsdParams]):
     # ArtifactStore.get(kind, ...) both key on this). rmsd emits exactly one
     # artifact here: the per-frame series as machine-readable JSON. The
     # unit-suffixed CSV table and plots are ticket 18's.
-    produces = ("timeseries",)
+    produces = ("timeseries", "table", "plot")
     Params = RmsdParams
     required_capabilities = frozenset({Capability.RMSD})
 
@@ -146,7 +153,28 @@ class RmsdSkill(Skill[RmsdParams]):
             units="nm",
             meta={"n_frames": n_frames, "selection": params.selection},
         )
+        table_artifact = write_csv_artifact(
+            ctx.run_dir,
+            kind="table",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "rmsd_timeseries.csv",
+            header=["frame_index", "rmsd_nm"],
+            rows=[[index, value] for index, value in enumerate(rmsd_nm)],
+            units="nm",
+            meta={"n_frames": n_frames, "selection": params.selection},
+        )
+        converged = _is_converged(rmsd_nm)
+        plot_artifact = write_figure_artifact(
+            ctx.run_dir,
+            kind="plot",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "rmsd_timeseries.png",
+            figure=plot_rmsd_timeseries(rmsd_nm, converged=converged),
+            meta={"n_frames": n_frames, "converged": converged},
+        )
         ctx.artifacts.add(artifact)
+        ctx.artifacts.add(table_artifact)
+        ctx.artifacts.add(plot_artifact)
 
         input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
 
@@ -156,7 +184,7 @@ class RmsdSkill(Skill[RmsdParams]):
             "rmsd_min": Metric(min(rmsd_nm), unit="nm"),
             "rmsd_std": Metric(statistics.pstdev(rmsd_nm) if n_frames > 1 else 0.0, unit="nm"),
             "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
-            "converged": Metric(1.0 if _is_converged(rmsd_nm) else 0.0, kind=MetricKind.BOOLEAN),
+            "converged": Metric(1.0 if converged else 0.0, kind=MetricKind.BOOLEAN),
         }
 
         return SkillResult(
@@ -167,6 +195,6 @@ class RmsdSkill(Skill[RmsdParams]):
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,
-            artifacts=[artifact],
+            artifacts=[artifact, table_artifact, plot_artifact],
             input_files=input_files,
         )

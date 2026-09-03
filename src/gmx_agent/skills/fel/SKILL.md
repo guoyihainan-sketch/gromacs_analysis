@@ -2,7 +2,7 @@
 name: fel
 summary: Free-energy landscape from PCA projections with basin detection
 requires: [pca]
-produces: [free_energy_grid]
+produces: [free_energy_grid, table, plot]
 validation: integration-tested
 ---
 

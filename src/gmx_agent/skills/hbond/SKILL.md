@@ -2,7 +2,7 @@
 name: hbond
 summary: Hydrogen-bond count per frame with ranked donor-acceptor pairs
 requires: []
-produces: [timeseries, pair_rankings]
+produces: [timeseries, pair_rankings, table, plot]
 validation: integration-tested
 ---
 

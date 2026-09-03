@@ -14,9 +14,16 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from gmx_agent.core.artifact import InputFile, describe_input_file, write_json_artifact
+from gmx_agent.core.artifact import (
+    InputFile,
+    describe_input_file,
+    write_csv_artifact,
+    write_figure_artifact,
+    write_json_artifact,
+)
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.plotting import plot_gyrate_timeseries_and_histogram
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.skills.registry import register
 
@@ -89,7 +96,7 @@ def _resolve_input_paths(params: GyrateParams) -> tuple[Path, Path]:
 class GyrateSkill(Skill[GyrateParams]):
     name = "gyrate"
     description = "Radius of gyration with principal-axis components over time."
-    produces = ("timeseries",)
+    produces = ("timeseries", "table", "plot")
     Params = GyrateParams
     required_capabilities = frozenset({Capability.GYRATE})
 
@@ -136,7 +143,30 @@ class GyrateSkill(Skill[GyrateParams]):
             units="nm",
             meta={"n_frames": n_frames, "selection": params.selection},
         )
+        table_artifact = write_csv_artifact(
+            ctx.run_dir,
+            kind="table",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "gyrate_timeseries.csv",
+            header=["frame_index", "gyrate_nm", "axis1_nm", "axis2_nm", "axis3_nm"],
+            rows=[
+                [index, gyrate_nm[index], axis1_nm[index], axis2_nm[index], axis3_nm[index]]
+                for index in range(n_frames)
+            ],
+            units="nm",
+            meta={"n_frames": n_frames, "selection": params.selection},
+        )
+        plot_artifact = write_figure_artifact(
+            ctx.run_dir,
+            kind="plot",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "gyrate_plot.png",
+            figure=plot_gyrate_timeseries_and_histogram(gyrate_nm),
+            meta={"n_frames": n_frames, "selection": params.selection},
+        )
         ctx.artifacts.add(artifact)
+        ctx.artifacts.add(table_artifact)
+        ctx.artifacts.add(plot_artifact)
 
         input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
 
@@ -163,6 +193,6 @@ class GyrateSkill(Skill[GyrateParams]):
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,
-            artifacts=[artifact],
+            artifacts=[artifact, table_artifact, plot_artifact],
             input_files=input_files,
         )

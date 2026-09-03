@@ -19,9 +19,16 @@ from typing import ClassVar
 
 from pydantic import BaseModel, Field
 
-from gmx_agent.core.artifact import InputFile, describe_input_file, write_json_artifact
+from gmx_agent.core.artifact import (
+    InputFile,
+    describe_input_file,
+    write_csv_artifact,
+    write_figure_artifact,
+    write_json_artifact,
+)
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.plotting import plot_rmsf_per_residue
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.skills.registry import register
 
@@ -162,7 +169,7 @@ class RmsfSkill(Skill[RmsfParams]):
     # correction. rmsf emits exactly one artifact: the per-residue series as
     # machine-readable JSON. Unit-suffixed CSV tables and plots are ticket
     # 18's; the human-readable report body is ticket 19's.
-    produces = ("per_residue",)
+    produces = ("per_residue", "table", "plot")
     Params = RmsfParams
     required_capabilities = frozenset({Capability.RMSF})
     supports_frame_parallel: ClassVar[bool] = False
@@ -209,7 +216,30 @@ class RmsfSkill(Skill[RmsfParams]):
                 "flexible_regions": [list(region) for region in flexible_regions],
             },
         )
+        table_artifact = write_csv_artifact(
+            ctx.run_dir,
+            kind="table",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "rmsf_per_residue.csv",
+            header=["resid", "rmsf_nm"],
+            rows=[[resid, value] for resid, value in zip(resids, rmsf_nm, strict=True)],
+            units="nm",
+            meta={"n_residues": n_residues, "selection": params.selection},
+        )
+        plot_artifact = write_figure_artifact(
+            ctx.run_dir,
+            kind="plot",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "rmsf_per_residue.png",
+            figure=plot_rmsf_per_residue(resids, rmsf_nm, flexible_regions),
+            meta={
+                "n_residues": n_residues,
+                "flexible_regions": [list(region) for region in flexible_regions],
+            },
+        )
         ctx.artifacts.add(artifact)
+        ctx.artifacts.add(table_artifact)
+        ctx.artifacts.add(plot_artifact)
 
         input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
 
@@ -233,6 +263,6 @@ class RmsfSkill(Skill[RmsfParams]):
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,
-            artifacts=[artifact],
+            artifacts=[artifact, table_artifact, plot_artifact],
             input_files=input_files,
         )

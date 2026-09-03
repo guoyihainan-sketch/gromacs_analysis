@@ -54,9 +54,9 @@ def test_demo_run_reports_hand_checked_values(ctx: SkillContext) -> None:
 def test_demo_run_produces_timeseries_and_pair_rankings_artifacts(ctx: SkillContext) -> None:
     result = HbondSkill().run(ctx, HbondParams(demo=True))
 
-    assert len(result.artifacts) == 2
+    assert len(result.artifacts) == 4
     kinds = {artifact.kind for artifact in result.artifacts}
-    assert kinds == {"timeseries", "pair_rankings"}
+    assert kinds == {"timeseries", "pair_rankings", "table", "plot"}
     for artifact in result.artifacts:
         assert artifact.producer == "hbond"
         assert (ctx.run_dir / artifact.path).exists()

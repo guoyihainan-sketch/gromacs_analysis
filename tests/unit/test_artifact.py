@@ -9,7 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from gmx_agent.core.artifact import Artifact, ArtifactStore, write_json_artifact
+from gmx_agent.core.artifact import (
+    Artifact,
+    ArtifactStore,
+    write_csv_artifact,
+    write_figure_artifact,
+    write_json_artifact,
+)
 from gmx_agent.core.errors import InternalError
 
 
@@ -156,3 +162,61 @@ def test_write_json_artifact_changes_fingerprint_when_content_changes(tmp_path: 
     )
 
     assert first.fingerprint != second.fingerprint
+
+
+def test_write_csv_artifact_writes_header_and_rows(tmp_path: Path) -> None:
+    artifact = write_csv_artifact(
+        tmp_path,
+        kind="table",
+        producer="rmsd",
+        relative_path=Path("artifacts/rmsd/rmsd_timeseries.csv"),
+        header=["frame_index", "rmsd_nm"],
+        rows=[[0, 0.1], [1, 0.2]],
+        units="nm",
+    )
+
+    written = tmp_path / "artifacts" / "rmsd" / "rmsd_timeseries.csv"
+    text = written.read_text()
+    assert text.splitlines()[0] == "frame_index,rmsd_nm"
+    assert artifact.kind == "table"
+    assert artifact.producer == "rmsd"
+    assert artifact.units == "nm"
+
+
+def test_write_csv_artifact_fingerprint_is_sha256_of_file_content(tmp_path: Path) -> None:
+    import hashlib
+
+    artifact = write_csv_artifact(
+        tmp_path,
+        kind="table",
+        producer="rmsd",
+        relative_path=Path("table.csv"),
+        header=["frame_index", "rmsd_nm"],
+        rows=[[0, 1.0]],
+    )
+    written = tmp_path / "table.csv"
+    expected = hashlib.sha256(written.read_bytes()).hexdigest()
+    assert artifact.fingerprint == expected
+
+
+def test_write_figure_artifact_writes_png_and_closes_figure(tmp_path: Path) -> None:
+    import hashlib
+
+    import matplotlib.pyplot as plt
+
+    from gmx_agent.core.plotting import plot_hbond_timeseries
+
+    figure = plot_hbond_timeseries([1, 2, 3])
+    artifact = write_figure_artifact(
+        tmp_path,
+        kind="plot",
+        producer="hbond",
+        relative_path=Path("artifacts/hbond/plot.png"),
+        figure=figure,
+    )
+    written = tmp_path / "artifacts" / "hbond" / "plot.png"
+    assert written.exists()
+    assert written.stat().st_size > 0
+    expected = hashlib.sha256(written.read_bytes()).hexdigest()
+    assert artifact.fingerprint == expected
+    assert plt.fignum_exists(figure.number) is False

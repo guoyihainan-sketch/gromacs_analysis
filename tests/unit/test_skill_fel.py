@@ -69,8 +69,10 @@ def test_demo_run_with_pca_artifact_produces_free_energy_grid(ctx: SkillContext)
     assert result.metrics["n_frames"].value == 98
     assert result.metrics["n_basins"].value >= 1
 
-    assert len(result.artifacts) == 1
-    grid = result.artifacts[0]
+    assert len(result.artifacts) == 3
+    kinds = {artifact.kind for artifact in result.artifacts}
+    assert kinds == {"free_energy_grid", "table", "plot"}
+    grid = next(a for a in result.artifacts if a.kind == "free_energy_grid")
     assert grid.kind == "free_energy_grid"
     assert grid.units == "kJ/mol"
 
@@ -90,7 +92,7 @@ def test_demo_run_with_pca_artifact_produces_free_energy_grid(ctx: SkillContext)
 
 def test_skill_declares_pca_dependency_and_produces_grid() -> None:
     assert FelSkill.requires == ("pca",)
-    assert FelSkill.produces == ("free_energy_grid",)
+    assert FelSkill.produces == ("free_energy_grid", "table", "plot")
 
 
 def test_nan_bins_serialize_as_null(ctx: SkillContext) -> None:

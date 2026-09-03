@@ -2,7 +2,7 @@
 name: pca
 summary: Principal component analysis with variance fractions and PC projections
 requires: []
-produces: [pca_variance, pca_projection]
+produces: [pca_variance, pca_projection, table, plot]
 validation: integration-tested
 ---
 

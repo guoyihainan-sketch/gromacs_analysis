@@ -2,7 +2,7 @@
 name: rmsf
 summary: Per-residue RMS fluctuation with automatic flexible-region detection
 requires: []
-produces: [per_residue]
+produces: [per_residue, table, plot]
 validation: integration-tested
 ---
 

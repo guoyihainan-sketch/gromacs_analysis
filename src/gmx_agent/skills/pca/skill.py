@@ -21,8 +21,15 @@ from MDAnalysis.analysis.pca import PCA
 from MDAnalysis.exceptions import SelectionError
 from pydantic import BaseModel, Field
 
-from gmx_agent.core.artifact import InputFile, describe_input_file, write_json_artifact
+from gmx_agent.core.artifact import (
+    InputFile,
+    describe_input_file,
+    write_csv_artifact,
+    write_figure_artifact,
+    write_json_artifact,
+)
 from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.plotting import plot_pca_scree_and_projection
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.core.units import angstrom_to_nm_series
 from gmx_agent.skills.registry import register
@@ -138,7 +145,7 @@ class PcaSkill(Skill[PcaParams]):
         "Principal component analysis with variance contribution fractions and "
         "trajectory projections on the first two components."
     )
-    produces = ("pca_variance", "pca_projection")
+    produces = ("pca_variance", "pca_projection", "table", "plot")
     Params = PcaParams
     supports_frame_parallel = False
 
@@ -216,6 +223,39 @@ class PcaSkill(Skill[PcaParams]):
         )
         ctx.artifacts.add(variance_artifact)
         ctx.artifacts.add(projection_artifact)
+        table_header = ["frame_index", "pc1_nm"]
+        table_rows = [[index, projection_nm[0][index]] for index in range(n_frames)]
+        if n_projection_components > 1:
+            table_header.append("pc2_nm")
+            table_rows = [
+                [index, projection_nm[0][index], projection_nm[1][index]]
+                for index in range(n_frames)
+            ]
+        table_artifact = write_csv_artifact(
+            ctx.run_dir,
+            kind="table",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "pca_projection.csv",
+            header=table_header,
+            rows=table_rows,
+            units="nm",
+            meta={"n_frames": n_frames, "selection": params.selection},
+        )
+        pc2_for_plot = projection_nm[1] if n_projection_components > 1 else projection_nm[0]
+        plot_artifact = write_figure_artifact(
+            ctx.run_dir,
+            kind="plot",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "pca_plot.png",
+            figure=plot_pca_scree_and_projection(
+                variance_fraction,
+                projection_nm[0],
+                pc2_for_plot,
+            ),
+            meta={"n_components": n_components, "n_frames": n_frames},
+        )
+        ctx.artifacts.add(table_artifact)
+        ctx.artifacts.add(plot_artifact)
 
         input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
 
@@ -238,6 +278,6 @@ class PcaSkill(Skill[PcaParams]):
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,
-            artifacts=[variance_artifact, projection_artifact],
+            artifacts=[variance_artifact, projection_artifact, table_artifact, plot_artifact],
             input_files=input_files,
         )

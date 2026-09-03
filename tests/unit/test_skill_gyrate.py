@@ -55,8 +55,10 @@ def test_demo_run_reports_gyrate_statistics_and_axis_components(ctx: SkillContex
 def test_demo_run_produces_timeseries_artifact(ctx: SkillContext) -> None:
     result = GyrateSkill().run(ctx, GyrateParams(demo=True))
 
-    assert len(result.artifacts) == 1
-    artifact = result.artifacts[0]
+    assert len(result.artifacts) == 3
+    kinds = {artifact.kind for artifact in result.artifacts}
+    assert kinds == {"timeseries", "table", "plot"}
+    artifact = next(a for a in result.artifacts if a.kind == "timeseries")
     assert artifact.kind == "timeseries"
     assert artifact.producer == "gyrate"
     assert artifact.units == "nm"
