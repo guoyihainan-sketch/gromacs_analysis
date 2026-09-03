@@ -17,6 +17,7 @@ from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run import run_from_targets
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
+from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.fingerprint import HASH_MODE_IDENTITY, compute_step_fingerprint
@@ -29,7 +30,9 @@ from gmx_agent.core.plan import (
     rationales_by_skill,
     validate_user_plan,
 )
+from gmx_agent.core.react import DEFAULT_MAX_STEPS, ReactResult, run_react_loop, write_react_trace
 from gmx_agent.core.run_directory import create_run_directory, write_plan
+from gmx_agent.core.skill import SkillContext
 from gmx_agent.llm.availability import LLM_UNAVAILABLE_HINT, is_llm_available
 from gmx_agent.llm.client import generate
 from gmx_agent.skills.registry import get_skill
@@ -199,6 +202,54 @@ def _resolve_user_plan_from_nl(
     return generate_user_plan_from_nl(request, generate=_generate)
 
 
+def _print_react_result(result: ReactResult, run_dir: Path) -> None:
+    typer.echo(f"ReAct trace (request: {result.request}):")
+    for record in result.steps:
+        if record.action == "finish":
+            typer.echo(f"  step {record.step}: declared done — {record.summary}")
+        elif record.status == "rejected":
+            typer.echo(f"  step {record.step}: rejected — {record.error}")
+        elif record.status == "ok":
+            typer.echo(f"  step {record.step}: ran '{record.skill}' — {record.summary}")
+        else:
+            typer.echo(f"  step {record.step}: '{record.skill}' failed — {record.error}")
+    typer.echo(f"Run directory: {run_dir}")
+    if result.step_limit_hit:
+        typer.echo(f"WARNING: {result.warning}")
+
+
+def _run_react_mode(
+    ctx: typer.Context,
+    request: str,
+    *,
+    max_steps: int,
+) -> None:
+    """Experimental `--react` path (ticket 25): autonomous step-by-step
+    skill selection instead of a deterministic plan-then-execute graph.
+    See `core/react.py` for why this is bounded and off by default.
+    """
+    state: AppState = ctx.obj
+    if not is_llm_available(state.settings):
+        raise UserInputError(LLM_UNAVAILABLE_HINT)
+
+    def _generate(prompt: str) -> str:
+        return generate(prompt, settings=state.settings)
+
+    backend = resolve_backend(state.settings.default_backend)
+    run_dir, _created_at = create_run_directory(state.settings.run_root, trace_id=state.trace_id)
+    skill_ctx = SkillContext(
+        backend=backend,
+        settings=state.settings,
+        trace_id=state.trace_id,
+        run_dir=run_dir,
+        artifacts=ArtifactStore(),
+    )
+
+    result = run_react_loop(request, generate=_generate, skill_ctx=skill_ctx, max_steps=max_steps)
+    write_react_trace(run_dir, result)
+    _print_react_result(result, run_dir)
+
+
 def plan_command(
     ctx: typer.Context,
     request: Annotated[
@@ -213,6 +264,29 @@ def plan_command(
         bool,
         typer.Option("--dry-run", help="Print the expanded execution graph without running it."),
     ] = False,
+    react: Annotated[
+        bool,
+        typer.Option(
+            "--react",
+            help=(
+                "EXPERIMENTAL, off by default: let the model choose skills one at a "
+                "time and decide for itself when the request is satisfied, instead "
+                "of generating one plan and executing it deterministically. See "
+                "README's 'Experimental: ReAct mode' section before using this."
+            ),
+        ),
+    ] = False,
+    max_steps: Annotated[
+        int,
+        typer.Option(
+            "--max-steps",
+            min=1,
+            help=(
+                "Only meaningful with --react: hard cap on autonomous steps before "
+                f"the loop is forcibly stopped. Default: {DEFAULT_MAX_STEPS}."
+            ),
+        ),
+    ] = DEFAULT_MAX_STEPS,
 ) -> None:
     """Load or generate a plan, expand dependencies, preview or execute."""
     state: AppState = ctx.obj
@@ -223,6 +297,14 @@ def plan_command(
             )
         if from_file is None and request is None:
             raise UserInputError("provide --from-file or a natural language request")
+
+        if react:
+            if from_file is not None:
+                raise UserInputError("--react is not compatible with --from-file")
+            if dry_run:
+                raise UserInputError("--react is not compatible with --dry-run")
+            _run_react_mode(ctx, request or "", max_steps=max_steps)
+            return
 
         generation: PlanGenerationResult | None = None
         if from_file is not None:
