@@ -173,6 +173,7 @@
 | 29 | 双语 README 与架构图 | todo | |
 | 30 | 架构文档、贡献指南、许可证 | todo | |
 | 31 | 可插拔性终验（玩具能力） | todo | |
+| 33 | 技术债清理轮 2 | **done** | `4aaea61` + `1cf6659` + 账本裁定（见落地记录） |
 
 依赖边写在各票据的 `Blocked by` 行。执行前沿 = 全部前置票据均为 `done` 的最小编号票据。
 
@@ -593,7 +594,60 @@
 
 **复核分档预判**：30 是纯文档票（无 `.py` 改动预期），按「执行协议」编排者直接核验，不派两轴；33 涉及真实代码改动但不在高风险清单（08/10/15/16/23）里，按单轴 Spec 处理（编排者读 diff + 独立重跑 CI + 六条回归锚点，重点核验第 1/2 项"改前改后行为等价"的证明是否可独立复现，第 3/4 项的"做/不做"结论是否有站得住的理由）。
 
-**下一步**：等待 30、33 完成；持续关注 `ticket/10-gmx-backend` 分支是否出现（每个新会话开工时先查一次 `git branch -a`）；30 落地后即可派 31。
+**下一步**：等待 30 完成；33 号票已落地（见下方「33 号票落地记录」）；持续关注 `ticket/10-gmx-backend` 分支是否出现；30 落地后即可派 31。
+
+## 33 号票（技术债轮 2）落地记录（2026-09-03，本轮）
+
+隔离分支 `ticket/33-tech-debt-round2`（基于 `90ebd37`，账本同步 `cc3e9fe`）。四项独立裁定如下。
+
+### 第 1 项（输入解析样板去重）——**已落地**，commit `4aaea61`
+
+**落地的磁盘/接口契约**（后续技能照抄，勿在各技能文件里再写一份）：
+- 新模块 `src/gmx_agent/core/input_resolution.py`
+- `TrajectoryInputParams`（Protocol）：`demo: bool`、`trajectory: Path | None`、`topology: Path | None`
+- `require_existing_trajectory_files(topology: Path, trajectory: Path) -> None`：文件不存在时抛 `UserInputError`，文案含 `--topology`/`--trajectory` flag 名
+- `resolve_demo_trajectory_files() -> tuple[Path, Path]`：`MDAnalysisTests` 的 PSF/DCD
+- `resolve_trajectory_input_paths(params: TrajectoryInputParams) -> tuple[Path, Path]`：`--demo` 优先，否则要求双路径并 existence 检查
+- 六个技能均改为 `from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths`，`describe_inputs()`/`pbc_check_inputs()`/`run()` 三处调用不变
+
+**行为等价验证**（编排者可独立复现）：
+```bash
+uv run pytest tests/unit/test_input_resolution.py tests/unit/test_skill_{rmsf,hbond,gyrate}.py -q --no-cov
+# 既有 describe_inputs 指纹/InputFile 断言全部通过，未改断言文本
+```
+
+### 第 2 项（指纹计算去重）——**已落地**，commit `1cf6659`
+
+**重复位置（改前）**：`cli/run.py::_fingerprint_for_step`、`core/orchestrator.py::_run_skill_worker` 与 `run_skill_in_process`、`cli/plan.py::_build_preview_steps` 四处各自组装 `describe_inputs` + `hash_mode` + `upstream_fingerprints` 过滤 + `compute_step_fingerprint`。
+
+**落地的磁盘/接口契约**：
+- `core/fingerprint.py::fingerprint_for_skill_step(skill_cls, params, *, backend_name, strict_hash=False, upstream_fingerprints=None) -> tuple[str, list[InputFile]]`：单一入口；`upstream_fingerprints` 按 `skill_cls.requires` 过滤，空 dict 与 absent 等价（保持零依赖技能既有指纹形状）
+- 调用点：`cli/run.py::_fingerprint_for_step`（薄委托）、`core/orchestrator.py` 两处、`cli/plan.py::_build_preview_steps`
+
+**行为等价验证**（编排者可独立复现）：
+```bash
+uv run pytest tests/unit/test_fingerprint_for_skill_step.py tests/unit/test_fingerprint.py -q --no-cov
+# 含金标 demo 指纹（rmsd c2d91c07…、fel+pca 上游 00c3329b…）与 batch-review 修复的 upstream 用例
+uv run gmxa run rmsd --demo && uv run gmxa run rmsd --demo --resume <dir>
+# 第二次应打印 cache hit、rmsd_mean 0.437884 nm 不变
+```
+
+### 第 3 项（不带 `--resume` 的自动缓存扫描）——**判定不做**，无代码改动
+
+**方案论证**（产品决策，非纯整理）：
+- **若做**：在 `Settings.run_root` 下按 mtime 逆序扫描 run 子目录，读 `trace.json`/`manifest.json`，对每个目标技能比对步骤指纹（与 `--resume` 相同算法）；可选 CLI flag `--auto-resume`/`--no-auto-resume`。
+- **正确性取舍**：多技能 DAG（尤其 `fel` 依赖 `pca` 指纹链）要求匹配**整次 run 的完整步骤集与上游指纹**，不能只匹配单技能目录片段；`run_root` 下并存多次 partial/failed run 时，"最近目录"未必是合法 resume 目标，静默命中风险高于显式 `--resume <dir>`。
+- **性能**：每次 `gmxa run` 扫描 N 个 run 目录并解析 JSON，对大型 `runs/` 有可观开销；收益仅为省掉手动复制路径。
+- **测试/默认**：默认开启会打破现有测试与演示假设（每次 `--demo` 新建 run 并重算）；默认关闭则与今天行为相同，价值有限。
+- **裁定**：**不落地**。07/06 号票已确立「显式 `--resume` + 步骤指纹」契约；自动扫描留待独立产品票（若用户反馈强烈），需单独设计 DAG 级匹配与 `--auto-resume` opt-in，且不得塞进本票对 `cli/run.py` 的克制约束里。
+
+### 第 4 项（CLI 配置层接入 `gmxa run` 技能参数）——**判定不是缺口**，无代码改动
+
+**判断依据**（PRD 本地副本不可读，以 07/05 号票验收 + 源码为准）：
+- `Settings`/`gmxa config show` 的五层链（07 号票 FR-CORE-1/2、FR-CLI-4）覆盖的是**进程级框架字段**（`run_root`、`default_backend`、`lang`、`llm_*`、`log_*`），`resolve_settings()` 只合并 `Settings.model_fields` 键名。
+- 技能分析参数的设计 seam 是各技能 `Params` Pydantic 模型 + `cli/params.py::build_params_signature()` 从 `Field(default=..., description=...)` 派生 Typer 选项（05 号票 FR-SKILL-6：默认值出处写在 Field description，不是 toml）。
+- `build_params_for_skills()` 只接收 CLI kwargs 过滤进各技能 `Params`；这是 05 号票「新增技能零框架改动」可插拔契约的核心——31 号票终验依赖此形状。
+- 07 号票 checklist 的「示例配置文件含全部可配项」在实现中=全部 `Settings` 字段；账本「待处理技术债」条目是早期怀疑，本票核实后**澄清为设计本意**：技能参数 = CLI flag > Params 模型默认值；框架参数 = CLI > env > project toml > user toml > code default。若未来要把 `selection` 等写入 toml，需要新 FR 与通用 `[skills.<name>]` 合并机制，超出 33 范围。
 
 ## 22 号票落地记录（2026-09-03，本轮）
 
