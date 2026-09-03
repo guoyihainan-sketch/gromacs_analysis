@@ -563,7 +563,23 @@
 - `b3d12ec` backend_used 诚实性（`core/skill.py`/`skills/pca/skill.py`/`skills/fel/skill.py`/新测试 `test_backend_used_honesty.py`）
 - `9e4df65` benchmark 硬编码常数修复（`tests/unit/test_orchestrator.py`/`tests/integration/test_cli_benchmark.py`/`test_cli_run_multi.py`）
 
-第 4 项（gyrate 串并一致性测试未走真实并行后端）在中断前**尚未开始**（diff 里无 gyrate 相关测试文件改动）。已用 `resume` 续接同一 agent（同一隔离 worktree/分支，理由：连接故障非质量问题，不是需要新 agent 加修复清单的返工场景）要求补完第 4 项 + 跑 CI 全六步 + 手测 `gmxa benchmark --skills fel --workers 1,2` + 给出完整回报。**尚未完成，等待续接结果。**
+第 4 项（gyrate 串并一致性测试未走真实并行后端）在中断前**尚未开始**（diff 里无 gyrate 相关测试文件改动）。已用 `resume` 续接同一 agent（同一隔离 worktree/分支，理由：连接故障非质量问题，不是需要新 agent 加修复清单的返工场景）要求补完第 4 项 + 跑 CI 全六步 + 手测 `gmxa benchmark --skills fel --workers 1,2` + 给出完整回报。**已完成，见下方落地记录。**
+
+## 32 号票（技术债轮 1）落地记录（2026-09-03，本轮）
+
+续接完成，4 个提交（`1114633`/`b3d12ec`/`9e4df65`/`585e917`）→ 合并 `rewrite/cli-agent`（`f67c1a6`，`--no-ff`，**无冲突**）。编排者独立复核（非采信自报，逐一读了全部 diff 而非只读回报文字）：
+
+- **第 1 项（DAG 双实现统一）**：`execute_execution_plan` 内部新增 `accumulated_artifacts`/`accumulated_fingerprints`，每层结束后累积、下一层调用 `execute_plan_layer(upstream_artifacts=, upstream_fingerprints=)` 时传入——与 `cli/run.py::_execute_plan` 的既有模式一致。**裁定选择"保留两个函数、修复其中一个"而非合并**，理由（agent 给出、编排者认可）：`_execute_plan` 耦合 `--resume` 缓存查找、进程内/进程池分支选择、spinner 上下文，真正合并属于「`cli/run.py` 四职责拆分」范畴，已被本票据正文明确排除，留给未来的 33 号票。**连带发现并修复了一个编排者未预判到的次生 bug**：`core/benchmark.py::_measure_cross_task_samples` 用原始 `--skills` 参数（而非 DAG 展开后的 `plan.steps`）构建 `params_by_skill`，导致 `fel` 自动补上的 `pca` 步骤连参数字典都没有，触发 `KeyError`（比账本原先设想的"该场景会因产物缺失报错"更早失败）。已改为用 `plan.steps` 构建。新增单测 `test_execute_execution_plan_carries_upstream_artifacts_across_layers`（producer/consumer stub 对，模拟真实 `pca`→`fel` 依赖形状）+ 集成测试 `test_benchmark_skills_with_dependency_chain_runs_to_completion`（真跑 `gmxa benchmark --skills fel`）。
+- **第 2 项（`backend_used` 诚实性）**：新增 `Skill.calls_backend: ClassVar[bool] = True`（与 16 号票 `supports_frame_parallel` 同构的声明式模式），`PcaSkill`/`FelSkill` 覆盖为 `False`。**未改变 `backend_used` 字段本身的取值**（报告/`trace.json`/`--resume`/既有测试均不受影响，六条回归锚点数值不变），只是新增了一个独立字段 + `SkillResult.backend_used` docstring 澄清语义 + 新守护测试 `test_backend_used_honesty.py`（矩阵字典 `CALLS_BACKEND_MATRIX` 遍历 `all_skills()`，缺失即失败，同 16 号票的矩阵测试模式）。**遗留一点**：`calls_backend` 目前只是内部声明式字段+守护测试，未在 CLI/报告输出里对用户可见（票据正文只要求"不得静默保持现状、必须有明确决定+落地"，这条满足；是否需要面向用户展示留给后续判断，不算本票缺口）。
+- **第 3 项（benchmark 硬编码常数）**：核实为真——`tests/integration/test_cli_run_multi.py::test_run_rmsd_rmsf_demo_parallel_faster_than_serial` 原断言 `parallel_elapsed < 3.0`（字面常数），从未测过串行基线耗时。改为真测：先跑两次串行拿到 `serial_elapsed`，再跑一次并行拿 `parallel_elapsed`，断言 `parallel_elapsed < serial_elapsed`（agent 说明：不用"< serial/2"这类比例阈值，因为两个技能自身计算耗时相对进程池固定启动开销较小，比例本身在不同 CI 硬件上不稳定，但"并行不应该比串行更慢"这个更弱但更稳的断言仍然成立）——编排者认可这个取舍，避免引入新的 flaky 来源。
+- **第 4 项（gyrate 串并一致性测试）**：核实"账本记录部分属实、部分已被 16 号票覆盖但容易被误读"——`test_backend_mdanalysis_gyrate.py::test_gyrate_analysis_serial_and_chunked_aggregation_match` 确实从未调用 `.run(backend=...)`，只是手工三段切分验证 `merge_gyrate_chunk_results()` 自身数学正确性；但**真实的 `backend="multiprocessing"` 一致性覆盖其实已经存在**于 `tests/unit/test_frame_parallel_integration.py`（16 号票落地，经 `GyrateSkill.run(frame_parallel=True)` 整条链路真实走通）——账本原始表述"未走真实并行后端"对整体覆盖不完全准确，但对"这一个具体测试文件"是准确的。为消除"只看这一个文件会误判无覆盖"的歧义，新增 `test_gyrate_analysis_serial_and_multiprocessing_backend_match`，紧邻原测试，直接调 `GyrateAnalysis.run(backend="serial")` vs `.run(backend="multiprocessing")` 并 `np.allclose` 比对。
+- 隔离 worktree 独立重跑 CI 全六步：`ruff format --check`（161 files）→ `ruff check`（全过）→ `mypy`（无参数，61 files）→ boundary guard（exit 0）→ guard self-tests（20 passed）→ `pytest`（**403 passed, 1 deselected, 94.85% 覆盖率**）——与自报一致。
+- 手测验证第 1 项修复：`uv run gmxa benchmark --skills fel --workers 1,2 --repeats 1` exit 0，四件产物齐全（此前这个命令必然失败，先撞 `KeyError` 后来是"无 pca 产物"）。
+- 六条回归锚点（隔离 worktree + 合并树各测一遍）逐位复核，与账本钉死数值完全一致，包括 `pca` 的 `pc1_variance_fraction: 0.892400`（此前批量复核修复轮纠正的值，本票未触碰 PCA 算法本身，数值不变符合预期）。
+- 合并树上独立重跑 CI 全六步：同样 **403 passed, 94.85% 覆盖率**，全绿。合并树上再次跑通 `gmxa benchmark --skills fel --workers 1,2 --repeats 1`。
+- 清理：`ticket/32-tech-debt-round1` 对应的隔离 worktree 与分支已清理。
+
+**29、32 号票均已落地。33 号票（技术债轮 2：五技能输入解析样板重复、指纹计算三处重复、无 `--resume` 自动缓存扫描、CLI 配置层未接进 `gmxa run`、`cli/run.py` 四职责拆分）仍待开票，留给下一个自然时间点。30 号票（blocked by 29）前置已满足，可派——见下一步。**
 
 ## 22 号票落地记录（2026-09-03，本轮）
 
