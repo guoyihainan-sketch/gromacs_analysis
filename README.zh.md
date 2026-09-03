@@ -50,6 +50,14 @@ bash scripts/setup_ollama.sh   # 可选，绝不会被自动执行
 
 「LLM 是可选项」这条边界的完整说明见 `docs/architecture-principles.md`；面向 agent 的仓库约定见 `AGENTS.md`。
 
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 模块职责、技能生命周期、DAG、错误模型、后端抽象（英文） |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 如何新增技能、测试分层、本地 CI 六步 |
+| [docs/PRD.md](docs/PRD.md) | 公开版产品需求与决策记录 |
+
 ## 架构
 
 ```mermaid
