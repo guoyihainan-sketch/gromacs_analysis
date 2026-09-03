@@ -234,7 +234,11 @@ def _measure_cross_task_samples(
     settings: Settings,
 ) -> list[float]:
     plan = build_execution_plan(list(skills), get_skill=get_skill)
-    params_by_skill = build_params_for_skills(list(skills), {"demo": True})
+    # `plan.steps`, not the raw `skills` list: a dependency chain like `fel`
+    # auto-adds `pca` (see `build_execution_plan`), and `execute_execution_plan`
+    # needs a params entry for every step it actually runs, not just the
+    # ones the caller named on the command line.
+    params_by_skill = build_params_for_skills([step.skill for step in plan.steps], {"demo": True})
     samples: list[float] = []
     for _ in range(repeats):
         trace_id = _fresh_trace_id()

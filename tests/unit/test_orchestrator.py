@@ -11,11 +11,14 @@ import pytest
 from pydantic import BaseModel
 
 from gmx_agent.config.settings import Settings
+from gmx_agent.core.artifact import Artifact
+from gmx_agent.core.dag import ExecutionPlan, PlanStep
 from gmx_agent.core.logging_setup import get_trace_id, set_trace_id
 from gmx_agent.core.orchestrator import (
     WorkerPayload,
     _run_skill_worker,
     default_worker_count,
+    execute_execution_plan,
     execute_plan_layer,
 )
 from gmx_agent.core.skill import Skill, SkillContext, SkillResult, SkillStatus
@@ -50,6 +53,111 @@ def sleep_skill(monkeypatch: pytest.MonkeyPatch) -> type[Skill[Any]]:
     yield SleepSkill
     registry._REGISTRY.clear()
     registry._REGISTRY.update(original)
+
+
+class _EmptyParams(BaseModel):
+    pass
+
+
+@pytest.fixture
+def dag_stub_skills(monkeypatch: pytest.MonkeyPatch) -> tuple[type[Skill[Any]], type[Skill[Any]]]:
+    """A producer/consumer pair mirroring the real `pca` -> `fel` dependency
+    shape, so `execute_execution_plan` (the `gmxa benchmark` DAG loop) is
+    exercised the same way `cli/run.py::_execute_plan` already is.
+    """
+    from gmx_agent.skills import registry
+
+    original = dict(registry._REGISTRY)
+
+    class ProducerStub(Skill[_EmptyParams]):
+        name = "producer_stub"
+        description = "producer stub"
+        produces = ("thing",)
+        Params = _EmptyParams
+
+        def run(self, ctx: SkillContext, params: _EmptyParams) -> SkillResult:
+            artifact = Artifact(
+                kind="thing",
+                path=Path("artifacts/producer_stub/thing.json"),
+                producer=self.name,
+                units=None,
+                meta={},
+                fingerprint="deadbeef",
+            )
+            ctx.artifacts.add(artifact)
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+                artifacts=[artifact],
+            )
+
+    class ConsumerStub(Skill[_EmptyParams]):
+        name = "consumer_stub"
+        description = "consumer stub"
+        produces = ()
+        requires = ("producer_stub",)
+        Params = _EmptyParams
+
+        def run(self, ctx: SkillContext, params: _EmptyParams) -> SkillResult:
+            # Raises InternalError (surfaced as `StepExecution.error`) unless
+            # the producer's artifact was actually handed down by the caller.
+            ctx.artifacts.get("thing", producer="producer_stub")
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+            )
+
+    registry._REGISTRY["producer_stub"] = ProducerStub
+    registry._REGISTRY["consumer_stub"] = ConsumerStub
+    yield ProducerStub, ConsumerStub
+    registry._REGISTRY.clear()
+    registry._REGISTRY.update(original)
+
+
+def test_execute_execution_plan_carries_upstream_artifacts_across_layers(
+    tmp_path: Path,
+    dag_stub_skills: tuple[type[Skill[Any]], type[Skill[Any]]],
+) -> None:
+    """Regression test for ticket 32 item 1: `execute_execution_plan` (used
+    by `gmxa benchmark`) must accumulate completed steps' artifacts and
+    fingerprints across layers, the same way `cli/run.py::_execute_plan`
+    (used by `gmxa run`) already does. Before the fix, a downstream step
+    whose `requires` are non-empty (e.g. `fel` needing `pca`) always failed
+    here with "no artifact of kind ...", because `execute_plan_layer()` was
+    never given `upstream_artifacts=`/`upstream_fingerprints=`.
+    """
+    plan = ExecutionPlan(
+        targets=("consumer_stub",),
+        layers=(("producer_stub",), ("consumer_stub",)),
+        steps=(
+            PlanStep(skill="producer_stub", requires=(), auto_added=False),
+            PlanStep(skill="consumer_stub", requires=("producer_stub",), auto_added=True),
+        ),
+    )
+    outcomes = execute_execution_plan(
+        plan,
+        params_by_skill={
+            "producer_stub": _EmptyParams(),
+            "consumer_stub": _EmptyParams(),
+        },
+        trace_id="dag-accumulation-trace",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=2,
+    )
+
+    by_skill = {outcome.skill: outcome for outcome in outcomes}
+    assert by_skill["producer_stub"].error is None
+    consumer_outcome = by_skill["consumer_stub"]
+    assert consumer_outcome.error is None, consumer_outcome.error
+    assert consumer_outcome.result is not None
+    assert consumer_outcome.result.status == SkillStatus.OK
 
 
 def test_default_worker_count_uses_cpu_and_step_count() -> None:
