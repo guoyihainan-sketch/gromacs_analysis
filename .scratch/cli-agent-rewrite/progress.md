@@ -163,7 +163,7 @@
 | 19 | 汇总报告 | todo | |
 | 20 | 终端富文本与中英切换 | **done** | 隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061` → 合并 `71b6fe5`，已进 `rewrite/cli-agent`（分支已清理） |
 | 21 | 模型可选性与服务探测 | **landed, 待批量复核** | 隔离分支 `f943ad3`（基于 07 的 `8c6e8a0`）+ 合并 `e88cb5c` |
-| 22 | 计划文件通道与 dry-run | todo | |
+| 22 | 计划文件通道与 dry-run | **done** | 隔离分支 `ticket/22-plan-file-dry-run` → 合并 `0a93794`，已进 `rewrite/cli-agent`（分支已清理） |
 | 23 | 自然语言规划与闭环自校正 | todo | |
 | 24 | 会话状态与对话 | todo | |
 | 25 | ReAct 实验模式 | todo | |
@@ -341,6 +341,25 @@
 - 技能侧：`rmsd`/`hbond`/`gyrate` 的 `run()` 把 `ctx.frame_parallel and self.supports_frame_parallel` 传给对应 backend 方法；`rmsf` 补上此前完全缺失的 `supports_frame_parallel: ClassVar[bool] = False` 声明并在请求并行时告警（此前该文件没有声明，静默继承了错误的默认值 `True`——本票修复）；`pca` 的 `request_frame_parallel` 参数字段被**移除**，改读 `ctx.frame_parallel`（14 号票落地的占位信号被此票的真实全局开关取代，pca 自己的降级告警措辞不变）。
 - 支持矩阵守护测试 `tests/unit/test_frame_parallel_support_matrix.py`：遍历 `all_skills()`，缺矩阵条目即报错而非静默跳过；矩阵表已原样写入 `README.md`（新增 `## Frame-level parallel execution support matrix` 小节）。
 - **注意**：`PcaParams.request_frame_parallel` 字段已被删除——若后续任何票据/文档/测试引用过这个字段名，合并后需要一并核实清除。
+
+## 22 号票落地记录（2026-09-03，本轮）
+
+隔离分支 `ticket/22-plan-file-dry-run`（commit `e2c16d6`）→ 合并 `rewrite/cli-agent`（`0a93794`，`--no-ff`，**无冲突**——预判中与 18 号票的改动面确实不重叠）。编排者独立复核（非采信自报）：
+
+- 合并前先在隔离 worktree 里独立重跑 CI 全六步：132 files formatted、ruff check 全过、mypy 52 files 通过、boundary guard exit 0、guard self-tests 20 passed、`pytest` **256 passed, 93.56% 覆盖率**——与 agent 自报一致。
+- 合并后在合并树上再独立重跑一遍 CI 全六步：结果逐位相同（256 passed, 93.56%）。
+- 六条既有回归锚点（rmsd/rmsf/gyrate/hbond/pca/fel `--demo`）合并前后在两棵树上各测一遍，均与账本钉死数值逐位一致，证明本票未触碰任何计算路径。
+- 功能验证（合并树上实测）：`gmxa plan --from-file <yaml> --dry-run` 输出树形+Mermaid 双形式；`fel` 计划文件手测确认自动补全 `pca` 依赖并在树形输出里标 `(auto)`、Mermaid 里有 `n0 --> n1` 边；未注册技能名报错并列出全部已知技能（`unknown skill 'nope'; known skills: fel, gyrate, hbond, pca, rmsd, rmsf`）；参数类型错误报错并指出具体技能+字段（`skill 'rmsd', field 'demo': Input should be a valid boolean...`）；不带 `--dry-run` 真正执行，落 run 目录，`plan.json` 含 `thought`/逐 step `rationale`；`gmxa run`（非 plan 路径）验证 `plan.json` 无这两个新字段、六位回归数值不变，向后兼容确认无误。
+
+**落地的磁盘/接口契约**（19、23 号票可能会用到）：
+- `core/plan.py`：用户计划文件模型改名为 `UserPlan`/`UserPlanStep`（避免与 `core/dag.py` 的 `PlanStep`/`ExecutionPlan` 撞名）。`UserPlanStep(skill: str, params: dict[str, Any], rationale: str)`，`UserPlan(trajectory: Path, topology: Path, steps: list[UserPlanStep], thought: str)`。YAML 解析用 `yaml.safe_load`；技能名未注册复用 `skills/registry.py::get_skill()` 抛出的 `UserInputError`；参数校验用 `skill_cls.Params(**step.params)`，`pydantic.ValidationError` 被转成指出「哪个技能、哪个字段」的 `UserInputError`。
+- `gmxa plan --from-file <path> [--dry-run]`：新命令，替换了 `cli/main.py` 里的占位 `plan()`。实现落在新文件 `cli/plan.py`（`@app.command(name="plan")`），不是 `Typer` 子应用（因为不是"每技能一子命令"的族群）。`--dry-run`：只打印树形 + Mermaid 预览（不执行、不建 run 目录）；不带则真正执行，复用 `cli/run.py::run_from_targets`（**`_run_targets` 已被 22 号票导出重命名为 `run_from_targets`，供 `cli/plan.py` 调用**，同时导出了 `build_params_for_skills`、`plan_step_records` 两个辅助函数）。
+- 预估缓存命中的裁定：dry-run 展示的是 identity 模式（`strict_hash=False`）下的**步骤指纹本身**（`compute_step_fingerprint`），不是"是否真的命中某个具体 run 目录的缓存"——因为 `--dry-run` 语境下没有 `--resume` 目标目录可比对，指纹即"以后 `--resume` 时会被拿来比较的那个值"。
+- `plan.json` 新增两个**可选**字段：顶层 `thought`（来自 `UserPlan.thought`）、每个 step 的 `rationale`（来自 `UserPlanStep.rationale`，auto-added 的依赖节点没有这个字段）。`core/run_directory.py::write_plan()` 加了两个可选参数（`thought`、按 skill 名索引的 `rationales`），`gmxa run`（非 plan 路径）调用时不传，行为与之前完全一致（已验证）。
+- 未触碰：`core/dag.py`（`PlanStep`/`ExecutionPlan` 展开算法本身未改，只是被 `cli/plan.py` 调用）、`core/orchestrator.py`、六个技能文件、`core/artifact.py`——与派票裁定一致。
+- 清理：`ticket/22-plan-file-dry-run` 对应的隔离 worktree（`../gmx-agent-ticket22`）与分支已清理。
+
+**22 号票已落地，19 未受影响；23 号票（blocked by 22）前置现已满足，可派**——见下方派票记录。
 
 ## 18、22 号票并行派出（2026-09-03，本轮，PBC 缺口收口之后）
 
