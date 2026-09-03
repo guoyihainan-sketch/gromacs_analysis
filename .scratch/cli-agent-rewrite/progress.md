@@ -159,7 +159,7 @@
 | 15 | 自由能景观与依赖自动补全实证 | **done** | 隔离分支 `ticket/15-fel-skill` → 合并 `b953505`，已进 `rewrite/cli-agent`（分支已清理） |
 | 16 | 帧级并行与支持矩阵守护 | **done** | 隔离分支 `ticket/16-frame-parallel-support-matrix` → 合并 `e1e0220` + 缺口修复 `176db0b`，已进 `rewrite/cli-agent`（分支已清理） |
 | 17 | 真实数据与双后端一致性 | **blocked** | 等外部数据，见下 |
-| 18 | 图表与三件产物 | todo | |
+| 18 | 图表与三件产物 | **done** | 隔离分支 `ticket/18-plots-and-artifacts` → 合并 `3daba56`，已进 `rewrite/cli-agent`（分支已清理） |
 | 19 | 汇总报告 | todo | |
 | 20 | 终端富文本与中英切换 | **done** | 隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061` → 合并 `71b6fe5`，已进 `rewrite/cli-agent`（分支已清理） |
 | 21 | 模型可选性与服务探测 | **landed, 待批量复核** | 隔离分支 `f943ad3`（基于 07 的 `8c6e8a0`）+ 合并 `e88cb5c` |
@@ -341,6 +341,29 @@
 - 技能侧：`rmsd`/`hbond`/`gyrate` 的 `run()` 把 `ctx.frame_parallel and self.supports_frame_parallel` 传给对应 backend 方法；`rmsf` 补上此前完全缺失的 `supports_frame_parallel: ClassVar[bool] = False` 声明并在请求并行时告警（此前该文件没有声明，静默继承了错误的默认值 `True`——本票修复）；`pca` 的 `request_frame_parallel` 参数字段被**移除**，改读 `ctx.frame_parallel`（14 号票落地的占位信号被此票的真实全局开关取代，pca 自己的降级告警措辞不变）。
 - 支持矩阵守护测试 `tests/unit/test_frame_parallel_support_matrix.py`：遍历 `all_skills()`，缺矩阵条目即报错而非静默跳过；矩阵表已原样写入 `README.md`（新增 `## Frame-level parallel execution support matrix` 小节）。
 - **注意**：`PcaParams.request_frame_parallel` 字段已被删除——若后续任何票据/文档/测试引用过这个字段名，合并后需要一并核实清除。
+
+## 18 号票落地记录（2026-09-03，本轮）
+
+隔离分支 `ticket/18-plots-and-artifacts`（commit `d31dfb9`）→ 合并 `rewrite/cli-agent`（`3daba56`，`--no-ff`，**无冲突**——预判中与 22 号票的改动面确实不重叠；六个技能文件被 18 重度改写，但与本轮更早的 PBC 修复 `dc9790b` 落在同一批文件上，需要重点核验后者是否被静默覆盖）。编排者独立复核（非采信自报）：
+
+- 合并前先在隔离 worktree 里独立重跑 CI 全六步：131 files formatted、ruff check 全过、mypy 51 files 通过、boundary guard exit 0、guard self-tests 20 passed、`pytest` **270 passed, 93.95% 覆盖率**——与 agent 自报一致。
+- **重点核验项**：合并后 `grep -n "pbc_check_inputs" src/gmx_agent/skills/*/skill.py` 确认五个技能（rmsd/rmsf/hbond/gyrate/pca）的 `pbc_check_inputs()` 覆盖**全部完好**，未被 18 号票对同一批文件的重度改写静默吞掉——这是本轮账本反复强调的"A 票加约束、B 票的旧代码看不见"同类耦合的又一次预判性核验，本次结果是**干净的**（18 号票只在每个技能的 `run()` 里追加了 CSV/PNG 落盘调用，未触及 `pbc_check_inputs()` 方法本身）。
+- 合并后在合并树上独立重跑 CI 全六步：**279 passed（累计包含 22 号票的 9 个新测试), 93.97% 覆盖率**，全绿。
+- 六条既有回归锚点（rmsd/rmsf/gyrate/hbond/pca/fel `--demo`）在合并树上逐位复核，与账本钉死数值完全一致。
+- PBC 端到端回归：用既有的合成突跳轨迹（`/tmp/jump.pdb`/`/tmp/jump.dcd`）重跑 `gmxa run rmsf --topology ... --trajectory ... --selection all`，确认 `warning: ... gmx trjconv ...` 依旧正常产生——证实 18 号票对 `rmsf/skill.py` 的改动未破坏 PBC 收口。
+- 三件产物手测：`rmsd`/`pca`/`fel` 的 run 目录下确认 CSV+JSON+PNG 均存在且非空（文件大小均 >0），CSV 表头逐一核对带单位后缀（`rmsd_nm`、`rmsf_nm`、`gyrate_nm`/`axis{1,2,3}_nm`、`hbond_count`（计数无单位，符合预期）、`pc1_nm`/`pc2_nm`、`free_energy_kj_mol`）。
+
+**落地的磁盘/接口契约**（19 号票直接依赖）：
+- `core/artifact.py` 新增 `write_csv_artifact(run_dir, *, kind, producer, relative_path, header, rows, units=None, meta=None) -> Artifact`、`write_figure_artifact(run_dir, *, kind, producer, relative_path, figure, units=None, meta=None, dpi=150) -> Artifact`，与既有 `write_json_artifact` 并列，共用 `Artifact` 六字段。
+- `core/plotting.py`（模块顶部 `matplotlib.use("Agg")`）六个绘图函数：`plot_rmsd_timeseries`、`plot_rmsf_per_residue`、`plot_hbond_timeseries`、`plot_gyrate_timeseries_and_histogram`、`plot_pca_scree_and_projection`、`plot_fel_contour`，均返回 `Figure`，落盘交给调用方的 `write_figure_artifact`。
+- `produces` 六技能统一新增 `"table"`、`"plot"` 两个种类名（原有 JSON 种类名不变）。
+- **gyrate/pca 的"两张图"裁定**：一张 PNG、两个子图、算一件 `plot` 产物（不是两件）——理由是避免同一 `kind="plot"` 在 `ArtifactStore.get()` 时产生"同 kind 多个 producer 的产物"歧义（04 号票已有测试覆盖该场景），编排者认可这个理由。
+- 六个 `SKILL.md` frontmatter 的 `produces` 已同步更新，05 号票的清单/类属性一致性校验器仍然通过。
+- 新增运行时依赖 `matplotlib>=3.8`。
+- 未触碰：`core/dag.py`、`core/orchestrator.py`、`cli/run.py`、任何技能的 `pbc_check_inputs()`——与派票裁定一致。
+- 清理：`ticket/18-plots-and-artifacts` 对应的隔离 worktree（`../gmx-agent-ticket18`）与分支已清理。
+
+**18 号票已落地。19 号票（blocked by 18）前置现已满足，可派**——见下方派票记录。
 
 ## 23 号票派出（2026-09-03，本轮，22 号票落地之后）
 
