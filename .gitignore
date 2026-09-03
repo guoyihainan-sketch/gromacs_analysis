@@ -37,8 +37,8 @@ runs/
 *.log
 
 # Benchmark artifacts (ticket 27): one-off timing runs, not analysis runs.
-# `docs/benchmark-speedup.png` is a checked-in *snapshot* of one such run,
-# committed deliberately for the README -- this pattern does not match it.
+# `docs/images/speedup_curve.png` (ticket 29) is a checked-in *snapshot* of one
+# such run, committed deliberately for the README -- this pattern does not match it.
 benchmarks/
 
 # Secrets

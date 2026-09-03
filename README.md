@@ -1,25 +1,153 @@
+Read this in [中文](README.zh.md) / English
+
 # gmx-agent
+
+![Free-energy landscape computed by `gmxa run fel --demo` on the bundled demo trajectory](docs/images/fel_contour_header.png)
 
 CLI-first GROMACS molecular-dynamics trajectory analysis agent framework.
 
-## Install
+`gmx-agent` turns a handful of standard MD analyses (RMSD, RMSF, hydrogen bonds,
+radius of gyration, PCA, free-energy landscapes) into declarative, self-describing
+**skills** that a dependency-aware orchestrator can run standalone, chain together,
+or drive from a natural-language plan — all without requiring GROMACS, a GPU, or a
+running LLM.
+
+## Quick start
+
+No GROMACS install, no inference service, no external data. This is the whole setup:
 
 ```bash
 uv sync
-uv run gmxa --version
+uv run gmxa run rmsd --demo
 ```
 
-### Optional: local LLM (Ollama)
+`--demo` runs against a trajectory bundled with the `MDAnalysisTests` package
+(98 frames, 3341 atoms), so the command above produces a real, reproducible result
+on any machine with `uv` installed. Output lands in a self-contained
+`runs/<timestamp>-<trace_id>/` directory (`manifest.json`, `plan.json`, `trace.json`,
+`artifacts/`, `report.md`) — see [Architecture](#architecture) for what each piece is.
 
-Analysis and configuration work without any inference service. For `gmxa chat` and future natural-language features, install Ollama optionally:
+```
+rmsd (mdanalysis backend, 0.171s)
+  rmsd_mean: 0.437884 nm
+  rmsd_max: 0.683341 nm
+  rmsd_min: 0.000000 nm
+  rmsd_std: 0.203347 nm
+  n_frames: 98
+  converged: no
+run directory: runs/20260903T062435Z-0ebe7e6d
+```
+
+Explore from there:
 
 ```bash
-bash scripts/setup_ollama.sh
+uv run gmxa skills list          # every registered skill + verification status
+uv run gmxa skills show fel      # one skill's SKILL.md and parameters
+uv run gmxa run fel --demo       # auto-runs pca first, then fel (see Architecture)
+uv run gmxa config show          # effective config + which layer each value came from
 ```
 
-See `docs/architecture-principles.md` for the optionality boundary.
+An optional local LLM (Ollama) unlocks `gmxa chat` and natural-language
+`gmxa plan "<request>"`. Every command above works without it:
 
-See `AGENTS.md` for agent-facing conventions.
+```bash
+bash scripts/setup_ollama.sh   # optional, never run automatically
+```
+
+See `docs/architecture-principles.md` for the optionality boundary. `AGENTS.md`
+has agent-facing conventions for this repo.
+
+## Architecture
+
+```mermaid
+graph TD
+    CLI["CLI (Typer)<br/>gmxa run / plan / chat / skills / benchmark / config"]
+    DAG["DAG orchestration<br/>core/dag.py, core/orchestrator.py<br/>topological sort · auto-dependency completion · process-pool parallelism"]
+    Skill["Skill<br/>skills/{rmsd,rmsf,hbond,gyrate,pca,fel}/skill.py<br/>declares requires / produces / Params"]
+    Backend["Backend<br/>backends/base.py, backends/mdanalysis_backend.py<br/>PBC check · unit conversion · frame-level parallelism"]
+    Artifact["Artifact + Report<br/>core/artifact.py, core/run_directory.py<br/>runs/&lt;id&gt;/{manifest,plan,trace}.json + artifacts/&lt;skill&gt;/ + report.md"]
+    LLM["llm/ (optional)<br/>probe · client · prompting · interpretation"]
+
+    CLI --> DAG
+    DAG --> Skill
+    Skill --> Backend
+    Skill --> Artifact
+    LLM -. optional: NL planning only .-> CLI
+    LLM -. optional: report narrative only .-> Artifact
+```
+
+- **CLI**: parses arguments (auto-mapped from each skill's `Params` model, never
+  hand-duplicated) and dispatches to the orchestrator. Deterministic by default; the
+  LLM is only consulted for `gmxa chat` and natural-language `gmxa plan`, and never
+  for the numbers themselves.
+- **DAG orchestration**: expands the requested skill set into a dependency-resolved
+  execution graph (`requires=("pca",)` on `fel` auto-adds a `pca` step), runs
+  independent skills across a process pool, and skips steps whose fingerprint is
+  unchanged on `--resume`.
+- **Skill**: one directory per analysis (`skill.py` + `SKILL.md`); adding a new one
+  needs no changes to any existing framework file.
+- **Backend**: the compute layer a skill calls into. `MDAnalysisBackend` is the only
+  backend today (no external binaries) and is where PBC checks, unit conversion
+  (Å → nm), and frame-level parallelism (`analysis.run(backend="multiprocessing")`)
+  live.
+- **Artifact / Report**: every skill writes its data, plots, and metadata under a
+  timestamped run directory; `report.md` aggregates all of it into one page a
+  reviewer can open without touching the CLI.
+
+Directory names above are the real ones under `src/gmx_agent/` (`core/`, `cli/`,
+`backends/`, `skills/`, `llm/`) — not the `orchestration/`/`artifacts/` names from an
+earlier design draft, which never shipped under those names.
+
+### Execution plan preview (`plan --dry-run`)
+
+`gmxa plan --from-file <plan.yaml> --dry-run` expands dependencies and prints the
+resulting graph — tree and Mermaid, both plain text so they diff cleanly in git and
+render on GitHub without a screenshot. This run asks only for `fel`; the graph
+below shows `pca` auto-added as its upstream dependency:
+
+```
+Execution plan — Check trajectory stability and look for free-energy basins.
+├── Layer 0
+│   └── pca (auto) — backend=mdanalysis, fingerprint=501f3962632a95a2...
+└── Layer 1
+    └── fel — backend=mdanalysis, fingerprint=1f534641dcf03d45...
+            rationale: Free-energy landscape from the first two PCA modes.
+```
+
+```mermaid
+graph TD
+    n0["pca (auto)<br/>mdanalysis<br/>fp:501f3962632a..."]
+    n1["fel<br/>mdanalysis<br/>fp:1f534641dcf0..."]
+    n0 --> n1
+```
+
+No trajectory data or MD tooling is needed to produce this — it is the same
+`--dry-run` output you get from `uv run gmxa plan --from-file <path> --dry-run`.
+
+## Capabilities and verification status
+
+Three tiers, applied honestly rather than aspirationally:
+
+| Tier | Meaning |
+|---|---|
+| `verified-against-gmx` | Compared against real GROMACS-computed benchmark numbers on a real MD system. |
+| `integration-tested` | Runs correctly against the MDAnalysis-bundled test trajectory, with integration tests covering that path. No GROMACS comparison has been done. |
+| `experimental` | Not covered by tests, or known to be unstable / still finding its shape. |
+
+| Skill / feature | Verification status | Basis |
+|---|---|---|
+| `rmsd` | `integration-tested` | Runs against the MDAnalysis demo trajectory in `tests/integration/`; regression-anchored (`rmsd_mean=0.437884 nm`, 98 frames, `--demo`). |
+| `rmsf` | `integration-tested` | Same as above; regression-anchored (`rmsf_mean=0.198534 nm` over 214 residues, flexible regions `33-59/124-133/140-157`, `--demo`). |
+| `hbond` | `integration-tested` | Same as above; regression-anchored (`mean=110.795918` H-bonds/frame, top pair `ARG71-ASP76(188)`, `--demo`). |
+| `gyrate` | `integration-tested` | Same as above; regression-anchored (`mean=1.812329 nm`, three principal-axis components `0.781858/0.971337/1.312757 nm`, `--demo`). |
+| `pca` | `integration-tested` | Same as above; regression-anchored (`cumulated_variance` first three components `0.892400/0.950081/0.965196`, `--demo`). |
+| `fel` | `integration-tested` | Same as above; regression-anchored (`n_basins=4`, `min=0.0`/`max=2.740311 kJ/mol`, `--demo`). Requires `pca` (auto-run). |
+| `--react` mode (`gmxa plan ... --react`) | `experimental` | Autonomous, no-upfront-plan orchestration; unstable on the local 7B-class models this project targets — see [Experimental: ReAct mode](#experimental-react-mode-gmxa-plan---react) below. Off by default. |
+
+No skill currently holds `verified-against-gmx`: comparing against real GROMACS
+output needs a real MD system plus `gmx`-computed benchmark `.xvg` files, both of
+which are blocked on external data delivery (see the project ledger's ticket 17).
+The MDAnalysis backend is the only backend this project ships against today.
 
 ## Frame-level parallel execution support matrix
 
@@ -35,6 +163,24 @@ Use `--frame-parallel` / `--no-frame-parallel` on any `gmxa run` command (single
 | `rmsf` | serial only | MDAnalysis's own implementation cannot currently split-apply-combine |
 | `pca` | serial only | MDAnalysis 2.9 CHANGELOG explicitly marks PCA as not parallelizable |
 | `fel` | serial only | pure numpy histogram, already fast |
+
+This table is enforced, not just documented: `tests/unit/test_frame_parallel_support_matrix.py`
+walks every registered skill and fails if any skill lacks an explicit
+`supports_frame_parallel` declaration, so this list cannot silently drift from the code.
+
+## Measuring parallel speedup
+
+`gmxa benchmark` measures real wall-clock speedup across the two parallel axes above -- cross-task (`core/orchestrator.py`'s process pool, driven by `gmxa run <skills> --workers N`) and frame-level (the table above, driven by `--frame-parallel`) -- and writes a machine-readable data table plus a speedup curve. It only calls those two existing execution entry points and times them; it does not implement or change any parallelism itself.
+
+```bash
+uv run gmxa benchmark --skills rmsd,gyrate --workers 1,2,4 --repeats 3
+```
+
+`--skills` picks the capabilities to measure (run together, as a DAG, for the cross-task axis; the first skill in the list that supports frame-level parallelism is used for that axis). `--workers` is the list of parallelism degrees to measure, first value as the serial baseline. `--repeats` controls how many timing samples back each data point (the **median** is reported, so one slow repeat from OS scheduling jitter doesn't skew the result). Output lands in `benchmarks/<UTC timestamp>/` (deliberately separate from `gmxa run`'s `runs/<...>` directories, which follow a different, analysis-run-shaped schema): `results.json` (full detail, including every raw repeat sample and the test environment), `results.csv` (a flat table), `speedup.png` (the curve below), and `report.md` (a human-readable summary of all of the above). Runs entirely against the bundled MDAnalysis AdK test trajectory (98 frames, 3341 atoms -- the same data every skill's own `--demo` flag uses), so it needs no GROMACS install and no user-supplied data.
+
+![gmx-agent parallel speedup: cross-task vs frame-level, against the ideal linear reference](docs/images/speedup_curve.png)
+
+This is a real measurement from the exact command above, run on this machine (12 CPU cores, 98-frame/3341-atom demo trajectory), not an illustrative sketch: cross-task speedup (`rmsd`+`gyrate` together) reaches 1.637x at 2 workers and 1.662x at 4 workers, while frame-level parallelism for `rmsd` runs *slower* than serial (0.158x at 2 workers, 0.106x at 4). Both are real, reproducible numbers on this trajectory, not a bug in the benchmark: at 98 frames the actual computation is milliseconds long, so process-spawn and Python-import overhead (each worker re-imports MDAnalysis/NumPy) and MDAnalysis's own frame-splitting/serialization cost dominate the wall clock -- exactly the point where Amdahl's law says an all-else-equal speedup graph is deceptive without also asking "parallel *of what*, and against what overhead?" A production-sized trajectory (thousands of frames) would amortize that fixed per-worker overhead across far more compute per worker and should show a curve that climbs closer to the ideal line before flattening out for the same reasons.
 
 ## Experimental: ReAct mode (`gmxa plan ... --react`)
 
@@ -54,17 +200,3 @@ gmxa plan "check trajectory stability" --react --max-steps 5   # tighter budget
 - Structured-output breakdown after a few turns (invalid JSON, or a shape that matches neither the "run a skill" nor the "done" schema).
 
 A hard step cap (`--max-steps`, default 15) is the only thing standing between that failure mode and an unbounded loop. When the cap is hit, the loop stops forcibly, an explicit warning says so (this is a budget cutoff, not a genuine completion), and whatever results were already produced are still returned rather than discarded. Every step's chosen action and outcome is written to `react_trace.json` in the run directory, alongside the usual run artifacts.
-
-## Measuring parallel speedup
-
-`gmxa benchmark` measures real wall-clock speedup across the two parallel axes above -- cross-task (`core/orchestrator.py`'s process pool, driven by `gmxa run <skills> --workers N`) and frame-level (the table above, driven by `--frame-parallel`) -- and writes a machine-readable data table plus a speedup curve. It only calls those two existing execution entry points and times them; it does not implement or change any parallelism itself.
-
-```bash
-uv run gmxa benchmark --skills rmsd,rmsf,gyrate,hbond --workers 1,2,4 --repeats 3
-```
-
-`--skills` picks the capabilities to measure (run together, as a DAG, for the cross-task axis; the first skill in the list that supports frame-level parallelism is used for that axis). `--workers` is the list of parallelism degrees to measure, first value as the serial baseline. `--repeats` controls how many timing samples back each data point (the **median** is reported, so one slow repeat from OS scheduling jitter doesn't skew the result). Output lands in `benchmarks/<UTC timestamp>/` (deliberately separate from `gmxa run`'s `runs/<...>` directories, which follow a different, analysis-run-shaped schema): `results.json` (full detail, including every raw repeat sample and the test environment), `results.csv` (a flat table), `speedup.png` (the curve below), and `report.md` (a human-readable summary of all of the above). Runs entirely against the bundled MDAnalysis AdK test trajectory (98 frames, 3341 atoms -- the same data every skill's own `--demo` flag uses), so it needs no GROMACS install and no user-supplied data.
-
-![gmx-agent parallel speedup: cross-task vs frame-level, against the ideal linear reference](docs/benchmark-speedup.png)
-
-This run (12 CPU cores, 98-frame/3341-atom demo trajectory) shows cross-task speedup topping out around 1.2x at 2 workers before regressing at 4, and frame-level parallelism for `rmsd` actually running *slower* than serial. Both are real, reproducible numbers on this trajectory, not a bug in the benchmark: at 98 frames the actual computation is milliseconds long, so process-spawn and Python-import overhead (each worker re-imports MDAnalysis/NumPy) and MDAnalysis's own frame-splitting/serialization cost dominate the wall clock -- exactly the point where Amdahl's law says an all-else-equal speedup graph is deceptive without also asking "parallel *of what*, and against what overhead?" A production-sized trajectory (thousands of frames) would amortize that fixed per-worker overhead across far more compute per worker and should show a curve that climbs closer to the ideal line before flattening out for the same reasons.
