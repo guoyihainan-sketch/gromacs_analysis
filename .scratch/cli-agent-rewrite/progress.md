@@ -342,6 +342,18 @@
 - 支持矩阵守护测试 `tests/unit/test_frame_parallel_support_matrix.py`：遍历 `all_skills()`，缺矩阵条目即报错而非静默跳过；矩阵表已原样写入 `README.md`（新增 `## Frame-level parallel execution support matrix` 小节）。
 - **注意**：`PcaParams.request_frame_parallel` 字段已被删除——若后续任何票据/文档/测试引用过这个字段名，合并后需要一并核实清除。
 
+## 18、22 号票并行派出（2026-09-03，本轮，PBC 缺口收口之后）
+
+前置核验：18 blocked by 15（done）→ 满足；22 blocked by 08、21（均 done）→ 满足；19 blocked by 18（todo，未满足，暂不派）；23 blocked by 22（todo，未满足，暂不派）；11 blocked by 10（10 号票仍是用户手动派出、`ticket/10-gmx-backend` 分支在本仓库尚未出现，本轮再次确认——见「交接检查」小节，编排者按裁定不重复派发，11 暂不派）。
+
+18 与 22 改动面预判不重叠（18 只碰六个技能文件 + `core/artifact.py` + `pyproject.toml`；22 只碰 `cli/main.py`/新 `core/plan.py`/可能的 `core/run_directory.py::write_plan()` 可选参数），故按「铺满每层宽度」裁定并行派出，各自隔离 worktree/分支：`ticket/18-plots-and-artifacts`（`/home/administrator/gmx-agent-ticket18`）、`ticket/22-plan-file-dry-run`（`/home/administrator/gmx-agent-ticket22`），均从 `dc9790b` 分出，`best-of-n-runner`（`composer-2.5-fast`）。两份 prompt 里都已写明"不要碰 `core/orchestrator.py`/`core/dag.py` 的依赖展开与执行调度逻辑本身，不碰就做不完请停下汇报"，以及本轮刚做完的 PBC 单一收口（`dc9790b`）不许触碰。
+
+派票时对两张票各自模糊 checklist 条目做的裁定（写在各自 prompt 里，供合并时核对，不要求 agent 重新讨论）：
+- 18：`produces` 新增 `"table"`/`"plot"` 两个种类名，六技能复用；gyrate/pca 的"两张图算不算两件产物"留给 agent 判断并要求回报里说明理由；`write_csv_artifact`/`write_figure_artifact` 新增到 `core/artifact.py`，与既有 `write_json_artifact` 并列复用同一套 `Artifact` 六字段；`matplotlib` 用 `Agg` 后端进运行时依赖。
+- 22：`core/plan.py` 的用户计划文件 `Plan`/`PlanStep`（未展开依赖）与 `core/dag.py` 的同名类（展开后的执行图）要求显式区分/别名避免撞名；"预估缓存命中"的定义留给 agent 判断（裁定为"展示指纹本身"是可接受的最低满足，agent 可以做得更好但要说明）；`--dry-run` 之外的真实执行路径要求复用 `cli/run.py::_run_targets` 而非另造一套，若耦合太深允许精简复刻但行为要等价；`plan.json` 追加可选的 `rationale`/`thought` 字段、`gmxa run` 路径不传时行为不变。
+
+两者完成后：逐一按「派票 prompt 模板」回报要求核验（commit SHA、磁盘契约原文、六步 CI 结果、回归锚点数值），合并顺序待定（22 风险更低、改动面更小，倾向于先合 22 再合 18，但要看两者实际完成时间与 diff 大小，合并前重新读一遍两者对 `pyproject.toml`/其他公共文件是否有意外重叠）。**18 落地后即可派 19；22 落地后即可派 23**——两者都是各自唯一的下游。
+
 ## 20 号票合并状态核验 + PBC 缺口收口（2026-09-03 10:xx，本轮）
 
 **交接简报是陈旧的**：本轮开工时读到的交接文本称 HEAD 应为 `6e1d251`、20 号票尚未合并（三处冲突待处理）。但实际 `git log`/`git worktree list`/`git branch -a` 显示 HEAD 已在 `401271e`，20 号票已由本轮开工前的某次会话合并完成（`71b6fe5`）、账本已记录（`401271e`）、三个隔离 worktree 与分支已清理——这些工作**不在交接简报的叙述范围内**（简报文本本身没有过时到那一步，说明是简报生成之后、本轮开工之前，有另一次未被记录进交接文本的会话把活干完了）。
