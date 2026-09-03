@@ -70,6 +70,36 @@ def test_benchmark_writes_data_table_and_speedup_plot(tmp_path: Path) -> None:
     assert {row["dimension"] for row in rows} == {"cross_task", "frame_parallel"}
 
 
+def test_benchmark_skills_with_dependency_chain_runs_to_completion(tmp_path: Path) -> None:
+    """Regression test for ticket 32 item 1: `--skills fel` exercises a
+    non-trivial dependency chain (`fel` auto-adds `pca`), which previously
+    always failed -- `execute_execution_plan` never received the auto-added
+    `pca` step's artifacts/fingerprint, and `core.benchmark` never even
+    built `pca`'s params in the first place.
+    """
+    output_dir = tmp_path / "bench-out"
+
+    result = runner.invoke(
+        app,
+        [
+            "benchmark",
+            "--skills",
+            "fel",
+            "--workers",
+            "1,2",
+            "--repeats",
+            "1",
+            "--output-dir",
+            str(output_dir),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads((output_dir / "results.json").read_text())
+    cross_task_points = payload["dimensions"]["cross_task"]["points"]
+    assert len(cross_task_points) == 2
+
+
 def test_benchmark_rejects_unknown_skill_name() -> None:
     result = runner.invoke(app, ["benchmark", "--skills", "rmsd,not_a_skill", "--workers", "1"])
 

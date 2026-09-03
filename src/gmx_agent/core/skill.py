@@ -97,6 +97,9 @@ class SkillResult:
     metrics: dict[str, Metric]
     warnings: list[str] = field(default_factory=list)
     duration_s: float = 0.0
+    # The run's *configured* default backend (`ctx.backend.name`), not proof
+    # that this skill delegated computation to it -- see `Skill.calls_backend`
+    # for whether `run()` actually calls a `Backend.compute_*` method.
     backend_used: str = ""
     cache_hit: bool = False
     artifacts: list[Artifact] = field(default_factory=list)
@@ -128,6 +131,16 @@ class Skill(ABC, Generic[ParamsT]):
     # Undeclared skills keep the default True so existing capabilities are
     # unchanged when the orchestrator learns to request parallel runs.
     supports_frame_parallel: ClassVar[bool] = True
+    # Ticket 32 item 2: whether this skill's `run()` actually calls a
+    # `Backend.compute_*` method. `SkillResult.backend_used` always reports
+    # `ctx.backend.name` -- the run's *configured* default backend -- even
+    # for a skill that never asks that backend to compute anything (`pca`
+    # calls MDAnalysis's `PCA` class directly, ticket 14; `fel` only reads
+    # an upstream artifact). Without this flag, `backend_used` alone implies
+    # every skill's numbers passed through a capability-negotiated backend
+    # call, which is false for those two. Default `True`: most skills do
+    # call `ctx.backend.compute_*`, so only the exceptions need to override.
+    calls_backend: ClassVar[bool] = True
 
     def describe_inputs(self, params: ParamsT, *, strict_hash: bool = False) -> list[InputFile]:
         """Resolved input identity for the step fingerprint, without computing.

@@ -28,19 +28,34 @@ def _single_run_directory(run_root: Path) -> Path:
 
 
 def test_run_rmsd_rmsf_demo_parallel_faster_than_serial() -> None:
+    """Regression test for ticket 32 item 3: this must compare two *real*
+    measurements, not a real measurement against a hardcoded constant.
+    The pre-fix version of this test only timed the combined run and
+    compared it to a literal `3.0`, without ever measuring how long the two
+    skills take run one after another -- so it could not actually tell
+    "ran in parallel" apart from "ran serially but happened to finish under
+    3 seconds".
+    """
+    serial_start = time.monotonic()
     serial_rmsd = runner.invoke(app, ["run", "rmsd", "--demo"])
     serial_rmsf = runner.invoke(app, ["run", "rmsf", "--demo"])
+    serial_elapsed = time.monotonic() - serial_start
     assert serial_rmsd.exit_code == 0
     assert serial_rmsf.exit_code == 0
 
-    start = time.monotonic()
+    parallel_start = time.monotonic()
     result = runner.invoke(app, ["run", "rmsd", "rmsf", "--demo"])
-    parallel_elapsed = time.monotonic() - start
+    parallel_elapsed = time.monotonic() - parallel_start
 
     assert result.exit_code == 0
     assert "rmsd_mean" in result.stdout
     assert "rmsf_mean" in result.stdout
-    assert parallel_elapsed < 3.0
+    # A generous margin (not e.g. "< serial_elapsed / 2"): the two skills'
+    # own compute time is small relative to fixed process-pool startup cost,
+    # so the *ratio* of parallel to serial time is not itself stable across
+    # CI hardware -- but running two independent skills in parallel must
+    # still not take longer than running them one after another.
+    assert parallel_elapsed < serial_elapsed
 
 
 def test_run_multi_writes_execution_plan_with_layers(tmp_path: Path) -> None:

@@ -262,10 +262,21 @@ def execute_execution_plan(
     frame_parallel: bool = False,
     executor_factory: ExecutorFactory | None = None,
 ) -> list[StepExecution]:
-    """Run all layers; block downstream steps when a dependency failed."""
+    """Run all layers; block downstream steps when a dependency failed.
+
+    Ticket 32 item 1: mirrors `cli/run.py::_execute_plan`'s cross-layer
+    accumulation (added by ticket 15 for `fel` consuming `pca`'s artifact) --
+    every completed step's `Artifact`s and fingerprint must be handed to
+    later layers via `execute_plan_layer(upstream_artifacts=,
+    upstream_fingerprints=)`, or any skill with a non-empty `requires` fails
+    here (this function backs `gmxa benchmark`, which is why 12/13/08/27 --
+    all mutually independent skills -- never tripped this).
+    """
     outcomes: list[StepExecution] = []
     failed: set[str] = set()
     requires_by_skill = {step.skill: set(step.requires) for step in plan.steps}
+    accumulated_artifacts: list[Artifact] = []
+    accumulated_fingerprints: dict[str, str] = {}
 
     for layer in plan.layers:
         runnable: list[str] = []
@@ -300,6 +311,8 @@ def execute_execution_plan(
             max_workers=max_workers,
             frame_parallel=frame_parallel,
             executor_factory=executor_factory,
+            upstream_artifacts=tuple(accumulated_artifacts),
+            upstream_fingerprints=accumulated_fingerprints,
         )
         for outcome in layer_outcomes:
             outcomes.append(outcome)
@@ -307,6 +320,9 @@ def execute_execution_plan(
                 outcome.result is not None and outcome.result.status == SkillStatus.FAILED
             ):
                 failed.add(outcome.skill)
+            elif outcome.result is not None:
+                accumulated_fingerprints[outcome.skill] = outcome.fingerprint
+                accumulated_artifacts.extend(outcome.result.artifacts)
     return outcomes
 
 

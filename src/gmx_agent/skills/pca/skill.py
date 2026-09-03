@@ -158,6 +158,11 @@ class PcaSkill(Skill[PcaParams]):
     produces = ("pca_variance", "pca_projection", "table", "plot")
     Params = PcaParams
     supports_frame_parallel = False
+    # See `Skill.calls_backend`: this skill calls MDAnalysis's `PCA` class
+    # directly (module docstring), never `ctx.backend.compute_*`, so its
+    # `SkillResult.backend_used` reports only the run's configured default
+    # backend, not a backend this skill actually delegated computation to.
+    calls_backend = False
 
     def describe_inputs(self, params: PcaParams, *, strict_hash: bool = False) -> list[InputFile]:
         topology, trajectory = _resolve_input_paths(params)
