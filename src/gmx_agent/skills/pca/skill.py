@@ -16,7 +16,6 @@ import time
 from pathlib import Path
 
 import MDAnalysis as mda  # noqa: N813
-import numpy as np
 from MDAnalysis.analysis.pca import PCA
 from MDAnalysis.exceptions import SelectionError
 from pydantic import BaseModel, Field
@@ -123,11 +122,22 @@ def _select_atoms_or_raise(universe: mda.Universe, selection: str) -> mda.AtomGr
     return atomgroup
 
 
-def _variance_fractions(raw_variance: np.ndarray) -> list[float]:
-    total = float(raw_variance.sum())
-    if total <= 0.0:
-        return [0.0 for _ in raw_variance]
-    return [float(value / total) for value in raw_variance]
+def _variance_fractions(cumulated_variance: list[float]) -> list[float]:
+    """Per-component share of the full-spectrum variance, derived from
+    `cumulated_variance` (MDAnalysis's own full-spectrum-normalized figure)
+    by differencing consecutive cumulative values. Deliberately not
+    `raw_variance[i] / raw_variance[:n_components].sum()`: that renormalizes
+    to the *retained* subset, so shrinking `n_components` inflates every
+    fraction (100% at n_components=1) even though a component's true
+    contribution to the full spectrum cannot depend on how many components
+    were kept.
+    """
+    fractions = []
+    previous = 0.0
+    for value in cumulated_variance:
+        fractions.append(value - previous)
+        previous = value
+    return fractions
 
 
 def _frame_parallel_warning() -> str:
@@ -172,9 +182,8 @@ class PcaSkill(Skill[PcaParams]):
         analysis = PCA(universe, select=params.selection, n_components=params.n_components)
         analysis.run()
 
-        raw_variance = np.asarray(analysis.results.variance, dtype=np.float64)
-        variance_fraction = _variance_fractions(raw_variance)
         cumulated_variance = [float(value) for value in analysis.results.cumulated_variance]
+        variance_fraction = _variance_fractions(cumulated_variance)
         n_components = len(variance_fraction)
         n_frames = universe.trajectory.n_frames
 

@@ -132,14 +132,20 @@ class MDAnalysisBackend(Backend):
         analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
 
         hbonds = analysis.results.hbonds
-        counts = [0] * n_frames
+        # `row[0]` is MDAnalysis's *absolute* trajectory frame number, not a
+        # 0-based position into a `range(n_frames)` list -- those only
+        # coincide today because `start`/`stop` are never passed to
+        # `analysis.run()` above. Counting into a dict keyed by the actual
+        # frame number (not indexing a list by it) stays correct if that
+        # ever changes.
+        counts_by_frame: Counter[int] = Counter()
         pair_counter: Counter[tuple[str, int, str, int]] = Counter()
 
         for row in hbonds:
             frame = int(row[0])
             donor_idx = int(row[1])
             acceptor_idx = int(row[3])
-            counts[frame] += 1
+            counts_by_frame[frame] += 1
             donor_atom = universe.atoms[donor_idx]
             acceptor_atom = universe.atoms[acceptor_idx]
             pair_counter[
@@ -166,6 +172,7 @@ class MDAnalysisBackend(Backend):
                 acceptor_resid,
             ), count in pair_counter.most_common(top_n_pairs)
         )
+        counts = [counts_by_frame.get(frame, 0) for frame in range(n_frames)]
         return HbondBackendResult(hbond_count=counts, top_pairs=top_pairs)
 
     def compute_gyrate(

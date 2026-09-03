@@ -49,6 +49,16 @@ def test_probe_returns_false_on_non_success_status_without_raising() -> None:
     assert probe_ollama_available(settings, http_get=server_error_get) is False
 
 
+def test_probe_returns_false_on_malformed_base_url_without_raising() -> None:
+    """A malformed `llm_base_url` makes `urlopen` raise a bare `ValueError`
+    ("unknown url type"), not one of the network-error types. The default
+    HTTP transport (not an injected fake) is what surfaces that error.
+    """
+    settings = Settings(llm_base_url="garbage")
+
+    assert probe_ollama_available(settings) is False
+
+
 def test_fetch_tags_raises_llm_error_when_service_responds_with_http_error() -> None:
     settings = Settings()
 

@@ -194,6 +194,49 @@ def test_strict_mode_fingerprint_ignores_mtime_when_content_is_unchanged(tmp_pat
     )
 
 
+def test_fingerprint_changes_when_upstream_fingerprint_changes(tmp_path: Path) -> None:
+    """A downstream step's own inputs/params/version/backend can stay fixed
+    while an upstream dependency's fingerprint changes (its inputs or params
+    changed). The downstream fingerprint must fold that in, or `--resume`
+    would keep serving stale downstream results computed from the old
+    upstream output (the `fel`/`pca` false-cache-hit bug).
+    """
+    path = tmp_path / "traj.dcd"
+    _write(path, b"abc")
+    inputs = [describe_input_file(path)]
+    params = _Params()
+    kwargs = {
+        "input_files": inputs,
+        "params": params,
+        "skill_version": "1",
+        "backend_name": "mdanalysis",
+    }
+
+    without_upstream = compute_step_fingerprint(**kwargs)
+    with_upstream_a = compute_step_fingerprint(**kwargs, upstream_fingerprints={"pca": "aaa"})
+    with_upstream_b = compute_step_fingerprint(**kwargs, upstream_fingerprints={"pca": "bbb"})
+
+    assert with_upstream_a != without_upstream
+    assert with_upstream_a != with_upstream_b
+
+
+def test_fingerprint_empty_upstream_fingerprints_matches_absent(tmp_path: Path) -> None:
+    path = tmp_path / "traj.dcd"
+    _write(path, b"abc")
+    inputs = [describe_input_file(path)]
+    params = _Params()
+    kwargs = {
+        "input_files": inputs,
+        "params": params,
+        "skill_version": "1",
+        "backend_name": "mdanalysis",
+    }
+
+    assert compute_step_fingerprint(**kwargs) == compute_step_fingerprint(
+        **kwargs, upstream_fingerprints={}
+    )
+
+
 def test_fingerprint_payload_is_canonical_json_sha256(tmp_path: Path) -> None:
     path = tmp_path / "traj.dcd"
     _write(path, b"abc")

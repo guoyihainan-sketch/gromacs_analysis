@@ -35,7 +35,7 @@ from gmx_agent.cli.run_group import RunSkillGroup
 from gmx_agent.cli.state import AppState
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
-from gmx_agent.core.errors import BackendError, classify
+from gmx_agent.core.errors import BackendError, InternalError, classify
 from gmx_agent.core.fingerprint import (
     HASH_MODE_CONTENT,
     HASH_MODE_IDENTITY,
@@ -88,10 +88,19 @@ _REUSABLE_STATUSES = frozenset({SkillStatus.OK.value, SkillStatus.SKIPPED.value}
 
 @dataclass(frozen=True)
 class _StartedRun:
+    """Everything known once a run directory has been created/resumed.
+
+    Bundles `plan` in alongside `run_dir`/`created_at`/`backend`/
+    `resumed_from` so a single `is not None` check narrows all five,
+    instead of a separate `Optional` local plus `assert` for `plan` (see
+    the narrowing convention documented in `core/skill.py`).
+    """
+
     run_dir: Path
     created_at: str
     backend: Backend
     resumed_from: str | None
+    plan: ExecutionPlan
 
 
 @dataclass(frozen=True)
@@ -151,7 +160,14 @@ def _metrics_to_json(metrics: dict[str, Metric]) -> dict[str, dict[str, object]]
     }
 
 
-def _metric_value(raw: object) -> float:
+def _metric_value(raw: object, kind: MetricKind) -> float | str:
+    # Dispatch on `kind`, not `type(raw)`: a stored value's own JSON type
+    # (e.g. a bare `1.0`/`0.0` for a BOOLEAN metric, see `Metric.__doc__`)
+    # is not enough to tell floats, counts, booleans, and prose apart.
+    if kind is MetricKind.TEXT:
+        return str(raw)
+    if kind is MetricKind.BOOLEAN:
+        return bool(raw)
     if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
         return 0.0
     return float(raw)
@@ -160,10 +176,11 @@ def _metric_value(raw: object) -> float:
 def _metrics_from_json(raw: dict[str, dict[str, object]]) -> dict[str, Metric]:
     rebuilt: dict[str, Metric] = {}
     for name, item in raw.items():
+        kind = MetricKind(str(item.get("kind") or MetricKind.FLOAT.value))
         rebuilt[name] = Metric(
-            value=_metric_value(item["value"]),
+            value=_metric_value(item["value"], kind),
             unit=str(item.get("unit") or ""),
-            kind=MetricKind(str(item.get("kind") or MetricKind.FLOAT.value)),
+            kind=kind,
         )
     return rebuilt
 
@@ -239,7 +256,10 @@ def _trace_step_from_execution(
             error={"type": type(execution.error).__name__, "message": execution.error.message},
             fingerprint=execution.fingerprint,
         )
-    assert execution.result is not None
+    if execution.result is None:
+        raise InternalError(
+            f"StepExecution for '{execution.skill}' has neither blocked, error, nor result set"
+        )
     return _trace_step_from_result(execution.result, execution.fingerprint)
 
 
@@ -283,6 +303,7 @@ def _fingerprint_for_step(
     *,
     backend: Backend,
     strict_hash: bool,
+    upstream_fingerprints: dict[str, str] | None = None,
 ) -> tuple[str, list[InputFile]]:
     skill = skill_cls()
     input_files = skill.describe_inputs(params, strict_hash=strict_hash)
@@ -293,6 +314,7 @@ def _fingerprint_for_step(
         skill_version=skill_cls.version,
         backend_name=backend.name,
         hash_mode=hash_mode,
+        upstream_fingerprints=upstream_fingerprints,
     )
     return fingerprint, input_files
 
@@ -339,6 +361,12 @@ def _execute_plan(
     )
     accumulated_artifacts: list[Artifact] = []
     artifact_store = ArtifactStore()
+    # Fingerprints of steps already placed in this run's layers so far,
+    # keyed by skill name. A downstream step's fingerprint must fold in its
+    # `requires` deps' fingerprints from here (see core/fingerprint.py) --
+    # otherwise a step whose own inputs/params are unchanged is served a
+    # stale cache hit even when what it depends on changed.
+    computed_fingerprints: dict[str, str] = {}
 
     for layer in plan.layers:
         layer_start = len(executions)
@@ -361,9 +389,17 @@ def _execute_plan(
 
             skill_cls = get_skill(name)
             params = params_by_skill[name]
+            upstream_fingerprints = {
+                dep: computed_fingerprints[dep] for dep in deps if dep in computed_fingerprints
+            }
             fingerprint, input_files = _fingerprint_for_step(
-                skill_cls, params, backend=backend, strict_hash=strict_hash
+                skill_cls,
+                params,
+                backend=backend,
+                strict_hash=strict_hash,
+                upstream_fingerprints=upstream_fingerprints,
             )
+            computed_fingerprints[name] = fingerprint
             previous_step = (
                 _previous_step_for_skill(previous_trace, name) if previous_trace else None
             )
@@ -400,6 +436,7 @@ def _execute_plan(
                 frame_parallel=frame_parallel,
                 executor_factory=executor_factory,
                 upstream_artifacts=tuple(accumulated_artifacts),
+                upstream_fingerprints=computed_fingerprints,
             )
         else:
             skill_ctx = SkillContext(
@@ -421,6 +458,7 @@ def _execute_plan(
                         skill_ctx=skill_ctx,
                         strict_hash=strict_hash,
                         frame_parallel=frame_parallel,
+                        upstream_fingerprints=computed_fingerprints,
                     )
                 )
 
@@ -527,7 +565,6 @@ def run_from_targets(
     locale = resolve_locale(state.settings)
     started: _StartedRun | None = None
     start = time.monotonic()
-    plan: ExecutionPlan | None = None
 
     try:
         plan = build_execution_plan(targets, get_skill=get_skill)
@@ -546,6 +583,7 @@ def run_from_targets(
                 created_at=previous_manifest.created_at,
                 backend=backend,
                 resumed_from=previous_trace.trace_id,
+                plan=plan,
             )
         else:
             run_dir, created_at = create_run_directory(
@@ -556,6 +594,7 @@ def run_from_targets(
                 created_at=created_at,
                 backend=backend,
                 resumed_from=None,
+                plan=plan,
             )
 
         write_plan(
@@ -597,7 +636,7 @@ def run_from_targets(
                 executor_factory=executor_factory,
             )
     except Exception as exc:
-        if started is not None and plan is not None:
+        if started is not None:
             error = classify(exc)
             write_manifest(
                 started.run_dir,
@@ -609,7 +648,7 @@ def run_from_targets(
             )
             failed_trace_steps = [
                 TraceStep(
-                    skill=plan.steps[0].skill if plan.steps else targets[0],
+                    skill=started.plan.steps[0].skill if started.plan.steps else targets[0],
                     status=SkillStatus.FAILED.value,
                     backend=started.backend.name,
                     duration_s=time.monotonic() - start,
@@ -635,8 +674,9 @@ def run_from_targets(
         report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
         return
 
-    assert started is not None
-    assert plan is not None
+    if started is None:
+        raise InternalError("run_from_targets: no exception but the run never started")
+    plan = started.plan
 
     trace_steps = [
         _trace_step_from_execution(execution, backend_name=started.backend.name)
