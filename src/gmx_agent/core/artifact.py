@@ -18,11 +18,16 @@ timestamp, different floating-point tail) with no real input change.
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from matplotlib.figure import Figure
 
 from gmx_agent.core.errors import InternalError
 
@@ -107,6 +112,69 @@ class ArtifactStore:
         return matches[0]
 
 
+def _fingerprint_file_bytes(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def write_csv_artifact(
+    run_dir: Path,
+    *,
+    kind: str,
+    producer: str,
+    relative_path: Path,
+    header: Sequence[str],
+    rows: Sequence[Sequence[Any]],
+    units: str | None = None,
+    meta: dict[str, Any] | None = None,
+) -> Artifact:
+    """Write tabular data as CSV under ``run_dir / relative_path``."""
+    full_path = run_dir / relative_path
+    full_path.parent.mkdir(parents=True, exist_ok=True)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(header)
+    writer.writerows(rows)
+    content = buffer.getvalue().encode("utf-8")
+    full_path.write_bytes(content)
+    return Artifact(
+        kind=kind,
+        path=relative_path,
+        producer=producer,
+        units=units,
+        meta=meta or {},
+        fingerprint=_fingerprint_file_bytes(content),
+    )
+
+
+def write_figure_artifact(
+    run_dir: Path,
+    *,
+    kind: str,
+    producer: str,
+    relative_path: Path,
+    figure: Figure,
+    units: str | None = None,
+    meta: dict[str, Any] | None = None,
+    dpi: int = 150,
+) -> Artifact:
+    """Persist a matplotlib figure as PNG and return its ``Artifact`` record."""
+    import matplotlib.pyplot as plt
+
+    full_path = run_dir / relative_path
+    full_path.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(full_path, dpi=dpi, bbox_inches="tight")
+    plt.close(figure)
+    content = full_path.read_bytes()
+    return Artifact(
+        kind=kind,
+        path=relative_path,
+        producer=producer,
+        units=units,
+        meta=meta or {},
+        fingerprint=_fingerprint_file_bytes(content),
+    )
+
+
 def write_json_artifact(
     run_dir: Path,
     *,
@@ -126,7 +194,7 @@ def write_json_artifact(
     full_path.parent.mkdir(parents=True, exist_ok=True)
     content = json.dumps(payload, indent=2).encode("utf-8")
     full_path.write_bytes(content)
-    fingerprint = hashlib.sha256(content).hexdigest()
+    fingerprint = _fingerprint_file_bytes(content)
     return Artifact(
         kind=kind,
         path=relative_path,
@@ -142,5 +210,7 @@ __all__ = [
     "ArtifactStore",
     "InputFile",
     "describe_input_file",
+    "write_csv_artifact",
+    "write_figure_artifact",
     "write_json_artifact",
 ]

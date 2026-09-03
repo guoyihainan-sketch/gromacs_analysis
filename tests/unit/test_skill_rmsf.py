@@ -74,8 +74,10 @@ def test_demo_run_produces_one_per_residue_artifact_written_under_run_dir(
 ) -> None:
     result = RmsfSkill().run(ctx, RmsfParams(demo=True))
 
-    assert len(result.artifacts) == 1
-    artifact = result.artifacts[0]
+    assert len(result.artifacts) == 3
+    kinds = {artifact.kind for artifact in result.artifacts}
+    assert kinds == {"per_residue", "table", "plot"}
+    artifact = next(a for a in result.artifacts if a.kind == "per_residue")
     assert artifact.kind == "per_residue"
     assert artifact.producer == "rmsf"
     assert artifact.units == "nm"

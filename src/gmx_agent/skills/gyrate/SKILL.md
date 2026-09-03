@@ -2,7 +2,7 @@
 name: gyrate
 summary: Radius of gyration with principal-axis components over time
 requires: []
-produces: [timeseries]
+produces: [timeseries, table, plot]
 validation: integration-tested
 ---
 

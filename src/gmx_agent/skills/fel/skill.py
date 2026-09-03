@@ -16,8 +16,15 @@ import numpy as np
 from pydantic import BaseModel, Field
 from scipy import ndimage  # type: ignore[import-untyped]
 
-from gmx_agent.core.artifact import InputFile, describe_input_file, write_json_artifact
+from gmx_agent.core.artifact import (
+    InputFile,
+    describe_input_file,
+    write_csv_artifact,
+    write_figure_artifact,
+    write_json_artifact,
+)
 from gmx_agent.core.errors import InternalError, UserInputError
+from gmx_agent.core.plotting import plot_fel_contour
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.skills.registry import register
 
@@ -132,7 +139,7 @@ class FelSkill(Skill[FelParams]):
     name = "fel"
     description = "Free-energy landscape from PCA projections with basin detection on a 2D grid."
     requires = ("pca",)
-    produces = ("free_energy_grid",)
+    produces = ("free_energy_grid", "table", "plot")
     Params = FelParams
     # Pure-numpy histogram/Boltzmann relation over the whole PC1/PC2
     # projection at once -- there is no per-frame work to split across
@@ -192,6 +199,36 @@ class FelSkill(Skill[FelParams]):
             },
         )
         ctx.artifacts.add(grid_artifact)
+        table_rows: list[list[Any]] = []
+        pc1_centers = 0.5 * (pc1_edges[:-1] + pc1_edges[1:])
+        pc2_centers = 0.5 * (pc2_edges[:-1] + pc2_edges[1:])
+        for row_index, pc2_center in enumerate(pc2_centers):
+            for col_index, pc1_center in enumerate(pc1_centers):
+                energy_value = energy_kj_mol[row_index, col_index]
+                if np.isnan(energy_value):
+                    continue
+                table_rows.append([float(pc1_center), float(pc2_center), float(energy_value)])
+        table_artifact = write_csv_artifact(
+            ctx.run_dir,
+            kind="table",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "free_energy_grid.csv",
+            header=["pc1_nm", "pc2_nm", "free_energy_kj_mol"],
+            rows=table_rows,
+            units="kJ/mol",
+            meta={"bins": params.bins, "temperature_k": params.temperature_k},
+        )
+        plot_artifact = write_figure_artifact(
+            ctx.run_dir,
+            kind="plot",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "free_energy_landscape.png",
+            figure=plot_fel_contour(pc1_edges, pc2_edges, energy_kj_mol),
+            units="kJ/mol",
+            meta={"bins": params.bins, "n_basins": n_basins},
+        )
+        ctx.artifacts.add(table_artifact)
+        ctx.artifacts.add(plot_artifact)
 
         input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
         min_energy = float(np.nanmin(energy_kj_mol))
@@ -209,6 +246,6 @@ class FelSkill(Skill[FelParams]):
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,
-            artifacts=[grid_artifact],
+            artifacts=[grid_artifact, table_artifact, plot_artifact],
             input_files=input_files,
         )

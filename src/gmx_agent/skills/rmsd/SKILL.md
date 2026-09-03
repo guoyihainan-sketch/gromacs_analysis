@@ -2,7 +2,7 @@
 name: rmsd
 summary: Root-mean-square deviation of a trajectory against its first frame
 requires: []
-produces: [timeseries]
+produces: [timeseries, table, plot]
 validation: integration-tested
 ---
 

@@ -280,6 +280,7 @@ name = "gmx-agent"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "matplotlib" },
     { name = "mdanalysis" },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
@@ -304,6 +305,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "matplotlib", specifier = ">=3.8" },
     { name = "mdanalysis", specifier = ">=2.10.0" },
     { name = "pydantic-settings", specifier = ">=2.15.0" },
     { name = "pyyaml", specifier = ">=6.0" },

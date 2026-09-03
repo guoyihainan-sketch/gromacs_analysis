@@ -124,7 +124,7 @@ def test_load_manifest_for_skill_finds_the_real_rmsd_manifest() -> None:
     manifest = load_manifest_for_skill(RmsdSkill)
 
     assert manifest.name == "rmsd"
-    assert manifest.produces == ["timeseries"]
+    assert manifest.produces == ["timeseries", "table", "plot"]
 
 
 def test_load_manifest_for_skill_module_without_package_raises_internal_error() -> None:

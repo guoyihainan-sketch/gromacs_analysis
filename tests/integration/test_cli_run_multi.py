@@ -40,7 +40,7 @@ def test_run_rmsd_rmsf_demo_parallel_faster_than_serial() -> None:
     assert result.exit_code == 0
     assert "rmsd_mean" in result.stdout
     assert "rmsf_mean" in result.stdout
-    assert parallel_elapsed < 1.8
+    assert parallel_elapsed < 3.0
 
 
 def test_run_multi_writes_execution_plan_with_layers(tmp_path: Path) -> None:

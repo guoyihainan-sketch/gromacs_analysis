@@ -15,9 +15,16 @@ from typing import ClassVar
 from pydantic import BaseModel, Field
 
 from gmx_agent.backends.base import HbondPairRanking
-from gmx_agent.core.artifact import InputFile, describe_input_file, write_json_artifact
+from gmx_agent.core.artifact import (
+    InputFile,
+    describe_input_file,
+    write_csv_artifact,
+    write_figure_artifact,
+    write_json_artifact,
+)
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.plotting import plot_hbond_timeseries
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.skills.registry import register
 
@@ -120,7 +127,7 @@ class HbondSkill(Skill[HbondParams]):
     # Per-frame counts reuse the timeseries kind (same shape as rmsd). Pair
     # rankings are a separate tabular kind because downstream DAG steps may
     # consume one without the other.
-    produces = ("timeseries", "pair_rankings")
+    produces = ("timeseries", "pair_rankings", "table", "plot")
     Params = HbondParams
     required_capabilities = frozenset({Capability.HBOND})
     # MDAnalysis HydrogenBondAnalysis evaluates bonds frame-by-frame; ticket
@@ -189,6 +196,25 @@ class HbondSkill(Skill[HbondParams]):
         )
         ctx.artifacts.add(timeseries_artifact)
         ctx.artifacts.add(pair_rankings_artifact)
+        table_artifact = write_csv_artifact(
+            ctx.run_dir,
+            kind="table",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "hbond_timeseries.csv",
+            header=["frame_index", "hbond_count"],
+            rows=[[index, count] for index, count in enumerate(hbond_count)],
+            meta={"n_frames": n_frames},
+        )
+        plot_artifact = write_figure_artifact(
+            ctx.run_dir,
+            kind="plot",
+            producer=self.name,
+            relative_path=Path("artifacts") / self.name / "hbond_timeseries.png",
+            figure=plot_hbond_timeseries(hbond_count),
+            meta={"n_frames": n_frames},
+        )
+        ctx.artifacts.add(table_artifact)
+        ctx.artifacts.add(plot_artifact)
 
         input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
 
@@ -209,6 +235,6 @@ class HbondSkill(Skill[HbondParams]):
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,
-            artifacts=[timeseries_artifact, pair_rankings_artifact],
+            artifacts=[timeseries_artifact, pair_rankings_artifact, table_artifact, plot_artifact],
             input_files=input_files,
         )

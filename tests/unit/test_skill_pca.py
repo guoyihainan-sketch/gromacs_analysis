@@ -60,9 +60,9 @@ def test_demo_run_reports_variance_fractions_and_cumulated_variance(ctx: SkillCo
 def test_demo_run_produces_variance_and_projection_artifacts(ctx: SkillContext) -> None:
     result = PcaSkill().run(ctx, PcaParams(demo=True, n_components=5))
 
-    assert len(result.artifacts) == 2
+    assert len(result.artifacts) == 4
     kinds = {artifact.kind for artifact in result.artifacts}
-    assert kinds == {"pca_variance", "pca_projection"}
+    assert kinds == {"pca_variance", "pca_projection", "table", "plot"}
 
     variance = next(artifact for artifact in result.artifacts if artifact.kind == "pca_variance")
     projection = next(
