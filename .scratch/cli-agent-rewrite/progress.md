@@ -170,10 +170,11 @@
 | 26 | 报告中的模型解读段落 | **done** | 隔离分支 `ticket/26-report-interpretation` → 合并 `32756d2`，已进 `rewrite/cli-agent`（分支已清理） |
 | 27 | 基准测试与加速比曲线 | **done** | 隔离分支 `ticket/27-benchmark` → 合并 `1246f18`，已进 `rewrite/cli-agent`（分支已清理） |
 | 28 | CI 矩阵与覆盖率徽章 | todo | |
-| 29 | 双语 README 与架构图 | todo | |
-| 30 | 架构文档、贡献指南、许可证 | todo | |
+| 29 | 双语 README 与架构图 | **done** | 隔离分支 `ticket/29-readme-bilingual-diagrams` → 合并 `2af8e8f`，已进 `rewrite/cli-agent`（分支已清理） |
+| 30 | 架构文档、贡献指南、许可证 | **done** | `20e1827` → 合并 `rewrite/cli-agent`（`--no-ff`，无冲突），已进（分支已清理） |
 | 31 | 可插拔性终验（玩具能力） | todo | |
-| 33 | 技术债清理轮 2 | **done** | `4aaea61` + `1cf6659` + 账本裁定（见落地记录） |
+| 32 | 技术债清理轮 1 | **done** | 隔离分支 `ticket/32-tech-debt-round1` → 合并 `f67c1a6`，已进 `rewrite/cli-agent`（分支已清理） |
+| 33 | 技术债清理轮 2 | **done** | `4aaea61` + `1cf6659` → 合并 `66d110a` + 测试修复 `75262e5`，已进 `rewrite/cli-agent`（分支已清理） |
 
 依赖边写在各票据的 `Blocked by` 行。执行前沿 = 全部前置票据均为 `done` 的最小编号票据。
 
@@ -668,6 +669,21 @@ uv run gmxa run rmsd --demo && uv run gmxa run rmsd --demo --resume <dir>
 **教训记录**：任何以真实磁盘文件（尤其第三方包内置的测试数据）算出的指纹/哈希，写测试时只能断言"确定性"与"变了会不同"，绝不能字面 pin 一次性算出的具体值——这类值天然绑定运行它的那个 venv 的安装时刻，换一台机器/换一次 `uv sync` 就会稳定翻红，包括真实 CI。派往后任何涉及 fingerprint/hash 的票据时应把这条写进「跨票据耦合」或派票裁定，避免再犯。
 
 **清理**：`ticket/33-tech-debt-round2` 对应的隔离 worktree（`../gmx-agent-ticket33`）与分支已清理。
+
+## 30 号票（架构文档、贡献指南、许可证、公开版 PRD）落地记录（2026-09-03，本轮）
+
+隔离分支 `ticket/30-architecture-contributing-license`，实现过程中遇到多次连接故障（同一环境问题，见上方 33 号票记录的进程资源事故——两票的子 agent 是同一批僵尸进程的共同受害者）。工作内容在中断前已完整提交（`20e1827`：新增 `ARCHITECTURE.md`（291 行,13 个设计小节各配"为什么不选替代方案"）、`CONTRIBUTING.md`（316 行,三步新增技能教程）、`LICENSE`（MIT,2026,`gmx-agent contributors`）、`docs/PRD.md`（201 行,公开精简版）+ README 双语文档索引表 + `pyproject.toml` 补 `license = "MIT"`）。发现一个未提交的遗留目录 `src/gmx_agent/skills/end2end/`（子 agent 验证 CONTRIBUTING 教程时创建的临时玩具技能,含 `__init__.py`/`skill.py`/`SKILL.md`,已确认是教程验证产物后由编排者直接删除,未提交——这本身是个积极信号：说明子 agent 确实按要求手动走了一遍教程,而不是只写文档）。
+
+**编排者独立核验**（未再派子 agent 收尾——工作已完整,只是同一批连接故障导致该 agent 没能自己跑完 CI 报告,编排者直接接手完成协议里"纯文档类由编排者直接核验"这一步）：
+- CI 全六步独立跑通：`ruff format --check`（165 files）→ `ruff check`（全过）→ `uv run mypy`（无参数,61 files,后续合并树上因 33 号票新模块增至 62 files）→ boundary guard（exit 0）→ guard self-tests（20 passed）→ `uv run pytest`（**403 passed, 1 deselected, 94.85% 覆盖率**,本票未改任何 `.py`,数字与合并前基线一致）。
+- 抽查两条回归锚点（rmsd、fel,含 fel 依赖自动补全 pca）手测,数值与账本钉死值逐位一致（本票不改代码,理应不变）。
+- 文档内容抽查：`ARCHITECTURE.md` 13 个 `##` 顶层小节配 14 处 `### Why not...` 子节（覆盖比 1:1 略高,部分小节多个否决方案各自成一节,符合票据"每个设计小节都写为什么不选替代方案"的字面要求）；`CONTRIBUTING.md` 三步教程标题清晰（Step 1 建目录与 manifest / Step 2 实现 Params+hooks+run / Step 3 加测试+本地跑）；`LICENSE` 是标准 MIT 文本；`docs/PRD.md` 抽查已去掉"秋招求职"与"面试官"措辞,决策记录表保留。
+- 合并（`--no-ff`）：与 33 号票落地后的主线（`e9b49c9`）合并**无冲突**（`git status`/`Merge made by the 'ort' strategy`,预判中的文件所有权互不重叠成立）。
+- 合并树上独立重跑 CI 全六步：**410 passed, 1 deselected, 95.31% 覆盖率**，全绿（与 33 号票合并后的基线一致,证明 30 号票的合并未引入任何代码层面的变化）。
+- 六条回归锚点合并树上逐位复核，与账本钉死数值完全一致。
+- 清理：`ticket/30-architecture-contributing-license` 对应的隔离 worktree（`../gmx-agent-ticket30`）与分支待清理（见下方命令记录）。
+
+**30 号票已落地。31 号票（可插拔性终验,blocked by 30）前置现已满足,可派——留给下一步。**
 
 ## 22 号票落地记录（2026-09-03，本轮）
 

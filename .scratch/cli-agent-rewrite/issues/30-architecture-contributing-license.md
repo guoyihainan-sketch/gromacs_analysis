@@ -8,7 +8,7 @@
 
 **Blocked by:** 29
 
-**Status:** ready-for-agent
+**Status:** done
 
 **PRD:** FR-DOC-2/4/6/8、目标 G6
 
