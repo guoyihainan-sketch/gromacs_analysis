@@ -48,13 +48,38 @@ def test_demo_run_reports_variance_fractions_and_cumulated_variance(ctx: SkillCo
         float(result.metrics[f"pc{index}_cumulated_variance"].value) for index in range(1, 6)
     ]
 
-    assert sum(fractions) <= 1.0 + 1e-9
+    assert sum(fractions) == pytest.approx(cumulative[-1], abs=1e-9)
     assert fractions == sorted(fractions, reverse=True)
     assert cumulative == sorted(cumulative)
     assert cumulative[-1] <= 1.0 + 1e-9
 
-    assert fractions[0] == pytest.approx(0.915305, abs=1e-4)
+    # `variance_fraction` must be the true, full-spectrum contribution of
+    # each component (matching cumulated_variance's own normalization), not
+    # renormalized to sum to 1 over just the retained `n_components`. PC1
+    # has no earlier component, so its fraction equals its own cumulative
+    # value exactly.
+    assert fractions[0] == pytest.approx(0.892400, abs=1e-4)
     assert cumulative[0] == pytest.approx(0.892400, abs=1e-4)
+
+
+def test_variance_fraction_is_independent_of_n_components(ctx: SkillContext) -> None:
+    """Regression guard for the bug where `variance_fraction` was normalized
+    to the sum over the *retained* components: shrinking `n_components`
+    changed `pc1_variance_fraction` (up to reporting 100% at n_components=1)
+    even though PC1's real contribution to the full-spectrum variance can't
+    change. `cumulated_variance` is MDAnalysis's own full-spectrum figure and
+    was never affected by this bug, so it is the independent source of truth
+    here.
+    """
+    result_few = PcaSkill().run(ctx, PcaParams(demo=True, n_components=1))
+    result_many = PcaSkill().run(ctx, PcaParams(demo=True, n_components=5))
+
+    assert result_few.metrics["pc1_variance_fraction"].value == pytest.approx(
+        result_many.metrics["pc1_variance_fraction"].value, abs=1e-9
+    )
+    assert result_few.metrics["pc1_variance_fraction"].value == pytest.approx(
+        result_few.metrics["pc1_cumulated_variance"].value, abs=1e-9
+    )
 
 
 def test_demo_run_produces_variance_and_projection_artifacts(ctx: SkillContext) -> None:

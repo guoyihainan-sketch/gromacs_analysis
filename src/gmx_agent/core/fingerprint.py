@@ -53,14 +53,25 @@ def fingerprint_payload(
     skill_version: str,
     backend_name: str,
     hash_mode: str = HASH_MODE_IDENTITY,
+    upstream_fingerprints: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "backend": backend_name,
         "hash_mode": hash_mode,
         "inputs": [_serialize_input(f, hash_mode) for f in input_files],
         "params": _dump_params(params),
         "skill_version": skill_version,
     }
+    # Only present when non-empty, so a step with no `requires` (the common
+    # case) keeps its pre-existing fingerprint/cache-key shape. A step that
+    # does depend on others (see `Skill.requires`) must fold each upstream
+    # step's own fingerprint in here -- otherwise its cache key never
+    # changes when the upstream *output* changes without its own
+    # inputs/params changing, and `--resume` serves stale downstream
+    # results computed from an old upstream run (the `fel`/`pca` bug).
+    if upstream_fingerprints:
+        payload["upstream_fingerprints"] = dict(sorted(upstream_fingerprints.items()))
+    return payload
 
 
 def compute_step_fingerprint(
@@ -70,6 +81,7 @@ def compute_step_fingerprint(
     skill_version: str,
     backend_name: str,
     hash_mode: str = HASH_MODE_IDENTITY,
+    upstream_fingerprints: Mapping[str, str] | None = None,
 ) -> str:
     payload = fingerprint_payload(
         input_files=input_files,
@@ -77,6 +89,7 @@ def compute_step_fingerprint(
         skill_version=skill_version,
         backend_name=backend_name,
         hash_mode=hash_mode,
+        upstream_fingerprints=upstream_fingerprints,
     )
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()

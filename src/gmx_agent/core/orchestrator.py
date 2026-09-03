@@ -6,7 +6,7 @@ import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,11 @@ class WorkerPayload:
     strict_hash: bool
     upstream_artifacts: tuple[Artifact, ...] = ()
     frame_parallel: bool = False
+    # Fingerprints of every step already placed in this run so far, keyed
+    # by skill name (not pre-filtered to this skill's own `requires`; the
+    # worker does that filtering itself -- mirrors `upstream_artifacts`
+    # above, which is likewise the whole accumulated set, not per-skill).
+    upstream_fingerprints: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -102,12 +107,18 @@ def _run_skill_worker(payload: WorkerPayload) -> StepExecution:
     skill = skill_cls()
     input_files = tuple(skill.describe_inputs(params, strict_hash=payload.strict_hash))
     hash_mode = HASH_MODE_CONTENT if payload.strict_hash else HASH_MODE_IDENTITY
+    upstream_fingerprints = {
+        dep: payload.upstream_fingerprints[dep]
+        for dep in skill_cls.requires
+        if dep in payload.upstream_fingerprints
+    }
     fingerprint = compute_step_fingerprint(
         input_files=list(input_files),
         params=params,
         skill_version=skill_cls.version,
         backend_name=backend.name,
         hash_mode=hash_mode,
+        upstream_fingerprints=upstream_fingerprints,
     )
     try:
         pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
@@ -149,6 +160,7 @@ def execute_plan_layer(
     frame_parallel: bool = False,
     executor_factory: ExecutorFactory | None = None,
     upstream_artifacts: Sequence[Artifact] = (),
+    upstream_fingerprints: Mapping[str, str] | None = None,
 ) -> list[StepExecution]:
     if not layer:
         return []
@@ -164,6 +176,7 @@ def execute_plan_layer(
             strict_hash=strict_hash,
             upstream_artifacts=tuple(upstream_artifacts),
             frame_parallel=frame_parallel,
+            upstream_fingerprints=dict(upstream_fingerprints or {}),
         )
         for name in layer
     ]
@@ -180,6 +193,7 @@ def run_skill_in_process(
     skill_ctx: SkillContext,
     strict_hash: bool,
     frame_parallel: bool = False,
+    upstream_fingerprints: Mapping[str, str] | None = None,
 ) -> StepExecution:
     """In-process single-skill execution (no process pool)."""
     effective_ctx = SkillContext(
@@ -195,12 +209,18 @@ def run_skill_in_process(
     skill = skill_cls()
     input_files = tuple(skill.describe_inputs(params, strict_hash=strict_hash))
     hash_mode = HASH_MODE_CONTENT if strict_hash else HASH_MODE_IDENTITY
+    dep_fingerprints = {
+        dep: upstream_fingerprints[dep]
+        for dep in skill_cls.requires
+        if upstream_fingerprints and dep in upstream_fingerprints
+    }
     fingerprint = compute_step_fingerprint(
         input_files=list(input_files),
         params=params,
         skill_version=skill_cls.version,
         backend_name=effective_ctx.backend.name,
         hash_mode=hash_mode,
+        upstream_fingerprints=dep_fingerprints,
     )
     try:
         pbc_warnings = _pbc_warnings_before_run(skill, params, effective_ctx)

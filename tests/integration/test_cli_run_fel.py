@@ -69,6 +69,36 @@ def test_run_fel_demo_runs_pca_only_once(tmp_path: Path) -> None:
     assert call_count == 1
 
 
+def test_resume_reruns_fel_when_only_upstream_pca_params_change(tmp_path: Path) -> None:
+    """fel's own params/inputs are unchanged across the two runs; only pca's
+    `n_components` (which fel does not have and does not forward) changes.
+    pca must recompute (its own params changed) and fel, which consumes
+    pca's output artifact, must NOT be served from cache -- the step
+    fingerprint has to fold pca's fingerprint into fel's, or fel gets a
+    false cache hit on stale data (the batch-review fel/pca bug).
+    """
+    first = runner.invoke(app, ["run", "pca", "fel", "--demo"])
+    assert first.exit_code == 0, first.output
+    run_dir = _single_run_directory(tmp_path / "runs")
+    first_trace = json.loads((run_dir / "trace.json").read_text())
+    fel_fp_first = next(s["fingerprint"] for s in first_trace["steps"] if s["skill"] == "fel")
+
+    second = runner.invoke(
+        app,
+        ["run", "pca", "fel", "--demo", "--n-components", "3", "--resume", str(run_dir)],
+    )
+    assert second.exit_code == 0, second.output
+
+    second_trace = json.loads((run_dir / "trace.json").read_text())
+    pca_step = next(s for s in second_trace["steps"] if s["skill"] == "pca")
+    fel_step = next(s for s in second_trace["steps"] if s["skill"] == "fel")
+
+    assert pca_step["cache_hit"] is False
+    assert fel_step["cache_hit"] is False
+    assert fel_step["status"] == "ok"
+    assert fel_step["fingerprint"] != fel_fp_first
+
+
 def test_run_rmsd_rmsf_demo_still_independent(tmp_path: Path) -> None:
     result = runner.invoke(app, ["run", "rmsd", "rmsf", "--demo"])
     assert result.exit_code == 0

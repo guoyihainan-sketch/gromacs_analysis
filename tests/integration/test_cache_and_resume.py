@@ -184,6 +184,49 @@ def test_strict_hash_fingerprint_differs_from_default_and_does_not_reuse(
     assert calls == [1, 1]
 
 
+def test_resume_rmsf_text_metric_survives_round_trip_without_crashing(tmp_path: Path) -> None:
+    """FR-ART-3 cache-hit path for a skill with a TEXT metric (`flexible_regions`,
+    prose, not a number): `_metric_value` used to `float()` every stored metric
+    unconditionally and crash rebuilding this one on `--resume`.
+    """
+    first = runner.invoke(app, ["run", "rmsf", "--demo"])
+    assert first.exit_code == 0, first.output
+    run_dir = _single_run_directory(tmp_path / "runs")
+    first_flexible_regions = [
+        line for line in first.stdout.splitlines() if "flexible_regions" in line
+    ][0]
+
+    second = runner.invoke(app, ["run", "rmsf", "--demo", "--resume", str(run_dir)])
+    assert second.exit_code == 0, second.output
+    assert "Traceback" not in second.output
+    assert "cache hit" in second.stdout
+    second_flexible_regions = [
+        line for line in second.stdout.splitlines() if "flexible_regions" in line
+    ][0]
+    assert second_flexible_regions == first_flexible_regions
+
+    second_trace = json.loads((run_dir / "trace.json").read_text())
+    assert second_trace["steps"][0]["cache_hit"] is True
+
+
+def test_resume_hbond_text_metric_survives_round_trip_without_crashing(tmp_path: Path) -> None:
+    """Same seam as above for hbond's `top_pairs` TEXT metric."""
+    first = runner.invoke(app, ["run", "hbond", "--demo"])
+    assert first.exit_code == 0, first.output
+    run_dir = _single_run_directory(tmp_path / "runs")
+    first_top_pairs = [line for line in first.stdout.splitlines() if "top_pairs" in line][0]
+
+    second = runner.invoke(app, ["run", "hbond", "--demo", "--resume", str(run_dir)])
+    assert second.exit_code == 0, second.output
+    assert "Traceback" not in second.output
+    assert "cache hit" in second.stdout
+    second_top_pairs = [line for line in second.stdout.splitlines() if "top_pairs" in line][0]
+    assert second_top_pairs == first_top_pairs
+
+    second_trace = json.loads((run_dir / "trace.json").read_text())
+    assert second_trace["steps"][0]["cache_hit"] is True
+
+
 def test_resume_missing_directory_does_not_create_a_run_dir(tmp_path: Path) -> None:
     missing = tmp_path / "no-such-run"
     result = runner.invoke(app, ["run", "rmsd", "--demo", "--resume", str(missing)])

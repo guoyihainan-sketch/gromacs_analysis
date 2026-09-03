@@ -31,12 +31,14 @@ def probe_ollama_available(
 ) -> bool:
     """Return whether the configured Ollama tags endpoint responds successfully.
 
-    Never raises: connection failures, timeouts, and non-2xx responses all
-    mean "not available" for optional-feature guidance, not an error.
+    Never raises: connection failures, timeouts, non-2xx responses, and a
+    malformed `llm_base_url` (which makes `urlopen` raise a bare
+    `ValueError`, not a `URLError`) all mean "not available" for
+    optional-feature guidance, not an error.
     """
     try:
         status, _body = http_get(_tags_url(settings), settings.llm_probe_timeout_s)
-    except (HTTPError, URLError, TimeoutError, OSError):
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
         return False
     return 200 <= status < 300
 
