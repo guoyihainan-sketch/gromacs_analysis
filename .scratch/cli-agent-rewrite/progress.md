@@ -160,7 +160,7 @@
 | 16 | 帧级并行与支持矩阵守护 | **done** | 隔离分支 `ticket/16-frame-parallel-support-matrix` → 合并 `e1e0220` + 缺口修复 `176db0b`，已进 `rewrite/cli-agent`（分支已清理） |
 | 17 | 真实数据与双后端一致性 | **blocked** | 等外部数据，见下 |
 | 18 | 图表与三件产物 | **done** | 隔离分支 `ticket/18-plots-and-artifacts` → 合并 `3daba56`，已进 `rewrite/cli-agent`（分支已清理） |
-| 19 | 汇总报告 | todo | |
+| 19 | 汇总报告 | **done** | 隔离分支 `ticket/19-summary-report` → 合并 `0031771`，已进 `rewrite/cli-agent`（分支已清理） |
 | 20 | 终端富文本与中英切换 | **done** | 隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061` → 合并 `71b6fe5`，已进 `rewrite/cli-agent`（分支已清理） |
 | 21 | 模型可选性与服务探测 | **landed, 待批量复核** | 隔离分支 `f943ad3`（基于 07 的 `8c6e8a0`）+ 合并 `e88cb5c` |
 | 22 | 计划文件通道与 dry-run | **done** | 隔离分支 `ticket/22-plan-file-dry-run` → 合并 `0a93794`，已进 `rewrite/cli-agent`（分支已清理） |
@@ -377,6 +377,26 @@
 - 重试状态机：**最多重试 3 次（含初始调用共 4 次）**，checklist 要求单测精确断言调用次数 `== 4`；降级方案（"列候选"或"仅执行显式指定的技能"）留给 agent 选一个并说明理由；重试元数据落盘位置（`plan.json` 还是 `trace.json`）留给 agent 判断并说明理由。
 - 复用 22 号票已落地的 `UserPlan`/`UserPlanStep`/`cli/plan.py` 树形+Mermaid 渲染与执行分流，自然语言模式只是"另一种产出 `UserPlan` 实例的方式"，不重写下游渲染/执行逻辑。
 - 不碰 `core/dag.py`/`core/orchestrator.py`/六个技能文件/`core/artifact.py`/`cli/run.py` 的调度实现本身。
+
+## 19 号票落地记录（2026-09-03，本轮）
+
+隔离分支 `ticket/19-summary-report`（commit `880f8ba`）→ 合并 `rewrite/cli-agent`（`0031771`，`--no-ff`，**无冲突**，改动面（`cli/run.py`+`core/run_directory.py`+两个测试文件）与仍在跑的 23 号票（`llm/`、`cli/plan.py`、`core/plan.py`）不重叠）。19 号票不在「执行协议」高风险清单里，按中等风险票处理——编排者独立读 diff + 独立复核，未派两轴复核。
+
+编排者独立核验（非采信自报）：
+- 合并前隔离 worktree 里独立重跑 CI 全六步：136 files formatted、ruff check 全过、mypy 53 files 通过、boundary guard exit 0、`pytest` **293 passed, 1 deselected, 94.11% 覆盖率**——与 agent 自报一致。
+- 合并后合并树上独立重跑一遍：同样 293 passed，94.11%，全绿。
+- 六条既有回归锚点（rmsd/rmsf/gyrate/hbond/pca/fel `--demo`）合并树上逐位复核，与账本钉死数值完全一致。
+- 手测 `report.md` 实际内容（`rmsd --demo` 的真实产物）：四节（Metrics/Plots/Execution metadata/Warnings）齐全，Metrics 表数值与终端输出的回归锚点逐位一致，Plots 内联相对路径 `artifacts/rmsd/rmsd_timeseries.png`，Execution metadata 含 trace_id/backend/duration/cache hit，Warnings 空时正确显示占位提示。
+- 手测「整目录搬移」验收项：`cp -r` 整个 run 目录到 `/tmp` 后，`artifacts/` 子目录与 `report.md` 引用的相对路径关系保持不变（未验证图片渲染本身，只验证路径结构完整，符合"报告可整目录搬移后仍正常显示"的字面要求）。
+
+**落地的磁盘/接口契约**：
+- `core/run_directory.py::write_report(run_dir, *, trace_id, steps: Sequence[TraceStep], resumed_from=None) -> Path`，替换 `write_report_placeholder()`，复用既有 `REPORT_FILENAME = "report.md"` 常量。
+- 报告固定四节：`## Metrics`（表，语义对齐 `Metric.render()`）、`## Plots`（仅内联 `kind=="plot"` 产物）、`## Execution metadata`（trace_id/可选 resumed_from/逐步骤 backend+duration+cache hit 表）、`## Warnings`（逐步骤 `SkillResult.warnings` 聚合，PBC/后端回退/并行降级告警统一走这个字段无需分类）。
+- 单一调用点在 `cli/run.py::run_from_targets`（成功与失败路径各一次，`TraceStep` 列表被两处共用，保证 `report.md` 与 `trace.json` 数值不可能不一致）；`cli/plan.py` 通过复用 `run_from_targets` 自动获得同一报告逻辑，未重复实现——**验证了 22 号票裁定的"`run_from_targets` 单一执行入口"设计在这里再次省了一份工**。
+- 未触碰：`core/dag.py`、`core/orchestrator.py`、六个技能文件、`core/artifact.py`——与派票裁定一致。
+- 清理：`ticket/19-summary-report` 对应的隔离 worktree（`../gmx-agent-ticket19`）与分支已清理。
+
+**18/19/22 均已落地。23 号票两轴复核发现验收项级缺口，修复轮仍在跑（见下方记录）——是当前唯一未合并的票据。**
 
 ## 23 号票两轴复核记录（2026-09-03，本轮）
 
