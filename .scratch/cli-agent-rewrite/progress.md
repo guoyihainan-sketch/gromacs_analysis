@@ -470,6 +470,7 @@
 | 无 MD 数据 | 全盘无轨迹文件。集成测试一律用 MDAnalysis 自带测试轨迹 |
 | 系统 Python 无 pip | 只有 uv 可用 |
 | 票据 markdown 含违规字样 | 票据正文里有 `shell=True`、绝对路径、Web 框架名（因为它们就是描述这些规则的规格）。任何文本扫描类守卫必须排除 `.scratch/`、`docs/`、`.local-docs/` 与守卫脚本自身。01 号票已在 ruff 上踩过同类坑 |
+| **`uv run mypy .` 会误报** | `pyproject.toml` 的 `[tool.mypy]` 写了 `files = ["src"]`，但命令行显式传路径参数会**覆盖**这个配置项——`uv run mypy .` 会扫到 `scripts/tests/fixtures/clean_abspath_lookalikes/good.py` 与 `scripts/tests/fixtures/clean/good.py` 两个同名模块（这两个 fixture 从 02 号票就存在，是 boundary_guard 自测数据，故意同名），报 `Duplicate module named "good"` 并使 mypy 直接失败。**正确调用是不带任何路径参数的 `uv run mypy`**（无参数才会读取 `files = ["src"]`），CI 脚本本身用的就是无参数调用，只有编排者手工核验时手滑加了 `.` 才会踩这个坑——本轮踩过一次，记录下来避免下次误判为真实型错误并去改代码。 |
 
 ## 17 号票的外部输入依赖
 
