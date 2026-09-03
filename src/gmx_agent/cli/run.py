@@ -100,7 +100,7 @@ class _RunOutcome:
     all_input_files: list[InputFile]
 
 
-def _validate_capabilities(skill_cls: type[Skill[Any]], backend: Backend) -> None:
+def validate_skill_capabilities(skill_cls: type[Skill[Any]], backend: Backend) -> None:
     missing = skill_cls.required_capabilities - backend.capabilities
     if missing:
         names = ", ".join(sorted(capability.value for capability in missing))
@@ -243,7 +243,11 @@ def _trace_step_from_execution(
     return _trace_step_from_result(execution.result, execution.fingerprint)
 
 
-def _plan_step_records(plan: ExecutionPlan) -> list[PlanStepRecord]:
+def plan_step_records(
+    plan: ExecutionPlan,
+    *,
+    rationales: dict[str, str] | None = None,
+) -> list[PlanStepRecord]:
     layer_index: dict[str, int] = {}
     for layer_num, layer in enumerate(plan.layers):
         for name in layer:
@@ -254,12 +258,13 @@ def _plan_step_records(plan: ExecutionPlan) -> list[PlanStepRecord]:
             requires=step.requires,
             auto_added=step.auto_added,
             layer=layer_index[step.skill],
+            rationale=(rationales or {}).get(step.skill),
         )
         for step in plan.steps
     ]
 
 
-def _build_params_for_skills(
+def build_params_for_skills(
     skill_names: list[str],
     kwargs: dict[str, Any],
 ) -> dict[str, BaseModel]:
@@ -501,7 +506,7 @@ def _summarize_and_exit(
         raise typer.Exit(code=1)
 
 
-def _run_targets(
+def run_from_targets(
     ctx: typer.Context,
     targets: list[str],
     *,
@@ -512,6 +517,8 @@ def _run_targets(
     frame_parallel: bool = False,
     use_process_pool: bool = False,
     executor_factory: Any | None = None,
+    thought: str | None = None,
+    rationales: dict[str, str] | None = None,
     **kwargs: Any,
 ) -> None:
     state: AppState = ctx.obj
@@ -523,10 +530,10 @@ def _run_targets(
 
     try:
         plan = build_execution_plan(targets, get_skill=get_skill)
-        params_by_skill = _build_params_for_skills([step.skill for step in plan.steps], kwargs)
+        params_by_skill = build_params_for_skills([step.skill for step in plan.steps], kwargs)
         backend = resolve_backend(state.settings.default_backend)
         for step in plan.steps:
-            _validate_capabilities(get_skill(step.skill), backend)
+            validate_skill_capabilities(get_skill(step.skill), backend)
 
         previous_trace: TraceRecord | None = None
         if resume is not None:
@@ -555,7 +562,8 @@ def _run_targets(
             trace_id=state.trace_id,
             targets=list(plan.targets),
             layers=[list(layer) for layer in plan.layers],
-            steps=_plan_step_records(plan),
+            steps=plan_step_records(plan, rationales=rationales),
+            thought=thought,
         )
 
         status_message = translate("run.status_running", locale, n=len(plan.steps))
@@ -748,7 +756,7 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         **kwargs: Any,
     ) -> None:
         _ = workers  # single-skill runs stay in-process; --workers applies to multi only
-        _run_targets(
+        run_from_targets(
             ctx,
             [skill_cls.name],
             verbose=verbose,
@@ -803,7 +811,7 @@ def _build_multi_run_command() -> Any:
         frame_parallel: bool = False,
         **kwargs: Any,
     ) -> None:
-        _run_targets(
+        run_from_targets(
             ctx,
             skills,
             verbose=verbose,
