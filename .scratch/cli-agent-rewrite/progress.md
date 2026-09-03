@@ -166,7 +166,7 @@
 | 22 | 计划文件通道与 dry-run | **done** | 隔离分支 `ticket/22-plan-file-dry-run` → 合并 `0a93794`，已进 `rewrite/cli-agent`（分支已清理） |
 | 23 | 自然语言规划与闭环自校正 | **done** | 隔离分支 `ticket/23-nl-planning-self-correction` → 修复轮 `9174418` → 合并 `9551af2`，已进 `rewrite/cli-agent`（分支已清理）。两轴复核发现验收项缺口后经修复轮补齐，见「23 号票落地记录」 |
 | 24 | 会话状态与对话 | todo | |
-| 25 | ReAct 实验模式 | todo | |
+| 25 | ReAct 实验模式 | **done** | 隔离分支 `ticket/25-react-mode` → 合并 `52a9c4c`，已进 `rewrite/cli-agent`（分支已清理） |
 | 26 | 报告中的模型解读段落 | todo | |
 | 27 | 基准测试与加速比曲线 | todo | |
 | 28 | CI 矩阵与覆盖率徽章 | todo | |
@@ -464,6 +464,18 @@
 **处置**：1-6 判定为「必须现在修」（1-4 是活跃的正确性 bug，5 是便宜的防御性修复，6 是违反已文档化规范），已派修复轮 `fix/batch-review-correctness-bugs`（独立 worktree，基于 `347e292`）。**明确要求不要在这轮碰**：DAG 调度双实现死代码（`core/orchestrator.py::execute_execution_plan` 不可达）、五技能间 45 行输入解析样板重复、指纹计算三处重复、不带 `--resume` 时的自动缓存扫描、CLI 配置层未接进 `gmxa run`、gyrate 串并一致性测试未走真实并行后端、PCA 绕过 backend capability 声明却仍上报 `backend_used`、08 号票并行加速验收断言的是硬编码常数而非真实对比、`cli/run.py` 728 行四职责——这些记为**待处理技术债**，理由是范围更大、且当前不产出错误结果（多是验收缺口/代码异味/测试质量问题），不适合塞进一轮紧急修复，且部分（比如样板重构）会与当前并行跑的 24/25/26/27 号票的改动面产生额外冲突风险。
 
 修复轮完成后需要：独立核验六项修复（尤其 PCA 新数值、指纹修复的验证方式）、重新核验回归锚点（**这轮修复会合法地改变 `pca --demo` 的 `pc1_variance_fraction` 等数值——这不是回归，是纠正 bug，编排者会更新账本回归锚点表**）、CI 全六步、合并、清理。技术债清单需要在后续找个自然的时间点（比如铺完 24-27 这层之后）开一张新票或专门的清理轮处理，不要无限期搭在"下次批量复核"名下不了了之。
+
+## 25 号票落地记录（2026-09-03，本轮）
+
+隔离分支 `ticket/25-react-mode`（commit `cb671a0`）→ 合并 `rewrite/cli-agent`（`52a9c4c`，`--no-ff`，**无冲突**，改动面（新文件 `core/react.py` + 两个测试文件 + `cli/plan.py` 追加 `--react`/`--max-steps` 两个可选 flag + README 追加）与文件所有权裁定完全一致，`git diff --stat` 核对无误）。
+
+编排者独立复核（非采信自报）：
+- 读 `core/react.py` 全文：循环边界正确（`range(1, max_steps+1)`，第 15 步耗尽后落到函数尾部的 `stopped_reason="step_limit"` 分支，不会多算一步或少算一步）；技能调用复用 `orchestrator.run_skill_in_process()`（含 PBC 预检/指纹/错误分类），未重新发明；单步失败/解析错误/未知技能/参数校验失败均归为 `rejected`/`failed` 状态并反馈进下一轮 prompt 而不是让整个循环崩溃，符合"循环自身即纠错机制"的设计说明；执行轨迹落盘为独立新文件 `react_trace.json`（不是塞进 `trace.json`），docstring 给出的理由（"每模型回合一条" vs "每 DAG 技能一条"两种形状不该硬塞一个 schema）站得住。
+- 读 `cli/plan.py` 的 diff：`--react`/`--from-file`/`--dry-run` 三者两两互斥校验齐全；不带 `--react` 时既有分支逐字节未改。
+- 隔离 worktree + 合并树各自独立重跑 CI 全六步：**335 passed, 1 deselected, 93.97% 覆盖率**，两次结果一致，全绿。
+- 六条既有回归锚点合并树上逐位复核，与账本钉死数值完全一致；顺带确认 `pca --demo` 的 `pc1_variance_fraction: 0.907135` 在本票范围内**未变**（这是待修的已知 bug，本票未触碰 pca，符合预期，等批量复核修复轮落地后会变）。
+- `gmxa plan --help` 确认 `--react`/`--max-steps` 两个新 flag 已注册且帮助文案完整。
+- 清理：`ticket/25-react-mode` 对应的隔离 worktree（`../gmx-agent-ticket25`）与分支已清理。
 
 ## 22 号票落地记录（2026-09-03，本轮）
 
