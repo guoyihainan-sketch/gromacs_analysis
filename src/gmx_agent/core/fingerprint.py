@@ -21,6 +21,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from gmx_agent.core.artifact import InputFile
+from gmx_agent.core.skill import Skill
 
 HASH_MODE_IDENTITY = "identity"
 HASH_MODE_CONTENT = "content"
@@ -95,9 +96,42 @@ def compute_step_fingerprint(
     return hashlib.sha256(encoded).hexdigest()
 
 
+def fingerprint_for_skill_step(
+    skill_cls: type[Skill[Any]],
+    params: BaseModel,
+    *,
+    backend_name: str,
+    strict_hash: bool = False,
+    upstream_fingerprints: Mapping[str, str] | None = None,
+) -> tuple[str, list[InputFile]]:
+    """Resolve inputs and compute the step fingerprint for one skill invocation."""
+    skill = skill_cls()
+    input_files = skill.describe_inputs(params, strict_hash=strict_hash)
+    hash_mode = HASH_MODE_CONTENT if strict_hash else HASH_MODE_IDENTITY
+    deps: dict[str, str] | None = None
+    if upstream_fingerprints:
+        filtered = {
+            dep: upstream_fingerprints[dep]
+            for dep in skill_cls.requires
+            if dep in upstream_fingerprints
+        }
+        if filtered:
+            deps = filtered
+    fingerprint = compute_step_fingerprint(
+        input_files=input_files,
+        params=params,
+        skill_version=skill_cls.version,
+        backend_name=backend_name,
+        hash_mode=hash_mode,
+        upstream_fingerprints=deps,
+    )
+    return fingerprint, input_files
+
+
 __all__ = [
     "HASH_MODE_CONTENT",
     "HASH_MODE_IDENTITY",
     "compute_step_fingerprint",
+    "fingerprint_for_skill_step",
     "fingerprint_payload",
 ]

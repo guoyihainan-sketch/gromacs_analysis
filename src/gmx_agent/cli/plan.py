@@ -20,7 +20,7 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import UserInputError
-from gmx_agent.core.fingerprint import HASH_MODE_IDENTITY, compute_step_fingerprint
+from gmx_agent.core.fingerprint import fingerprint_for_skill_step
 from gmx_agent.core.plan import (
     PlanGenerationResult,
     UserPlan,
@@ -69,14 +69,10 @@ def _build_preview_steps(
     for dag_step in execution_plan.steps:
         skill_cls = get_skill(dag_step.skill)
         params = params_by_skill[dag_step.skill]
-        skill = skill_cls()
-        input_files = skill.describe_inputs(params, strict_hash=False)
-        fingerprint = compute_step_fingerprint(
-            input_files=input_files,
-            params=params,
-            skill_version=skill_cls.version,
+        fingerprint, _ = fingerprint_for_skill_step(
+            skill_cls,
+            params,
             backend_name=backend_name,
-            hash_mode=HASH_MODE_IDENTITY,
         )
         preview.append(
             _PreviewStep(
