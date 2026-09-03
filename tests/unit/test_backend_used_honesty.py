@@ -27,6 +27,7 @@ CALLS_BACKEND_MATRIX: dict[str, bool] = {
     "gyrate": True,
     "pca": False,
     "fel": False,
+    "end2end": False,
 }
 
 
