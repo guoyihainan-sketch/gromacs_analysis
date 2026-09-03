@@ -134,6 +134,11 @@ class FelSkill(Skill[FelParams]):
     requires = ("pca",)
     produces = ("free_energy_grid",)
     Params = FelParams
+    # Pure-numpy histogram/Boltzmann relation over the whole PC1/PC2
+    # projection at once -- there is no per-frame work to split across
+    # workers, so this is serial-only, same as pca/rmsf (ticket 16's support
+    # matrix and guard test require every registered skill to declare this).
+    supports_frame_parallel = False
 
     def describe_inputs(self, params: FelParams, *, strict_hash: bool = False) -> list[InputFile]:
         topology, trajectory = _resolve_input_paths(params)
