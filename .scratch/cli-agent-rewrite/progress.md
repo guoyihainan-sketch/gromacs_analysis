@@ -378,6 +378,23 @@
 - 复用 22 号票已落地的 `UserPlan`/`UserPlanStep`/`cli/plan.py` 树形+Mermaid 渲染与执行分流，自然语言模式只是"另一种产出 `UserPlan` 实例的方式"，不重写下游渲染/执行逻辑。
 - 不碰 `core/dag.py`/`core/orchestrator.py`/六个技能文件/`core/artifact.py`/`cli/run.py` 的调度实现本身。
 
+## 23 号票两轴复核记录（2026-09-03，本轮）
+
+23 号票实现完成于隔离分支 `ticket/23-nl-planning-self-correction`（commit `7a859b3`，`best-of-n-runner`/`composer-2.5-fast`）。编排者独立核验 CI 全六步（其中 mypy 踩了上面「环境陷阱」新记的坑，改用无参数调用后）：276 passed，93.10% 覆盖率，全绿——与 agent 自报一致。
+
+因本票在「执行协议」里被列为高风险票，未直接采信编排者读 diff 的判断，而是按裁定派了两个独立的 `claude-opus-5-thinking-medium` 复核（Standards 一个、Spec 一个，并行、互不污染上下文）：
+
+- **Standards 轴**：无硬性违规（`AGENTS.md` 本身不含编码规范条款；`boundary_guard.py` 四条规则实测退出 0）。6 处判断性异味，其中最值得处理的两处：`cli/plan.py::_preview_user_plan()` 是死代码（无调用方，且与 `plan_command` 内联逻辑逐行重复）；`plan_from_file = plan_command` 别名的注释不实（称"供测试导入"，但无测试真的 import 它）。
+- **Spec 轴**：**发现一处验收项级别的真实缺口，不是判断性问题**——票据 23 明文要求「重试次数、每次的具体错误、最终是否降级全部写入执行轨迹元数据」，但实现里只有生成成功且真正执行时才落盘（`merge_plan_generation_metadata`），**降级路径（`generation.degraded`）完全不落盘任何东西，只 `typer.echo` 后直接 `return`**——这恰好是 spec 最强调的"能截图"场景，现状是"能截屏终端，不能从磁盘复现"。另外降级时退出码是 0（语义上是失败却报成功）；降级候选列表列的是全部注册技能而非与请求相关的子集（账本认可"列全部技能"这个裁定本身，但复核指出退出码问题独立成立）；结构化错误回喂降格成了字符串（可接受，但可以做得更好）。派票时的五条边界裁定核对后**全部遵守**（`llm/client.py` 仿 `probe.py` 可注入传输、token 预算用 chars/4、重试上限 4 次单测精确断言、复用 22 号票的 `UserPlan`/`cli/plan.py` 渲染分流、未触碰调度实现本身）。
+
+**判定：不直接合并。** Spec 轴发现的降级路径不落盘是验收项级别的缺口（不是可以事后用 issue 记录、留给下一票的技术债），已派修复轮子 agent（同一隔离 worktree、同一分支，续接 `7a859b3`）：
+1. 降级路径也要落盘生成元数据（具体落盘形式留给 agent 判断并说明理由）。
+2. 降级时退出码改为非零（当前 0，语义上是失败却报成功）。
+3. 删除两轴复核都独立指出的三处死代码：`_preview_user_plan()`、`plan_from_file` 别名、`write_plan()` 的 `generation` 死参数（或按 Spec 复核建议改为真正沿执行路径传递，两个方向都给了 agent 自行判断）。
+4. 次要：`settings: Any` 收紧为 `Settings`；自纠正循环的 correction 提示可选带上模型上一轮原始输出（agent 可判断是否跳过）。
+
+修复轮完成后需要**重新**核验 CI 全六步 + 六条回归锚点，再决定是否合并——不重新派两轴复核（修复范围明确、已两轴复核过一次，重复派需要判断是否有必要，倾向于编排者直接读修复 diff 是否覆盖了上面四点即可，不需要重新起两个 opus 复核）。
+
 ## 22 号票落地记录（2026-09-03，本轮）
 
 隔离分支 `ticket/22-plan-file-dry-run`（commit `e2c16d6`）→ 合并 `rewrite/cli-agent`（`0a93794`，`--no-ff`，**无冲突**——预判中与 18 号票的改动面确实不重叠）。编排者独立复核（非采信自报）：
