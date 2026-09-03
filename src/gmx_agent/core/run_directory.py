@@ -118,6 +118,7 @@ def write_plan(
     layers: Sequence[Sequence[str]],
     steps: Sequence[PlanStepRecord],
     thought: str | None = None,
+    generation: dict[str, object] | None = None,
 ) -> Path:
     payload: dict[str, object] = {
         "trace_id": trace_id,
@@ -136,9 +137,35 @@ def write_plan(
     }
     if thought is not None:
         payload["thought"] = thought
+    if generation is not None:
+        payload["generation"] = generation
     path = run_dir / PLAN_FILENAME
     path.write_text(json.dumps(payload, indent=2))
     return path
+
+
+def merge_plan_generation_metadata(run_dir: Path, generation: dict[str, object]) -> Path:
+    """Attach NL planning metadata to an existing ``plan.json`` without re-writing steps."""
+    path = run_dir / PLAN_FILENAME
+    payload = json.loads(path.read_text())
+    payload["generation"] = generation
+    path.write_text(json.dumps(payload, indent=2))
+    return path
+
+
+def find_run_directory_by_trace_id(run_root: Path, trace_id: str) -> Path | None:
+    if not run_root.is_dir():
+        return None
+    for candidate in sorted(run_root.iterdir(), reverse=True):
+        if not candidate.is_dir():
+            continue
+        plan_path = candidate / PLAN_FILENAME
+        if not plan_path.is_file():
+            continue
+        data = json.loads(plan_path.read_text())
+        if data.get("trace_id") == trace_id:
+            return candidate
+    return None
 
 
 @dataclass(frozen=True)
@@ -306,6 +333,8 @@ __all__ = [
     "TraceRecord",
     "TraceStep",
     "create_run_directory",
+    "find_run_directory_by_trace_id",
+    "merge_plan_generation_metadata",
     "read_manifest",
     "read_trace",
     "resolve_resume_directory",

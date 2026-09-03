@@ -1,4 +1,4 @@
-"""``gmxa plan --from-file`` command (ticket 22)."""
+"""``gmxa plan`` command: file channel (ticket 22) and NL channel (ticket 23)."""
 
 from __future__ import annotations
 
@@ -17,14 +17,23 @@ from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run import run_from_targets
 from gmx_agent.cli.state import AppState
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
+from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.fingerprint import HASH_MODE_IDENTITY, compute_step_fingerprint
 from gmx_agent.core.plan import (
+    PlanGenerationResult,
     UserPlan,
+    generate_user_plan_from_nl,
     load_user_plan,
     merged_run_kwargs,
     rationales_by_skill,
     validate_user_plan,
 )
+from gmx_agent.core.run_directory import (
+    find_run_directory_by_trace_id,
+    merge_plan_generation_metadata,
+)
+from gmx_agent.llm.availability import LLM_UNAVAILABLE_HINT, is_llm_available
+from gmx_agent.llm.client import generate
 from gmx_agent.skills.registry import get_skill
 
 
@@ -127,6 +136,16 @@ def _render_mermaid(preview_steps: list[_PreviewStep]) -> str:
     return "\n".join(lines)
 
 
+def _print_generation_trace(generation: PlanGenerationResult) -> None:
+    typer.echo("Plan generation trace:")
+    for index, error in enumerate(generation.attempt_errors, start=1):
+        typer.echo(f"  attempt {index}: validation failed — {error}")
+    if generation.degraded:
+        typer.echo(f"  degraded: {generation.degradation_message}")
+    else:
+        typer.echo(f"  succeeded on attempt {generation.attempt_count}")
+
+
 def _print_dry_run(user_plan: UserPlan, preview_steps: list[_PreviewStep]) -> None:
     tree_text = _render_tree(preview_steps, thought=user_plan.thought)
     typer.echo(tree_text.rstrip())
@@ -147,22 +166,102 @@ def _params_for_execution_plan(
     )
 
 
-def plan_from_file(
+def _validate_capabilities(skill_cls: type[Any], backend: Any) -> None:
+    from gmx_agent.cli.run import validate_skill_capabilities
+
+    validate_skill_capabilities(skill_cls, backend)
+
+
+def _preview_user_plan(
+    user_plan: UserPlan,
+    *,
+    backend_name: str,
+) -> list[_PreviewStep]:
+    targets = [step.skill for step in user_plan.steps]
+    execution_plan = build_execution_plan(targets, get_skill=get_skill)
+    params_by_skill = _params_for_execution_plan(user_plan, execution_plan)
+    for dag_step in execution_plan.steps:
+        _validate_capabilities(get_skill(dag_step.skill), resolve_backend(backend_name))
+    return _build_preview_steps(
+        user_plan,
+        execution_plan,
+        backend_name=backend_name,
+        params_by_skill=params_by_skill,
+    )
+
+
+def _execute_user_plan(
+    ctx: typer.Context, user_plan: UserPlan, *, generation: PlanGenerationResult
+) -> None:
+    state: AppState = ctx.obj
+    targets = [step.skill for step in user_plan.steps]
+    run_from_targets(
+        ctx,
+        targets,
+        thought=user_plan.thought,
+        rationales=rationales_by_skill(user_plan),
+        use_process_pool=len(targets) > 1,
+        **merged_run_kwargs(user_plan),
+    )
+    run_dir = find_run_directory_by_trace_id(state.settings.run_root, state.trace_id)
+    if run_dir is not None:
+        merge_plan_generation_metadata(run_dir, generation.to_plan_json_metadata())
+
+
+def _resolve_user_plan_from_nl(
+    request: str,
+    *,
+    settings: Any,
+) -> PlanGenerationResult:
+    if not is_llm_available(settings):
+        raise UserInputError(LLM_UNAVAILABLE_HINT)
+
+    def _generate(prompt: str) -> str:
+        return generate(prompt, settings=settings)
+
+    return generate_user_plan_from_nl(request, generate=_generate)
+
+
+def plan_command(
     ctx: typer.Context,
-    from_file: Annotated[Path, typer.Option("--from-file", help="Path to a YAML plan file.")],
+    request: Annotated[
+        str | None,
+        typer.Argument(help="Natural-language analysis request."),
+    ] = None,
+    from_file: Annotated[
+        Path | None,
+        typer.Option("--from-file", help="Path to a YAML plan file."),
+    ] = None,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", help="Print the expanded execution graph without running it."),
     ] = False,
 ) -> None:
-    """Load a YAML plan, expand dependencies, preview or execute."""
+    """Load or generate a plan, expand dependencies, preview or execute."""
     state: AppState = ctx.obj
     try:
-        user_plan = load_user_plan(from_file)
-        validate_user_plan(user_plan)
+        if from_file is not None and request is not None:
+            raise UserInputError(
+                "provide either --from-file or a natural language request, not both"
+            )
+        if from_file is None and request is None:
+            raise UserInputError("provide --from-file or a natural language request")
+
+        generation: PlanGenerationResult | None = None
+        if from_file is not None:
+            user_plan = load_user_plan(from_file)
+            validate_user_plan(user_plan)
+        else:
+            generation = _resolve_user_plan_from_nl(request or "", settings=state.settings)
+            _print_generation_trace(generation)
+            if generation.degraded or generation.plan is None:
+                typer.echo(generation.degradation_message or "plan generation failed")
+                return
+            user_plan = generation.plan
+
+        backend = resolve_backend(state.settings.default_backend)
         targets = [step.skill for step in user_plan.steps]
         execution_plan = build_execution_plan(targets, get_skill=get_skill)
-        backend = resolve_backend(state.settings.default_backend)
         params_by_skill = _params_for_execution_plan(user_plan, execution_plan)
         for dag_step in execution_plan.steps:
             _validate_capabilities(get_skill(dag_step.skill), backend)
@@ -177,6 +276,10 @@ def plan_from_file(
             _print_dry_run(user_plan, preview)
             return
 
+        if generation is not None:
+            _execute_user_plan(ctx, user_plan, generation=generation)
+            return
+
         run_from_targets(
             ctx,
             targets,
@@ -189,7 +292,5 @@ def plan_from_file(
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
 
 
-def _validate_capabilities(skill_cls: type[Any], backend: Any) -> None:
-    from gmx_agent.cli.run import validate_skill_capabilities
-
-    validate_skill_capabilities(skill_cls, backend)
+# Backward-compatible alias for tests importing the old entry point name.
+plan_from_file = plan_command
