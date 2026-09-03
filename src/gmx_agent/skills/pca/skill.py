@@ -149,6 +149,9 @@ class PcaSkill(Skill[PcaParams]):
             describe_input_file(trajectory, strict_hash=strict_hash),
         ]
 
+    def pbc_check_inputs(self, params: PcaParams) -> tuple[Path, Path]:
+        return _resolve_input_paths(params)
+
     def run(self, ctx: SkillContext, params: PcaParams) -> SkillResult:
         start = time.monotonic()
         topology, trajectory = _resolve_input_paths(params)

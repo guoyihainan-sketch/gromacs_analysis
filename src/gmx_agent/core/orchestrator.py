@@ -61,6 +61,23 @@ def default_worker_count(*, step_count: int, workers_override: int | None) -> in
     return max(1, min(cpu, step_count))
 
 
+def _pbc_warnings_before_run(skill: Skill[Any], params: BaseModel, ctx: SkillContext) -> list[str]:
+    """The single choke point for the PBC pre-check (see `Skill.pbc_check_inputs`).
+
+    Both execution paths below (`run_skill_in_process` and the process-pool
+    worker `_run_skill_worker`) call this immediately before `skill.run()`
+    rather than each skill calling `ctx.backend.check_pbc()` itself -- that
+    per-skill-call approach is exactly what let `rmsf`/`hbond`/`gyrate`/`pca`
+    each independently miss it. Do not add a per-skill call; add/override
+    `pbc_check_inputs()` on the skill instead.
+    """
+    check_inputs = skill.pbc_check_inputs(params)
+    if check_inputs is None:
+        return []
+    topology, trajectory = check_inputs
+    return ctx.backend.check_pbc(topology=topology, trajectory=trajectory)
+
+
 def _run_skill_worker(payload: WorkerPayload) -> StepExecution:
     set_trace_id(payload.trace_id)
     worker_trace_id = get_trace_id()
@@ -93,7 +110,9 @@ def _run_skill_worker(payload: WorkerPayload) -> StepExecution:
         hash_mode=hash_mode,
     )
     try:
+        pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
         result = skill.run(skill_ctx, params)
+        result.warnings = [*pbc_warnings, *result.warnings]
         if result.input_files:
             input_files = tuple(result.input_files)
         return StepExecution(
@@ -184,7 +203,9 @@ def run_skill_in_process(
         hash_mode=hash_mode,
     )
     try:
+        pbc_warnings = _pbc_warnings_before_run(skill, params, effective_ctx)
         result = skill.run(effective_ctx, params)
+        result.warnings = [*pbc_warnings, *result.warnings]
         if result.input_files:
             input_files = tuple(result.input_files)
         return StepExecution(

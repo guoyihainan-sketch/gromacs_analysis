@@ -201,7 +201,7 @@
 | 单位契约测试用「`Params` 里有 `demo` 字段」筛选要跑的技能 | 12、13、14、15 号票 | 09 号票的 `tests/unit/test_unit_contract.py` | 对 rmsd/rmsf 成立（两者都有 `demo`），但 hbond/gyrate/pca/fel 若没有 `demo` 参数，契约就**静默地不再覆盖它们**、测试照绿。同 02 号票「过度排除导致 CI 恒绿」的形态。判据须换成显式的、缺失即失败的东西 |
 | 单位契约断言「每个带单位的 FLOAT 指标都声明 `nm`」 | 15 号票（自由能 kJ/mol）、27 号票（基准耗时秒） | 09 号票的单位契约测试 | 届时这条断言会挡路。**响亮地失败而非静默通过**，故可接受，但记录在此以免那时被误当成回归 |
 | `Backend.check_pbc()` 在 ABC 上的默认实现是 no-op | 10、11 号票（GROMACS 后端与降级） | 09 号票的 `backends/base.py` | GROMACS 后端若不实现它，PBC 检查**静默不做**——用户拿到没有告警的错误结果，而不是报错。派 10 与 11 时必须点名这条 |
-| PBC 检查依赖每个技能自己记得调用 `ctx.backend.check_pbc()` | 12、13、14、15 号票 | 09 号票的调用约定 | 已经在 `rmsf` 上兑现为真实缺口（见上方「合并后仍未闭合的缺口」）。收口前，每张新技能票都是一次静默漏掉的机会 |
+| ~~PBC 检查依赖每个技能自己记得调用 `ctx.backend.check_pbc()`~~（**已收口，2026-09-03**） | ~~12、13、14、15 号票~~ | ~~09 号票的调用约定~~ | 曾经在 `rmsf`/`hbond`/`gyrate`/`pca` 上兑现为真实缺口（见「合并后仍未闭合的缺口」）。已改为单一收口处：技能不再自己调用 `check_pbc()`，改为覆盖 `Skill.pbc_check_inputs()`，真正的调用在 `core/orchestrator.py::_pbc_warnings_before_run()`（`run_skill_in_process`/`_run_skill_worker` 两个——也是唯一两个——`skill.run()` 调用点之前）。**新技能票据须知**：若新技能直接加载轨迹/调用 `Backend.compute_*`，必须覆盖 `pbc_check_inputs()`（模式同 `describe_inputs()`，复用同一个 `_resolve_input_paths()`）；若新技能只消费上游技能产物（像 `fel` 消费 `pca`），保持默认 `None` 但必须给 `requires` 填非空——`tests/unit/test_pbc_coverage.py` 的守护测试会在两者都不满足时报错，不会静默漏过 |
 | `manifest.inputs` 来自**单个** `SkillResult.input_files` | 08 号票（多技能一次执行） | 04 号票的 `write_manifest` 调用点 | N 个技能时 manifest 静默只记下其中一个技能的输入；若朴素拼接，共享的同一条轨迹会重复 N 次。需要在 CLI 侧做去重合并，或把采集点搬到 `ctx` 侧的输入注册表 |
 | `InputFile` 的 `(path, size_bytes, mtime_ns)` 三元组就是「输入文件标识」 | 06 号票的步骤指纹、FR-ART-3 | 04 号票的 `core/artifact.py` | 06 必须复用它而不是另定义一套，否则默认模式与 `--strict-hash` 模式对「同一个输入」的判断会不一致。`--strict-hash` 的内容哈希变体应加在这里，不要平行造一个新类型 |
 | 失败步骤的 `duration_s` 语义是「到失败为止的耗时」 | 06 号票的 resume | 04 号票的失败路径 | 与成功步骤的「技能实际运行耗时」不是同一个量。resume 若把两者混用来估算跳过收益，会得出无意义的加速比 |
@@ -296,15 +296,11 @@
 - 合并后编排者独立重跑 CI 全六步，撞上**又一个语义冲突**（同类耦合：A 票加约束、B 票的旧代码看不见）：16 号票的支持矩阵守护测试要求 `all_skills()` 里每个技能都显式声明 `supports_frame_parallel`，其矩阵字典里把 `fel: False` 写死（正确——fel 是对已算好的 PC 投影做一次性 numpy 直方图，没有逐帧可分片的工作），但 15 号票的 `FelSkill` 从未声明这个字段（继承默认 `True`），因为 15 号票在编写时 16 号票的矩阵要求还不存在。**编排者已直接修复**（`176db0b`，一行加法：`FelSkill.supports_frame_parallel = False`，理由注释已写明），不派子 agent（改动足够小、足够确定，不值得一轮子 agent 往返）。修复后独立重跑全量测试：**235 passed，94.35% 覆盖率**，全绿。
 - **20 号票已完成实现**（隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061`），编排者已独立验证其**在自己 base（`0bb8207`，早于 15/16）上**的 CI 全六步：225 passed，93.62% 覆盖率，全绿。**尚未合并**——尝试合入 `rewrite/cli-agent` 时在 `pyproject.toml`、`src/gmx_agent/cli/run.py`、`uv.lock` 三处产生冲突（`cli/run.py` 是预料中的——15/16 都改过这个文件，20 的改动范围本应局限在 `_print_result`/`_summarize_and_exit`/包裹 `_execute_plan(...)` 调用那一行，需要人工核对合并后三方语义是否兼容；`pyproject.toml`/`uv.lock` 冲突大概率是依赖新增顺序不同——15 加了 `scipy`，20 加了 `rich`，两者都是纯追加，正常应可平凡合并）。**编排者已主动 `git merge --abort` 让主树保持干净，未强行解决**，留给下一个会话作为第一件事处理。
 
-### 下一个会话的第一件事：合并 20 号票
+### 20 号票合并 + PBC 缺口：状态（已完成，见上方「20 号票合并状态核验 + PBC 缺口收口」小节）
 
-1. `git merge --no-ff ticket/20-rich-terminal-i18n -m "merge: Rich terminal output and GMXA_LANG i18n toggle (ticket 20)"`，预期在 `pyproject.toml`/`cli/run.py`/`uv.lock` 三处冲突。
-2. `pyproject.toml`/`uv.lock`：两边都是纯追加依赖（15 加 `scipy`、20 加 `rich`），保留两者的追加即可；`uv.lock` 冲突建议手工合并 toml 后跑一次 `uv lock` 重新生成，而不是手工编辑锁文件。
-3. `cli/run.py`：20 号票的改动范围（按派票 prompt 的裁定）应严格限于 `_print_result`、`_summarize_and_exit`、`_run_targets` 里包裹 `_execute_plan(...)` 调用那一行的 spinner，以及给这两个函数新增 `locale: Locale` 参数——逐一确认合并结果里这几处改动完整保留，且没有意外覆盖 15/16 已落地的 `frame_parallel`/`accumulated_artifacts` 逻辑（20 号票派票时明确禁止它触碰 `_execute_plan` 内部，理论上不会冲突到同一批代码，但合并工具的行级 diff 可能会把 20 新增的 `locale` 参数插入位置和 15/16 已加的 `frame_parallel`/`workers` 参数插入位置搞乱参数顺序——`_run_targets`/`_execute_plan`/`_print_result`/`_summarize_and_exit` 都是纯关键字参数调用，插入顺序本不影响正确性，但仍需读一遍确认没有截断括号之类的机械错误）。
-4. 合并后必须独立重跑 CI 全六步 + 全部回归锚点（rmsd/rmsf/gyrate/hbond/pca/fel，含 `--frame-parallel` 场景），另外单独验证 20 号票自己的验收项：`GMXA_LANG=zh uv run gmxa run rmsd --demo` 应看到中文前缀；`uv run gmxa run rmsd --demo > /tmp/out.txt` 后 `/tmp/out.txt` 不含 ANSI 转义序列。
-5. 合并、验证通过后：更新账本状态表（15/16/20 三行改成 `done`）、提交；清理三个已合并的 worktree（`git worktree remove --force` + `git branch -d` 对应三个 `ticket/*` 分支）。
-6. **随后处理账本里标为「下一个会话的第一件事」的 PBC 检查缺口**（`rmsd` 是唯一调用 `ctx.backend.check_pbc()` 的技能，`rmsf`/`hbond`/`gyrate`/`pca`/`fel` 全部没有）——这是本项目当前最高优先级的技术债，建议单开一轮，方案见「交接检查」小节。
-7. 之后再铺下一层票据（15/16/20 之后的执行前沿：18、19、23 等，逐一核对前置是否已满足，按「执行协议」的分批复核节奏继续）。
+原七步清单（合并 20 号票 → 更新账本/清理 worktree → 收口 PBC 缺口 → 铺下一层）**已全部完成**，详见上方新小节。留给下一个会话的是第 7 步：**铺下一层票据**（18、19、23 等，逐一核对前置是否已满足，按「执行协议」的分批复核节奏继续）。
+
+同时提醒：本轮开工时发现交接简报滞后于实际代码状态（见上方小节开头），且工作树里出现过与任何进行中合并都无关的游离冲突标记文件。**下一个会话开工时务必先核对 `git log`/`git status`/`git worktree list` 与交接文本是否一致，不一致时以 `git` 为准**，并对 `git status` 报告的每一处 "M" 都实际读一下 diff 内容，不要假设它就是预期中的正常修改。
 
 ### 20 号票合并完成记录（2026-09-03，本轮）
 
@@ -345,6 +341,35 @@
 - 技能侧：`rmsd`/`hbond`/`gyrate` 的 `run()` 把 `ctx.frame_parallel and self.supports_frame_parallel` 传给对应 backend 方法；`rmsf` 补上此前完全缺失的 `supports_frame_parallel: ClassVar[bool] = False` 声明并在请求并行时告警（此前该文件没有声明，静默继承了错误的默认值 `True`——本票修复）；`pca` 的 `request_frame_parallel` 参数字段被**移除**，改读 `ctx.frame_parallel`（14 号票落地的占位信号被此票的真实全局开关取代，pca 自己的降级告警措辞不变）。
 - 支持矩阵守护测试 `tests/unit/test_frame_parallel_support_matrix.py`：遍历 `all_skills()`，缺矩阵条目即报错而非静默跳过；矩阵表已原样写入 `README.md`（新增 `## Frame-level parallel execution support matrix` 小节）。
 - **注意**：`PcaParams.request_frame_parallel` 字段已被删除——若后续任何票据/文档/测试引用过这个字段名，合并后需要一并核实清除。
+
+## 20 号票合并状态核验 + PBC 缺口收口（2026-09-03 10:xx，本轮）
+
+**交接简报是陈旧的**：本轮开工时读到的交接文本称 HEAD 应为 `6e1d251`、20 号票尚未合并（三处冲突待处理）。但实际 `git log`/`git worktree list`/`git branch -a` 显示 HEAD 已在 `401271e`，20 号票已由本轮开工前的某次会话合并完成（`71b6fe5`）、账本已记录（`401271e`）、三个隔离 worktree 与分支已清理——这些工作**不在交接简报的叙述范围内**（简报文本本身没有过时到那一步，说明是简报生成之后、本轮开工之前，有另一次未被记录进交接文本的会话把活干完了）。
+
+**发现一个需要警惕的现象**：工作树在开工时并非干净，`pyproject.toml`、`src/gmx_agent/cli/run.py`、`.scratch/cli-agent-rewrite/progress.md` 三个文件带有未提交的本地修改——`pyproject.toml`/`run.py` 里是**字面的 git 冲突标记**（`<<<<<<< HEAD` / `=======` / `>>>>>>> ticket/20-rich-terminal-i18n`），`progress.md` 的未提交内容则是把 20 号票的状态从「done」**倒退**回「实现完成待合并」、并删掉了整段"20 号票合并完成记录"小节。`.git/MERGE_HEAD` 不存在（没有真正进行中的合并），`git show 71b6fe5`（真正的合并提交）本身干净、无冲突标记残留。**结论：这三处是与任何进行中合并无关的游离未提交改动**（成因不明——可能是某会话在 HEAD 已前进后，误用了过时的本地缓存/编辑器缓冲区覆盖了这三个文件），已用 `git checkout -- <三个文件>` 丢弃，工作树恢复干净并与 `401271e` 一致。**教训记录在此，供以后任何一次交接：开工前必须先核对 `git log`/`git status`/`git worktree list`/`git branch -a` 与交接文本描述的状态是否一致，不一致时以 `git` 为准，且要检查 `git status` 报的"M"是不是掩盖了字面冲突标记这种更深的异常，不能假设"M"就是正常的本地修改。**
+
+丢弃游离改动后，独立重跑（不采信账本自报）：
+- CI 全六步全绿：`uv sync --all-extras` → `ruff format --check`（127 files）→ `ruff check`（All checks passed）→ `mypy src`（Success, 50 files）→ `boundary guard`（exit 0）→ `boundary guard self-tests`（20 passed）→ `pytest`（**246 passed, 1 deselected, 93.40% 覆盖率**）——与账本 `401271e` 记录的数字逐位一致。
+- 六条回归锚点逐位复核，与账本钉死的数值完全一致：rmsd/rmsf/gyrate/hbond/pca/fel（数值见上方各自落地记录小节）。
+- `--frame-parallel` 场景：rmsd/hbond/gyrate 数值不变（真实走 multiprocessing）；rmsf/pca 正确降级并各自打印一条 warning，数值不变。
+- 20 号票自验收：`GMXA_LANG=zh uv run gmxa run rmsd --demo` 确认中文前缀（`rmsd (mdanalysis 后端, ...)`、`运行目录：...`）；`uv run gmxa run rmsd --demo > /tmp/out.txt` 后 `grep -c $'\x1b' /tmp/out.txt` 为 0（无 ANSI 转义序列）。
+
+**20 号票的合并、验证、清理确认全部真实完成，无需重做**——本轮工作从这一步直接进入下一步（PBC 缺口收口），未重新执行合并操作。
+
+### PBC 前置检查缺口收口（本轮，改动足够小/确定，未派子 agent，同 `176db0b` 先例）
+
+方案严格按账本「合并后仍未闭合的缺口」小节的建议：单一收口处 + 遍历全部已注册技能的守护测试，不逐技能补调用。
+
+- **新 seam**：`Skill.pbc_check_inputs(params) -> tuple[Path, Path] | None`（`core/skill.py`），默认 `None`。语义："此技能是否自己加载轨迹并需要 PBC 预检"；`None` 表示该技能不自己加载轨迹（只消费上游技能的产物，如 `fel` 消费 `pca` 的 `pca_projection`），预检责任落在它 `requires` 指向的上游技能身上。
+- **单一收口处**：`core/orchestrator.py::_pbc_warnings_before_run(skill, params, ctx)`，在 `run_skill_in_process` 与 `_run_skill_worker`（进程池 worker）两个——也是全仓库**唯一**两个——调用 `skill.run()` 的生产代码入口处，紧邻 `run()` 调用之前执行，返回的告警在 `run()` 成功返回后拼进 `result.warnings`（`[*pbc_warnings, *result.warnings]`，PBC 告警排在技能自身告警之前）。**技能不再自己调用 `ctx.backend.check_pbc()`**——`rmsd` 原来内联的调用已删除，改为覆盖 `pbc_check_inputs()`（返回值与 `describe_inputs()` 复用同一个 `_resolve_input_paths()` 私有函数，零逻辑重复）。`rmsf`/`hbond`/`gyrate`/`pca` 同样各自覆盖 `pbc_check_inputs()`（返回 `_resolve_input_paths(params)`，四个文件各自早已有这个私有函数，模式与 `describe_inputs()` 完全一致）。`fel` **不覆盖**（继承默认 `None`），因为它自己的 `run()` 从不构造 `mda.Universe`/调用任何 `Backend.compute_*`，只读取 `pca` 写盘的 `pca_projection` JSON——其 PBC 责任在 `requires=("pca",)` 指向的 `pca` 步骤身上（DAG 保证 `pca` 步骤先跑或已跑过并已记录告警）。
+- **守护测试**：`tests/unit/test_pbc_coverage.py::test_every_skill_checks_pbc_or_explicitly_delegates_to_a_required_upstream_skill`，遍历 `all_skills()`。对每个技能：若 `pbc_check_inputs()` 返回非 `None`，用手工构造的两帧突跳合成轨迹（复用 `test_skill_rmsd_pbc.py`/`test_pbc.py` 已有的构造模式）跑 `MDAnalysisBackend().check_pbc()`，断言产生告警且含 `"gmx trjconv"`；若返回 `None`，断言该技能 `requires` 非空（**结构化判据，不是"Params 有没有 demo 字段"这类启发式**，直接呼应账本记录的"09 号票单位契约测试用启发式筛选导致静默漏覆盖"的教训）。额外断言 `checked` 集合非空且覆盖 `{rmsd, rmsf, hbond, gyrate, pca}`、`fel` 落在 `delegated` 里——防止测试因 `all_skills()` 意外为空而假绿（同 02 号票踩过的"过度排除导致 CI 恒绒"教训）。
+- **既有测试更新**：`tests/unit/test_skill_rmsd_pbc.py::test_rmsd_skill_emits_pbc_warning_without_failing` 原来直调 `RmsdSkill().run(ctx, ...)` 断言 `result.warnings` 含告警——这个断言路径随着 PBC 检查搬出 `run()` 而失效，已改为走 `run_skill_in_process(...)`（新的单一收口处），断言不变。该文件另一条 CLI 级测试（走完整 `gmxa run rmsd` 命令）未改动，本就走 `run_skill_in_process`。
+- **独立验证**（编排者本人跑，非自报）：
+  - `uv run pytest tests/unit/test_pbc_coverage.py tests/unit/test_skill_rmsd_pbc.py tests/unit/test_pbc.py -v --no-cov`：9 passed。
+  - CI 全六步在改动后重跑，全绿：**247 passed, 1 deselected, 93.51% 覆盖率**（比修复前多 1 个测试、覆盖率因新增 `pbc_check_inputs` 分支略升）。
+  - 六条回归锚点（rmsd/rmsf/gyrate/hbond/pca/fel，`--demo`）逐位复核，与既有钉死数值完全一致，证明本次改动未触及任何数值路径。
+  - 端到端手测：用手工构造的突跳合成轨迹（4 原子、两帧、y 方向零位移仅 x 方向跳 30 Å，box 50 Å）跑 `uv run gmxa run rmsf/gyrate/pca --topology ... --trajectory ... --selection all`，三者均在 stdout 打印 `warning: Possible periodic boundary condition (PBC) artifact detected (...) ... gmx trjconv ...`——此前这三个技能对这条轨迹是**完全静默**的（该现象已用同一份轨迹在改动前手测复现确认，改动后消失）。`hbond` 的端到端手测因合成轨迹缺 `HydrogenBondAnalysis` 所需的电荷/氢原子猜测信息而在 PBC 检查之后的 `compute_hbonds` 步骤报错退出（`This Universe does not contain charge information`）——这是与本次改动无关的 MDAnalysis 前置要求，不是 PBC 收口的缺陷；`hbond` 的 `pbc_check_inputs()` → `check_pbc()` 这条链路已由守护测试在单元层直接断言通过（不经过 `compute_hbonds`），视为已验证。
+  - `fel` 未单独端到端验证告警传导（它自己不产生 PBC 告警，责任在 `pca`），但 `pca --demo` 与 `pca` 手测均已验证其 `pbc_check_inputs()` 生效，`fel` 依赖 `pca` 时自动获得同等保护，逻辑上等价，未见必要单独复测。
 
 ## 交接检查（2026-09-02 14:4x，本轮开工前核验）
 

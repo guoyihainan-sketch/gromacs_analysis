@@ -120,11 +120,12 @@ class RmsdSkill(Skill[RmsdParams]):
             describe_input_file(trajectory, strict_hash=strict_hash),
         ]
 
+    def pbc_check_inputs(self, params: RmsdParams) -> tuple[Path, Path]:
+        return _resolve_input_paths(params)
+
     def run(self, ctx: SkillContext, params: RmsdParams) -> SkillResult:
         start = time.monotonic()
         topology, trajectory = _resolve_input_paths(params)
-
-        pbc_warnings = ctx.backend.check_pbc(topology=topology, trajectory=trajectory)
 
         backend_result = ctx.backend.compute_rmsd(
             topology=topology,
@@ -162,7 +163,7 @@ class RmsdSkill(Skill[RmsdParams]):
             skill=self.name,
             status=SkillStatus.OK,
             metrics=metrics,
-            warnings=pbc_warnings,
+            warnings=[],
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,

@@ -138,5 +138,28 @@ class Skill(ABC, Generic[ParamsT]):
         """
         return []
 
+    def pbc_check_inputs(self, params: ParamsT) -> tuple[Path, Path] | None:
+        """(topology, trajectory) to heuristically PBC-check before `run()` computes.
+
+        Default is `None`: this skill does not itself load a trajectory into
+        a `Backend`/MDAnalysis `Universe` -- it only reads an artifact from a
+        required upstream skill (see `requires`), and that upstream skill's
+        own override already ran this check against the same trajectory when
+        it executed. Any skill that resolves its own topology/trajectory and
+        calls a `Backend.compute_*` method or builds its own `mda.Universe`
+        directly MUST override this. The orchestrator (`core/orchestrator.py`)
+        is the single choke point that calls this before every `run()`
+        invocation and folds the resulting warnings into `SkillResult`, so
+        individual skills must not call `Backend.check_pbc()` themselves.
+
+        `tests/unit/test_pbc_coverage.py` traverses every registered skill
+        and fails loudly if a skill returns `None` here without a non-empty
+        `requires` -- exactly the gap that let `rmsf`/`hbond`/`gyrate`/`pca`
+        each independently forget this check when `rmsd` was, for a while,
+        the only skill with a PBC seam. See the orchestration ledger's
+        "合并后仍未闭合的缺口" section for the history.
+        """
+        return None
+
     @abstractmethod
     def run(self, ctx: SkillContext, params: ParamsT) -> SkillResult: ...

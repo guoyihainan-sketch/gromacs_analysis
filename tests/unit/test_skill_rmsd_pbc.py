@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 from gmx_agent.cli.main import app
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
+from gmx_agent.core.orchestrator import run_skill_in_process
 from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.rmsd import RmsdParams, RmsdSkill
 
@@ -66,13 +67,20 @@ def test_rmsd_skill_emits_pbc_warning_without_failing(
         artifacts=ArtifactStore(),
     )
 
-    result = RmsdSkill().run(
-        ctx,
+    # The PBC pre-check now happens in the orchestrator (the single choke
+    # point every skill run passes through -- see `Skill.pbc_check_inputs`),
+    # not inside `RmsdSkill.run()` itself, so this goes through
+    # `run_skill_in_process` rather than calling `.run()` directly.
+    execution = run_skill_in_process(
+        RmsdSkill,
         RmsdParams(topology=topology, trajectory=trajectory, selection="all"),
+        skill_ctx=ctx,
+        strict_hash=False,
     )
 
-    assert result.status == SkillStatus.OK
-    assert any("gmx trjconv" in warning for warning in result.warnings)
+    assert execution.result is not None
+    assert execution.result.status == SkillStatus.OK
+    assert any("gmx trjconv" in warning for warning in execution.result.warnings)
 
 
 def test_run_rmsd_with_pbc_violating_trajectory_exits_zero_and_prints_warning(

@@ -102,6 +102,9 @@ class GyrateSkill(Skill[GyrateParams]):
             describe_input_file(trajectory, strict_hash=strict_hash),
         ]
 
+    def pbc_check_inputs(self, params: GyrateParams) -> tuple[Path, Path]:
+        return _resolve_input_paths(params)
+
     def run(self, ctx: SkillContext, params: GyrateParams) -> SkillResult:
         start = time.monotonic()
         topology, trajectory = _resolve_input_paths(params)
