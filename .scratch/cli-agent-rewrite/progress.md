@@ -581,6 +581,20 @@
 
 **29、32 号票均已落地。33 号票（技术债轮 2：五技能输入解析样板重复、指纹计算三处重复、无 `--resume` 自动缓存扫描、CLI 配置层未接进 `gmxa run`、`cli/run.py` 四职责拆分）仍待开票，留给下一个自然时间点。30 号票（blocked by 29）前置已满足，可派——见下一步。**
 
+## 交接检查 + 10/30/33 号票处置（2026-09-03 15:4x，本轮）
+
+**开工核验**：`git log --oneline -8`/`git status --short`/`git worktree list`/`git branch -a` 与交接文本一致——HEAD `90ebd37`，工作树干净，只有主工作树，无残留隔离分支。**`ticket/10-gmx-backend` 分支仍不存在**（`git branch -a` 只有本地 `rewrite/cli-agent` 与 `remotes/origin/master`）——用户尚未在独立会话完成 10 号票，按裁定不重复派发，本轮不处理 10 号票，留给下一步核对。
+
+**容量裁定**：30（架构/贡献/许可证/公开版 PRD 文档）与 33（技术债轮 2，需要先开票）文件所有权互不重叠——30 只碰 `ARCHITECTURE.md`/`CONTRIBUTING.md`/`LICENSE`/`docs/PRD.md`；33 按范围只碰 `skills/*/skill.py`（收口 `_resolve_input_paths`）、`core/fingerprint.py`（去重）、可能的新模块 + `cli/run.py`（若落地自动缓存扫描/配置层接入，克制新增量，且明确排除四职责拆分本身）。**裁定不等 30/31 文档链走完，本轮直接开 33 号票并与 30 并行派出**，铺满宽度。33 号票正文已写入 `.scratch/cli-agent-rewrite/issues/33-tech-debt-cleanup-round-2.md`，四项均要求"先给方案/先判断是不是真缺口，再决定是否落地"，不是照抄默认答案；31（终验玩具能力）仍 blocked by 30，暂不派，等 30 落地后的下一步。
+
+**已派出**（均 `best-of-n-runner`，各自独立 worktree，从 `90ebd37` 分出）：
+- 30 号票：`/home/administrator/gmx-agent-ticket30`，分支 `ticket/30-architecture-contributing-license`。
+- 33 号票：`/home/administrator/gmx-agent-ticket33`，分支 `ticket/33-tech-debt-round2`。
+
+**复核分档预判**：30 是纯文档票（无 `.py` 改动预期），按「执行协议」编排者直接核验，不派两轴；33 涉及真实代码改动但不在高风险清单（08/10/15/16/23）里，按单轴 Spec 处理（编排者读 diff + 独立重跑 CI + 六条回归锚点，重点核验第 1/2 项"改前改后行为等价"的证明是否可独立复现，第 3/4 项的"做/不做"结论是否有站得住的理由）。
+
+**下一步**：等待 30、33 完成；持续关注 `ticket/10-gmx-backend` 分支是否出现（每个新会话开工时先查一次 `git branch -a`）；30 落地后即可派 31。
+
 ## 22 号票落地记录（2026-09-03，本轮）
 
 隔离分支 `ticket/22-plan-file-dry-run`（commit `e2c16d6`）→ 合并 `rewrite/cli-agent`（`0a93794`，`--no-ff`，**无冲突**——预判中与 18 号票的改动面确实不重叠）。编排者独立复核（非采信自报）：
