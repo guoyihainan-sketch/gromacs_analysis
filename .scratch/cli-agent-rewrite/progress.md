@@ -164,7 +164,7 @@
 | 20 | 终端富文本与中英切换 | **done** | 隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061` → 合并 `71b6fe5`，已进 `rewrite/cli-agent`（分支已清理） |
 | 21 | 模型可选性与服务探测 | **landed, 待批量复核** | 隔离分支 `f943ad3`（基于 07 的 `8c6e8a0`）+ 合并 `e88cb5c` |
 | 22 | 计划文件通道与 dry-run | **done** | 隔离分支 `ticket/22-plan-file-dry-run` → 合并 `0a93794`，已进 `rewrite/cli-agent`（分支已清理） |
-| 23 | 自然语言规划与闭环自校正 | todo | |
+| 23 | 自然语言规划与闭环自校正 | **done** | 隔离分支 `ticket/23-nl-planning-self-correction` → 修复轮 `9174418` → 合并 `9551af2`，已进 `rewrite/cli-agent`（分支已清理）。两轴复核发现验收项缺口后经修复轮补齐，见「23 号票落地记录」 |
 | 24 | 会话状态与对话 | todo | |
 | 25 | ReAct 实验模式 | todo | |
 | 26 | 报告中的模型解读段落 | todo | |
@@ -414,6 +414,26 @@
 4. 次要：`settings: Any` 收紧为 `Settings`；自纠正循环的 correction 提示可选带上模型上一轮原始输出（agent 可判断是否跳过）。
 
 修复轮完成后需要**重新**核验 CI 全六步 + 六条回归锚点，再决定是否合并——不重新派两轴复核（修复范围明确、已两轴复核过一次，重复派需要判断是否有必要，倾向于编排者直接读修复 diff 是否覆盖了上面四点即可，不需要重新起两个 opus 复核）。
+
+## 23 号票落地记录（2026-09-03，本轮，修复轮完成后）
+
+修复轮提交 `9174418`（续接 `7a859b3`）。编排者直接读修复 diff（未重新起两轴复核，理由见上），逐条核对全部落实：
+
+1. **降级落盘**：`plan_command` 降级分支现在 `create_run_directory()` + `write_plan(..., generation=generation.to_plan_json_metadata())`，写入一个 `targets/layers/steps` 全空、`generation` 字段完整（`mode/attempt_count/attempt_errors/degraded/degradation_message`）的 `plan.json`——读 diff 确认字段名与「执行轨迹元数据」验收项逐字对应。
+2. **退出码**：降级分支 `typer.echo(message)` 后追加 `raise UserInputError(message)`，走既有 `report_and_exit` → `typer.Exit(code=1)`，未发明新错误码体系。
+3. **死代码三处**：`_preview_user_plan()`、`plan_from_file` 别名已删；`write_plan()` 的 `generation` 死参数选择方向 (b)——**真正沿 `run_from_targets(..., generation=...) → write_plan(..., generation=...)` 传递**，`plan.json` 一次写成，连带删除了有丢失风险的 `find_run_directory_by_trace_id()`/`merge_plan_generation_metadata()` 事后扫目录改写机制（及其 `__all__` 导出）——比原实现更好，采纳。
+4. **类型收紧**：`settings: Any` → `settings: Settings`，读 diff 确认签名已改。
+5. **自纠正带原始输出**：`build_planning_prompt` 新增可选参数 `previous_raw_output`，重试时把模型上一轮 `raw_text` 一并注入 prompt——判断改动小、收益明确，做了。
+
+编排者独立复核（非采信自报）：
+- 隔离 worktree 里独立重跑 CI 全六步：138 files formatted、ruff check 全过、mypy 54 files 通过、boundary guard exit 0、`pytest` **281 passed, 93.49% 覆盖率**——与 agent 自报一致。
+- 抽查新增测试 `test_plan_nl_degraded_writes_run_directory_with_plan_json`（断言 `plan_json["generation"]["degraded"] is True`、`attempt_count == 4`、`steps == []`）与 `test_plan_nl_dry_run_degraded_lists_candidate_skills`（断言 `exit_code != 0`）——测试断言与修复项 1/2 逐字对应，不是"改了断言让它通过"那种糊弄。
+- **合并时的耦合核验**（本票与 19 号票在同一批文件上重叠：`cli/run.py`、`core/run_directory.py`、`tests/unit/test_run_directory.py`）：`git merge --no-ff` 触发三处 "Auto-merging"（非冲突，git 三方合并自动解决），合并后手工读 `cli/run.py::run_from_targets` 与 `core/run_directory.py` 确认**两票的字段共存无损**——`run_from_targets` 同时具备 19 号票的 `write_report()` 调用（成功/失败路径各一次）与 23 号票的新增 `generation` 参数并正确传给 `write_plan()`；手测确认 `gmxa run rmsd --demo`（不走 NL 路径）产出的 `plan.json` **不含** `generation` 键（`None` 时不写入，向后兼容），`report.md` 仍正常四节渲染——本轮账本反复警告的"A 票加约束、B 票的旧代码看不见"同类耦合，这次核验结果是**干净的**。
+- 合并树上重跑 CI 全六步：**318 passed，94.01% 覆盖率**，全绿。
+- 六条既有回归锚点合并树上逐位复核，与账本钉死数值完全一致。
+- 清理：`ticket/23-nl-planning-self-correction` 对应的隔离 worktree（`../gmx-agent-ticket23`）与分支已清理。
+
+**18/19/22/23 均已落地。本轮四张票全部完成，当前无进行中的票据。**
 
 ## 22 号票落地记录（2026-09-03，本轮）
 
