@@ -366,15 +366,55 @@ def _execution_metadata_lines(
     return lines
 
 
-def _warnings_lines(steps: Sequence[TraceStep]) -> list[str]:
+def _warnings_lines(
+    steps: Sequence[TraceStep], interpretation: ReportInterpretation | None = None
+) -> list[str]:
     lines = [
         f"- **{_escape_md_cell(step.skill)}**: {_escape_md_cell(warning)}"
         for step in steps
         for warning in step.warnings
     ]
+    if interpretation is not None and interpretation.warning:
+        # A failed/timed-out model call is reported here rather than
+        # attributed to a skill's own TraceStep.warnings -- it didn't come
+        # from that skill's computation, and folding it in there would give
+        # `trace.json` a warning no skill actually produced.
+        lines.append(f"- **interpretation**: {_escape_md_cell(interpretation.warning)}")
     if not lines:
         return ["_No warnings were produced during this run._"]
     return lines
+
+
+_AI_GENERATED_BEGIN = "<!-- AI-GENERATED -->"
+_AI_GENERATED_END = "<!-- /AI-GENERATED -->"
+_AI_GENERATED_DISCLAIMER = (
+    "**AI-generated interpretation \u2014 for reference only, not a scientific conclusion.**"
+)
+
+
+def _interpretation_section_lines(text: str) -> list[str]:
+    """Wrap model narrative text in both an HTML-comment sentinel pair (so
+    tooling can programmatically locate the AI-generated span) and a
+    Markdown blockquote (so it renders visually offset from the
+    deterministic sections around it) -- belt and suspenders for "a reader
+    can tell at a glance which part is generated".
+    """
+    body_lines = text.strip().splitlines() or [""]
+    quoted = [f"> {_AI_GENERATED_DISCLAIMER}", ">"]
+    quoted += [f"> {line}" if line else ">" for line in body_lines]
+    return [_AI_GENERATED_BEGIN, *quoted, _AI_GENERATED_END]
+
+
+@dataclass(frozen=True)
+class ReportInterpretation:
+    """The model-generated narrative to fold into `report.md`, or the
+    reason it's missing. Exactly one of `text`/`warning` is expected to be
+    set by callers; `None` (the `write_report` default) means "no reasoning
+    service was available", which adds neither a section nor a warning.
+    """
+
+    text: str | None = None
+    warning: str | None = None
 
 
 def write_report(
@@ -383,15 +423,29 @@ def write_report(
     trace_id: str,
     steps: Sequence[TraceStep],
     resumed_from: str | None = None,
+    interpretation: ReportInterpretation | None = None,
 ) -> Path:
-    """The human-readable, deterministic summary of one execution (FR-RPT-3).
+    """The human-readable summary of one execution (FR-RPT-3/FR-RPT-4).
 
-    Every number here comes from `TraceStep`/`Artifact` records already
-    written to `trace.json` -- this function formats them, it does not
-    recompute or reinterpret them, so report values and `trace.json` values
-    can never disagree. No LLM call happens anywhere in this module or its
-    callers; narrative interpretation of these numbers is a later ticket's
-    job (and will be labelled AI-generated when it lands).
+    Every number in the first four sections comes from `TraceStep`/
+    `Artifact` records already written to `trace.json` -- this function
+    formats them, it does not recompute or reinterpret them, so report
+    values and `trace.json` values can never disagree, and this module
+    itself never calls an LLM (see `cli/run.py::_build_report_interpretation`
+    for the one call site, gated on `is_llm_available()`).
+
+    `interpretation` (ticket 26, optional, additive) is a fifth
+    "Interpretation" section appended after the existing four -- it never
+    reorders or edits them. When a reasoning service produced narrative
+    text, that section is wrapped in an explicit AI-generated marker block
+    (`_interpretation_section_lines`) so a reader can never mistake it for
+    one of the deterministic sections above. When there is no reasoning
+    service (`interpretation is None`), no section and no empty marker
+    block are added. When a reasoning service was available but the call
+    itself failed or timed out (`interpretation.warning` set), the report
+    still generates fully -- it just folds one extra line into the existing
+    Warnings section instead of adding a fifth section for text that
+    doesn't exist.
     """
     lines: list[str] = ["# Run Report", "", "## Metrics", ""]
     lines += _metrics_table_lines(steps)
@@ -400,7 +454,10 @@ def write_report(
     lines += ["", "## Execution metadata", ""]
     lines += _execution_metadata_lines(trace_id, resumed_from, steps)
     lines += ["", "## Warnings", ""]
-    lines += _warnings_lines(steps)
+    lines += _warnings_lines(steps, interpretation)
+    if interpretation is not None and interpretation.text:
+        lines += ["", "## Interpretation", ""]
+        lines += _interpretation_section_lines(interpretation.text)
     content = "\n".join(lines) + "\n"
     path = run_dir / REPORT_FILENAME
     path.write_text(content)
@@ -414,6 +471,7 @@ __all__ = [
     "TRACE_FILENAME",
     "ManifestRecord",
     "PlanStepRecord",
+    "ReportInterpretation",
     "TraceRecord",
     "TraceStep",
     "create_run_directory",

@@ -14,6 +14,7 @@ import pytest
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, InputFile
 from gmx_agent.core.run_directory import (
+    ReportInterpretation,
     TraceStep,
     create_run_directory,
     write_manifest,
@@ -377,3 +378,97 @@ def test_write_report_notes_absence_of_warnings_and_metrics(tmp_path: Path) -> N
 
     content = path.read_text()
     assert "No warnings" in content
+
+
+def test_write_report_without_interpretation_has_no_ai_generated_section_or_markers(
+    tmp_path: Path,
+) -> None:
+    """FR-RPT-4: no reasoning service -> report unchanged, no empty marker block."""
+    path = write_report(tmp_path, trace_id="abc123", steps=[_sample_step()])
+
+    content = path.read_text()
+    assert "## Interpretation" not in content
+    assert "AI-GENERATED" not in content
+
+
+def test_write_report_with_interpretation_text_adds_marked_section(tmp_path: Path) -> None:
+    interpretation = ReportInterpretation(
+        text="RMSD converges after 20 ns; the system is broadly stable."
+    )
+
+    path = write_report(
+        tmp_path, trace_id="abc123", steps=[_sample_step()], interpretation=interpretation
+    )
+
+    content = path.read_text()
+    assert "## Interpretation" in content
+    assert "<!-- AI-GENERATED -->" in content
+    assert "<!-- /AI-GENERATED -->" in content
+    assert "RMSD converges after 20 ns; the system is broadly stable." in content
+    # the marked block must sit between the begin/end sentinels
+    begin = content.index("<!-- AI-GENERATED -->")
+    end = content.index("<!-- /AI-GENERATED -->")
+    body = content.index("RMSD converges after 20 ns")
+    assert begin < body < end
+    # not a "scientific conclusion" -- readers must see the disclaimer inline
+    assert "not a scientific conclusion" in content.lower()
+
+
+def test_write_report_with_interpretation_failure_warning_has_no_interpretation_section(
+    tmp_path: Path,
+) -> None:
+    """Model call failed/timed out: report still generated, no section, one warning."""
+    interpretation = ReportInterpretation(warning="AI interpretation unavailable: timed out")
+
+    path = write_report(
+        tmp_path, trace_id="abc123", steps=[_sample_step()], interpretation=interpretation
+    )
+
+    content = path.read_text()
+    assert "## Interpretation" not in content
+    assert "AI-GENERATED" not in content
+    assert "AI interpretation unavailable: timed out" in content
+
+
+def test_write_report_interpretation_does_not_change_other_sections(tmp_path: Path) -> None:
+    """Cross-assertion: Metrics/Plots/Execution metadata are byte-identical
+    whether or not an interpretation is attached."""
+    plot = Artifact(
+        kind="plot",
+        path=Path("artifacts/rmsd/rmsd_plot.png"),
+        producer="rmsd",
+        units=None,
+        meta={},
+        fingerprint="deadbeef",
+    )
+    step = _sample_step(
+        metrics={"rmsd_mean": {"value": 0.437884, "unit": "nm", "kind": "float"}},
+        artifacts=[plot],
+    )
+
+    def _section(content: str, heading: str, next_heading: str) -> str:
+        start = content.index(heading)
+        end = content.index(next_heading)
+        return content[start:end]
+
+    without_dir = tmp_path / "without"
+    with_dir = tmp_path / "with"
+    without_dir.mkdir()
+    with_dir.mkdir()
+
+    without = write_report(without_dir, trace_id="abc123", steps=[step]).read_text()
+    with_interp = write_report(
+        with_dir,
+        trace_id="abc123",
+        steps=[step],
+        interpretation=ReportInterpretation(text="Narrative text."),
+    ).read_text()
+
+    for heading, next_heading in (
+        ("## Metrics", "## Plots"),
+        ("## Plots", "## Execution metadata"),
+        ("## Execution metadata", "## Warnings"),
+    ):
+        assert _section(without, heading, next_heading) == _section(
+            with_interp, heading, next_heading
+        )

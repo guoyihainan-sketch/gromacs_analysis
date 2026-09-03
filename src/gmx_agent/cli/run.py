@@ -33,9 +33,10 @@ from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.params import build_params_signature
 from gmx_agent.cli.run_group import RunSkillGroup
 from gmx_agent.cli.state import AppState
+from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
-from gmx_agent.core.errors import BackendError, classify
+from gmx_agent.core.errors import BackendError, LLMError, classify
 from gmx_agent.core.fingerprint import (
     HASH_MODE_CONTENT,
     HASH_MODE_IDENTITY,
@@ -50,6 +51,7 @@ from gmx_agent.core.orchestrator import (
 )
 from gmx_agent.core.run_directory import (
     PlanStepRecord,
+    ReportInterpretation,
     TraceRecord,
     TraceStep,
     create_run_directory,
@@ -63,6 +65,9 @@ from gmx_agent.core.run_directory import (
 )
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.core.version import tool_version
+from gmx_agent.llm.availability import is_llm_available
+from gmx_agent.llm.client import generate
+from gmx_agent.llm.interpretation import StepMetricsSummary, generate_report_interpretation
 from gmx_agent.skills.registry import all_skills, get_skill
 
 run_app = typer.Typer(
@@ -506,6 +511,37 @@ def _summarize_and_exit(
         raise typer.Exit(code=1)
 
 
+def _build_report_interpretation(
+    executions: list[StepExecution], *, settings: Settings
+) -> ReportInterpretation | None:
+    """The optional fifth report section (ticket 26, FR-RPT-4).
+
+    Only already-computed `SkillResult.metrics`/`.warnings` are handed to
+    the model (`StepMetricsSummary`) -- never a trajectory/topology path,
+    and this function never touches `execution.result.artifacts` or any
+    other raw-data reference. `None` here means "no reasoning service", in
+    which case `write_report` adds neither a section nor a warning.
+    """
+    if not is_llm_available(settings):
+        return None
+    summaries = [
+        StepMetricsSummary(
+            skill=execution.result.skill,
+            metrics=execution.result.metrics,
+            warnings=execution.result.warnings,
+        )
+        for execution in executions
+        if execution.result is not None
+    ]
+    if not summaries:
+        return None
+    try:
+        text = generate_report_interpretation(summaries, settings=settings, generate=generate)
+    except LLMError as exc:
+        return ReportInterpretation(warning=f"AI interpretation unavailable: {exc}")
+    return ReportInterpretation(text=text)
+
+
 def run_from_targets(
     ctx: typer.Context,
     targets: list[str],
@@ -664,11 +700,13 @@ def run_from_targets(
         resumed_from=started.resumed_from,
         steps=trace_steps,
     )
+    interpretation = _build_report_interpretation(outcome.executions, settings=state.settings)
     write_report(
         started.run_dir,
         trace_id=state.trace_id,
         resumed_from=started.resumed_from,
         steps=trace_steps,
+        interpretation=interpretation,
     )
 
     for execution in outcome.executions:
