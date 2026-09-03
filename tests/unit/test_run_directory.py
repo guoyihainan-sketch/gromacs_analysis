@@ -108,6 +108,24 @@ def test_write_plan_contains_execution_graph(tmp_path: Path) -> None:
     assert data["steps"][1]["requires"] == ["pca"]
 
 
+def test_write_plan_includes_generation_metadata_when_provided(tmp_path: Path) -> None:
+    path = write_plan(
+        tmp_path,
+        trace_id="abc123",
+        targets=[],
+        layers=[],
+        steps=[],
+        generation={"mode": "natural_language", "degraded": True, "attempt_count": 4},
+    )
+
+    data = json.loads(path.read_text())
+    assert data["generation"] == {
+        "mode": "natural_language",
+        "degraded": True,
+        "attempt_count": 4,
+    }
+
+
 def test_write_trace_records_step_fingerprint_and_resumed_from(tmp_path: Path) -> None:
     step = TraceStep(
         skill="rmsd",

@@ -120,6 +120,7 @@ def write_plan(
     layers: Sequence[Sequence[str]],
     steps: Sequence[PlanStepRecord],
     thought: str | None = None,
+    generation: dict[str, object] | None = None,
 ) -> Path:
     payload: dict[str, object] = {
         "trace_id": trace_id,
@@ -138,6 +139,8 @@ def write_plan(
     }
     if thought is not None:
         payload["thought"] = thought
+    if generation is not None:
+        payload["generation"] = generation
     path = run_dir / PLAN_FILENAME
     path.write_text(json.dumps(payload, indent=2))
     return path
