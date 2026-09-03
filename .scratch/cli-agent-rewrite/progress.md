@@ -450,6 +450,21 @@
 
 四者均未完成，完成后需要：24/25/26 因涉及本票新代码但**不是**执行协议里列的高风险清单（08/10/15/16/23），按中等风险处理（编排者独立读 diff+独立复核，不派两轴）；27 完全不涉及模型，风险更低，同样编排者直接核验。合并顺序待四者实际完成情况与 diff 大小确定，合并前重新检查 `cli/main.py` 是否真的只有预判中的平凡重叠。
 
+## 批量复核结果与处置（2026-09-03，本轮）
+
+批量复核完成（`claude-opus-5-thinking-medium`，范围 `0b03d3c..f4f082a`，覆盖 05/06/07/08/09/12/13/14/21）。**这次复核比之前逐票复核抓得更深**——找到四个真实 bug，编排者独立复现确认其中三个在当前 HEAD 仍然存在：
+
+1. **【已复现，HEAD 仍在】任何带 TEXT 类型指标的技能 `--resume` 必崩**（rmsf 的 `flexible_regions`、hbond 的 `top_pairs`）：`cli/run.py::_metric_value` 无脑 `float(raw)` 还原缓存的指标值，TEXT 指标是散文字符串。编排者用 `uv run gmxa run rmsf --demo && uv run gmxa run rmsf --demo --resume <dir>` 复现：`could not convert string to float: '33-59, 124-133, 140-157'`。
+2. **【真实 bug，且被冻进回归锚点】PCA `variance_fraction` 归一化分母错误**：除以"保留的 n_components 个特征值之和"而非全谱，导致按构造恒为 1、与同时上报的 `cumulated_variance`（MDAnalysis 原生、对全谱归一化）互相矛盾。demo 轨迹上 `pc1_variance_fraction` 报 0.907135/0.915305（视 n_components 而定），真实值应为 0.892400（即 `cumulated_variance[0]`）。`test_skill_pca.py` 把错误数值钉成了断言。
+3. **【真实 bug，21 号票核心承诺被破】畸形 `llm_base_url` 击穿「Never raises」的探测函数**：`probe_ollama_available()` 未捕获 `urlopen` 对无法解析 URL 抛出的裸 `ValueError`。编排者复现：`GMXA_LLM_BASE_URL=garbage gmxa chat` → 完整未捕获堆栈。
+4. **【bug 隐患，但下游依赖已上线，判定必须现在修】步骤指纹不含上游步骤信息**：`fel requires = ("pca",)` 已经落地（15 号票），但指纹载荷只含自身 `{backend, hash_mode, inputs, params, skill_version}`，不折入上游指纹——`pca` 变了而 `fel` 自身参数不变时，`--resume` 会把 `fel` 的陈旧结果当新鲜结果重新报出。这是当前架构下唯一一条会静默产出错误科学结果的通道。
+5. **hbond 用绝对帧号当 list 下标**（`counts[frame] += 1`）：目前因为从不传 `start`/`stop` 而恰好与下标重合，编排者确认 `_analysis_run_kwargs` 只切换 `backend="multiprocessing"`（MDAnalysis 内部分块，结果里的帧号始终是全局绝对帧号），**当前不活跃**，但一旦任何代码路径给 `HydrogenBondAnalysis.run()` 传非零 `start`，就会错误归因或越界。
+6. `src` 下重新出现三处裸 `assert`（08 号票落地时引入），违反账本明文裁定（「零 assert」，理由是 `python -O` 会剥掉、且 `core/skill.py` docstring 已写明）——这是文档化规范违反，不是判断性异味。
+
+**处置**：1-6 判定为「必须现在修」（1-4 是活跃的正确性 bug，5 是便宜的防御性修复，6 是违反已文档化规范），已派修复轮 `fix/batch-review-correctness-bugs`（独立 worktree，基于 `347e292`）。**明确要求不要在这轮碰**：DAG 调度双实现死代码（`core/orchestrator.py::execute_execution_plan` 不可达）、五技能间 45 行输入解析样板重复、指纹计算三处重复、不带 `--resume` 时的自动缓存扫描、CLI 配置层未接进 `gmxa run`、gyrate 串并一致性测试未走真实并行后端、PCA 绕过 backend capability 声明却仍上报 `backend_used`、08 号票并行加速验收断言的是硬编码常数而非真实对比、`cli/run.py` 728 行四职责——这些记为**待处理技术债**，理由是范围更大、且当前不产出错误结果（多是验收缺口/代码异味/测试质量问题），不适合塞进一轮紧急修复，且部分（比如样板重构）会与当前并行跑的 24/25/26/27 号票的改动面产生额外冲突风险。
+
+修复轮完成后需要：独立核验六项修复（尤其 PCA 新数值、指纹修复的验证方式）、重新核验回归锚点（**这轮修复会合法地改变 `pca --demo` 的 `pc1_variance_fraction` 等数值——这不是回归，是纠正 bug，编排者会更新账本回归锚点表**）、CI 全六步、合并、清理。技术债清单需要在后续找个自然的时间点（比如铺完 24-27 这层之后）开一张新票或专门的清理轮处理，不要无限期搭在"下次批量复核"名下不了了之。
+
 ## 22 号票落地记录（2026-09-03，本轮）
 
 隔离分支 `ticket/22-plan-file-dry-run`（commit `e2c16d6`）→ 合并 `rewrite/cli-agent`（`0a93794`，`--no-ff`，**无冲突**——预判中与 18 号票的改动面确实不重叠）。编排者独立复核（非采信自报）：
