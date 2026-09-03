@@ -9,10 +9,13 @@ here once instead of twice.
 
 from __future__ import annotations
 
+import io
 import logging
+import sys
 import traceback
 
 import typer
+from rich.console import Console
 
 from gmx_agent.core.errors import classify
 
@@ -33,7 +36,11 @@ def report_and_exit(
     error = classify(exc)
     if logger is not None:
         logger.error("%s", error, exc_info=exc)
-    typer.echo(f"{error} (trace_id: {trace_id})", err=True)
+    if sys.stderr.isatty() and not isinstance(sys.stderr, io.StringIO):
+        console = Console(stderr=True)
+        console.print(f"[red]{error}[/red] (trace_id: {trace_id})", soft_wrap=False)
+    else:
+        typer.echo(f"{error} (trace_id: {trace_id})", err=True)
     if verbose:
         typer.echo("", err=True)
         traceback.print_exc()

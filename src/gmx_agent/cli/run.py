@@ -12,8 +12,10 @@ in the run.
 from __future__ import annotations
 
 import inspect
+import io
 import logging
 import os
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +24,8 @@ from typing import Any
 import typer
 from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
+from rich.console import Console
+from rich.table import Table
 
 from gmx_agent.backends.base import Backend
 from gmx_agent.backends.registry import resolve_backend
@@ -37,6 +41,7 @@ from gmx_agent.core.fingerprint import (
     HASH_MODE_IDENTITY,
     compute_step_fingerprint,
 )
+from gmx_agent.core.i18n import Locale, resolve_locale, translate
 from gmx_agent.core.orchestrator import (
     StepExecution,
     default_worker_count,
@@ -68,6 +73,16 @@ run_app = typer.Typer(
 
 _logger = logging.getLogger("gmx_agent.cli.run")
 
+
+def _console() -> Console:
+    return Console()
+
+
+def _rich_terminal_output() -> bool:
+    """True when stdout is an interactive terminal, not a pipe or test capture buffer."""
+    return sys.stdout.isatty() and not isinstance(sys.stdout, io.StringIO)
+
+
 _REUSABLE_STATUSES = frozenset({SkillStatus.OK.value, SkillStatus.SKIPPED.value})
 
 
@@ -94,16 +109,39 @@ def _validate_capabilities(skill_cls: type[Skill[Any]], backend: Backend) -> Non
         )
 
 
-def _print_result(result: SkillResult, run_dir: Path) -> None:
-    cache_note = ", cache hit" if result.cache_hit else ""
-    typer.echo(
-        f"{result.skill} ({result.backend_used} backend, {result.duration_s:.3f}s{cache_note})"
+def _print_result(result: SkillResult, run_dir: Path, locale: Locale) -> None:
+    cache_note = translate("run.cache_hit_suffix", locale) if result.cache_hit else ""
+    header = translate(
+        "run.result_line",
+        locale,
+        skill=result.skill,
+        backend=result.backend_used,
+        backend_label=translate("run.backend_label", locale),
+        duration_s=result.duration_s,
+        cache_note=cache_note,
     )
-    for metric_name, metric in result.metrics.items():
-        typer.echo(f"  {metric_name}: {metric.render()}")
-    for warning in result.warnings:
-        typer.echo(f"warning: {warning}", err=True)
-    typer.echo(f"run directory: {run_dir}")
+    if _rich_terminal_output():
+        console = _console()
+        console.print(header)
+        if result.metrics:
+            table = Table(show_header=True, header_style="bold")
+            table.add_column(translate("run.metrics_table_column_name", locale))
+            table.add_column(translate("run.metrics_table_column_value", locale))
+            for metric_name, metric in result.metrics.items():
+                table.add_row(metric_name, metric.render())
+            console.print(table)
+        warning_prefix = translate("run.warning_prefix", locale)
+        for warning in result.warnings:
+            console.print(f"[yellow]{warning_prefix}[/yellow] {warning}")
+        console.print(translate("run.run_directory", locale, run_dir=run_dir), soft_wrap=False)
+    else:
+        typer.echo(header)
+        for metric_name, metric in result.metrics.items():
+            typer.echo(f"  {metric_name}: {metric.render()}")
+        warning_prefix = translate("run.warning_prefix", locale)
+        for warning in result.warnings:
+            typer.echo(f"{warning_prefix} {warning}", err=True)
+        typer.echo(translate("run.run_directory", locale, run_dir=run_dir))
 
 
 def _metrics_to_json(metrics: dict[str, Metric]) -> dict[str, dict[str, object]]:
@@ -406,18 +444,28 @@ def _summarize_and_exit(
     trace_id: str,
     verbose: bool,
     multi_skill: bool,
+    locale: Locale,
 ) -> None:
     failed_executions = [e for e in executions if e.error is not None]
     blocked = [e.skill for e in executions if e.blocked]
 
     if multi_skill and (failed_executions or blocked):
         if failed_executions:
-            typer.echo(
-                f"failed step(s): {', '.join(e.skill for e in failed_executions)}",
-                err=True,
+            message = translate(
+                "run.failed_steps",
+                locale,
+                steps=", ".join(e.skill for e in failed_executions),
             )
+            if _rich_terminal_output():
+                _console().print(message)
+            else:
+                typer.echo(message, err=True)
         if blocked:
-            typer.echo(f"blocked step(s): {', '.join(blocked)}", err=True)
+            message = translate("run.blocked_steps", locale, steps=", ".join(blocked))
+            if _rich_terminal_output():
+                _console().print(message)
+            else:
+                typer.echo(message, err=True)
         ok = [
             e.skill
             for e in executions
@@ -427,11 +475,19 @@ def _summarize_and_exit(
             and e.result.status in {SkillStatus.OK, SkillStatus.SKIPPED}
         ]
         if ok:
-            typer.echo(f"ok step(s): {', '.join(ok)}")
+            message = translate("run.ok_steps", locale, steps=", ".join(ok))
+            if _rich_terminal_output():
+                _console().print(message)
+            else:
+                typer.echo(message)
 
     if failed_executions:
         for execution in failed_executions:
-            typer.echo(f"{execution.error} (trace_id: {trace_id})", err=True)
+            error_line = f"{execution.error} (trace_id: {trace_id})"
+            if _rich_terminal_output():
+                _console().print(f"[red]{error_line}[/red]", soft_wrap=False)
+            else:
+                typer.echo(error_line, err=True)
             if verbose and execution.error is not None:
                 typer.echo("", err=True)
                 if execution.error.__cause__ is not None:
@@ -460,6 +516,7 @@ def _run_targets(
 ) -> None:
     state: AppState = ctx.obj
     effective_verbose = state.verbose or verbose
+    locale = resolve_locale(state.settings)
     started: _StartedRun | None = None
     start = time.monotonic()
     plan: ExecutionPlan | None = None
@@ -501,18 +558,34 @@ def _run_targets(
             steps=_plan_step_records(plan),
         )
 
-        outcome = _execute_plan(
-            plan,
-            params_by_skill=params_by_skill,
-            state=state,
-            started=started,
-            strict_hash=strict_hash,
-            workers=workers,
-            frame_parallel=frame_parallel,
-            previous_trace=previous_trace,
-            use_process_pool=use_process_pool,
-            executor_factory=executor_factory,
-        )
+        status_message = translate("run.status_running", locale, n=len(plan.steps))
+        if _rich_terminal_output():
+            with _console().status(status_message):
+                outcome = _execute_plan(
+                    plan,
+                    params_by_skill=params_by_skill,
+                    state=state,
+                    started=started,
+                    strict_hash=strict_hash,
+                    workers=workers,
+                    frame_parallel=frame_parallel,
+                    previous_trace=previous_trace,
+                    use_process_pool=use_process_pool,
+                    executor_factory=executor_factory,
+                )
+        else:
+            outcome = _execute_plan(
+                plan,
+                params_by_skill=params_by_skill,
+                state=state,
+                started=started,
+                strict_hash=strict_hash,
+                workers=workers,
+                frame_parallel=frame_parallel,
+                previous_trace=previous_trace,
+                use_process_pool=use_process_pool,
+                executor_factory=executor_factory,
+            )
     except Exception as exc:
         if started is not None and plan is not None:
             error = classify(exc)
@@ -579,13 +652,14 @@ def _run_targets(
 
     for execution in outcome.executions:
         if execution.result is not None and not execution.blocked:
-            _print_result(execution.result, started.run_dir)
+            _print_result(execution.result, started.run_dir, locale)
 
     _summarize_and_exit(
         outcome.executions,
         trace_id=state.trace_id,
         verbose=effective_verbose,
         multi_skill=len(plan.targets) > 1,
+        locale=locale,
     )
 
 
