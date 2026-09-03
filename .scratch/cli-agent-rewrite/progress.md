@@ -202,6 +202,7 @@
 | 单位契约测试用「`Params` 里有 `demo` 字段」筛选要跑的技能 | 12、13、14、15 号票 | 09 号票的 `tests/unit/test_unit_contract.py` | 对 rmsd/rmsf 成立（两者都有 `demo`），但 hbond/gyrate/pca/fel 若没有 `demo` 参数，契约就**静默地不再覆盖它们**、测试照绿。同 02 号票「过度排除导致 CI 恒绿」的形态。判据须换成显式的、缺失即失败的东西 |
 | 单位契约断言「每个带单位的 FLOAT 指标都声明 `nm`」 | 15 号票（自由能 kJ/mol）、27 号票（基准耗时秒） | 09 号票的单位契约测试 | 届时这条断言会挡路。**响亮地失败而非静默通过**，故可接受，但记录在此以免那时被误当成回归 |
 | `Backend.check_pbc()` 在 ABC 上的默认实现是 no-op | 10、11 号票（GROMACS 后端与降级） | 09 号票的 `backends/base.py` | GROMACS 后端若不实现它，PBC 检查**静默不做**——用户拿到没有告警的错误结果，而不是报错。派 10 与 11 时必须点名这条 |
+| 涉及真实磁盘文件（尤其第三方包内置测试数据）的指纹/哈希，字面值随 venv 安装时刻变化 | 33 号票的指纹收口测试 | `core/fingerprint.py` 折入 `InputFile.mtime_ns` 的设计 | 子 agent 在自己 worktree 独立 `uv sync` 出的 venv 里把某次实测哈希 pin 成断言字面值，在**任何其他 venv**（合并树、CI、下一次 clone）上都会稳定翻红——不是随机 flaky，是环境决定论的必然失败。已在合并后独立重跑发现并改为「同进程内公式等价 + 确定性 + 不等性」三类断言，不再 pin 字面值。派往后任何涉及 fingerprint/hash 的票据都要点名这条，禁止在测试里 `assert x == "<字面十六进制>"` 除非该值来自 `tmp_path` 合成的、内容/mtime 完全受测试控制的输入 |
 | ~~PBC 检查依赖每个技能自己记得调用 `ctx.backend.check_pbc()`~~（**已收口，2026-09-03**） | ~~12、13、14、15 号票~~ | ~~09 号票的调用约定~~ | 曾经在 `rmsf`/`hbond`/`gyrate`/`pca` 上兑现为真实缺口（见「合并后仍未闭合的缺口」）。已改为单一收口处：技能不再自己调用 `check_pbc()`，改为覆盖 `Skill.pbc_check_inputs()`，真正的调用在 `core/orchestrator.py::_pbc_warnings_before_run()`（`run_skill_in_process`/`_run_skill_worker` 两个——也是唯一两个——`skill.run()` 调用点之前）。**新技能票据须知**：若新技能直接加载轨迹/调用 `Backend.compute_*`，必须覆盖 `pbc_check_inputs()`（模式同 `describe_inputs()`，复用同一个 `_resolve_input_paths()`）；若新技能只消费上游技能产物（像 `fel` 消费 `pca`），保持默认 `None` 但必须给 `requires` 填非空——`tests/unit/test_pbc_coverage.py` 的守护测试会在两者都不满足时报错，不会静默漏过 |
 | `manifest.inputs` 来自**单个** `SkillResult.input_files` | 08 号票（多技能一次执行） | 04 号票的 `write_manifest` 调用点 | N 个技能时 manifest 静默只记下其中一个技能的输入；若朴素拼接，共享的同一条轨迹会重复 N 次。需要在 CLI 侧做去重合并，或把采集点搬到 `ctx` 侧的输入注册表 |
 | `InputFile` 的 `(path, size_bytes, mtime_ns)` 三元组就是「输入文件标识」 | 06 号票的步骤指纹、FR-ART-3 | 04 号票的 `core/artifact.py` | 06 必须复用它而不是另定义一套，否则默认模式与 `--strict-hash` 模式对「同一个输入」的判断会不一致。`--strict-hash` 的内容哈希变体应加在这里，不要平行造一个新类型 |
@@ -656,7 +657,17 @@ uv run gmxa run rmsd --demo && uv run gmxa run rmsd --demo --resume <dir>
 - `git diff --stat` 核对第 1/2 项改动面：六技能文件均为净删减（各减 30 行左右的重复 `_resolve_input_paths`），新增 `core/input_resolution.py`（53 行）+ 对应测试、`core/fingerprint.py::fingerprint_for_skill_step`（+34 行）+ 对应测试，调用点集中在 `cli/run.py`/`cli/plan.py`/`core/orchestrator.py`，与回报描述一致。
 - 第 3/4 项方案论证读过，理由站得住：第 3 项的"多技能 DAG 场景下`最近目录`未必是合法 resume 目标"的正确性顾虑成立；第 4 项引用的 05 号票可插拔契约（`build_params_for_skills()` 只吃 CLI kwargs）与代码现状核对一致，接受"设计本意，非缺口"的结论。
 - **本轮曾发生一次严重的进程资源事故**（记录在案，供后续会话警惕）：30/33 两个子 agent 在多次连接故障重试过程中，各自遗留了数十个未清理的 `uv run pytest` 全量测试僵尸进程（每个约 5-27 分钟 CPU 时间），系统 1 分钟 load average 一度飙到 **107**（12 核机器），推测正是这批本身导致后续连接反复失败的根因（资源饱和→工具调用超时）。编排者用 `pgrep -f "gmx-agent-ticket3[03]"` 批量 `kill -9` 清理后 load 迅速回落至个位数，随后的验证与合并才顺利完成。**教训**：子 agent 反复报"connection failed"且间隔很短时，不要无脑继续 resume/重派，先用 `ps aux`/`uptime` 检查是否是资源耗尽，必要时先清理僵尸进程再继续。
-- 合并（`--no-ff`）后合并树上独立重跑 CI 全六步 + 六条回归锚点，结果见下方合并提交后的验证记录。
+- 合并（`--no-ff`，`66d110a`）：`.scratch/cli-agent-rewrite/progress.md`/`issues/33-*.md` 两处纯文本冲突（都是"HEAD 记了派出、分支记了落地"的顺序追加型），手工合并保留双方内容；`git diff --stat 28d937c..66d110a -- 'src/*' 'tests/*'` 确认零差异，合并本身未引入任何代码改动。
+
+**合并树上独立重跑 CI 全六步，发现一个真实问题（子 agent 自报的隔离 worktree 里未暴露）**：`uv run pytest` 报 2 个失败——`test_fingerprint_for_skill_step.py` 的两条断言，实测哈希与 33 号票回报里的"金标"哈希不一致。诊断：该测试把 demo 轨迹（`MDAnalysisTests` 包内置 PSF/DCD）的步骤指纹**硬编码成字面 sha256 字符串**断言相等,但指纹载荷里折入了 `InputFile.mtime_ns`——这是磁盘文件的真实 mtime,取决于`uv sync`把 wheel 解到哪个 venv、什么时候解的,不是代码的属性。33 号票的子 agent 在自己那个 worktree 独立 `uv sync` 出来的 venv 里生成"金标"值,在合并树（另一个独立 venv,`uv sync` 时间点不同）上复现,mtime 自然不同,哈希随之不同——**两次运行都内部自洽（各自都是稳定值),只是两个 venv 之间不一致**,证实是环境相关而非代码回归。对照既有 `tests/unit/test_fingerprint.py` 的既定写法（用 `tmp_path` 合成文件 + 只断言确定性/不等性,从不字面 pin 一个 sha256 值),33 号票新写的测试偏离了这个约定。**这正是"合并后必须独立重跑 CI,不能只信子 agent 自报"这条铁律要抓的那类问题**——子 agent 在自己 worktree 里跑是绿的（自证），到了一个新 venv（合并树、以及未来任何一次新 clone 的 CI）就会稳定翻红。
+
+**编排者直接改测试修复**（改动足够小、足够确定，参照先例 `176db0b` 不派子 agent 返工）：`tests/unit/test_fingerprint_for_skill_step.py` 改为"同进程内把 `fingerprint_for_skill_step()` 的结果与手动重新拼一遍 `describe_inputs()` + `compute_step_fingerprint()`（它包裹的底层 seam）比较是否相等"——验证的是"收口后与收口前的公式等价"，不 pin 任何字面哈希；另加确定性（连跑两次相同）与"折入 upstream 指纹后哈希必须变、且随 upstream 值变化"两条断言，覆盖原测试想验证但方式不对的同一批行为。提交 `75262e5`。
+
+**修复后独立重跑**：CI 全六步在合并树上全绿（**410 passed, 1 deselected, 95.31% 覆盖率**——比 33 分支自报的 409 多一个测试，因为新写法把原来 2 个测试拆成了 3 个更细的断言）；六条既有回归锚点逐位复核，与账本钉死数值完全一致（rmsd/rmsf/gyrate/hbond/pca/fel，数值同上，未变）。
+
+**教训记录**：任何以真实磁盘文件（尤其第三方包内置的测试数据）算出的指纹/哈希，写测试时只能断言"确定性"与"变了会不同"，绝不能字面 pin 一次性算出的具体值——这类值天然绑定运行它的那个 venv 的安装时刻，换一台机器/换一次 `uv sync` 就会稳定翻红，包括真实 CI。派往后任何涉及 fingerprint/hash 的票据时应把这条写进「跨票据耦合」或派票裁定，避免再犯。
+
+**清理**：`ticket/33-tech-debt-round2` 对应的隔离 worktree（`../gmx-agent-ticket33`）与分支已清理。
 
 ## 22 号票落地记录（2026-09-03，本轮）
 
