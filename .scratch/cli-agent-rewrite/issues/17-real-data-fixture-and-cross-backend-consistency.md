@@ -8,15 +8,19 @@
 
 这些测试标记为需要外部数据，**默认跳过、不进 CI**，只在本地执行。
 
-**Blocked by:** 10, 15，以及外部数据到位（见下）
+**Blocked by:** 10, 15（均已 done），以及服务器上数据路径 + GROMACS 基准输出到位（见下）
 
-**Status:** ready-for-agent
+**Status:** ready-for-agent（脚手架：`scripts/prepare_real_system_benchmark.sh`、`tests/integration/test_real_system_cross_backend.py`；numeric parity 待实现）
 
-**PRD:** FR-TEST-3/4、M2-3、附录 B、边界 B-7
+## 外部输入依赖（服务器路径，不必拷到本机）
 
-## 外部输入依赖
+在**已有轨迹的服务器**上 clone 本仓库，设置：
 
-本票需要用户通过 SSH 从另一台有数据的机器提供以下内容，总体积不超过 50 MB：
+- `GMXA_REAL_TOPOLOGY` — 拓扑文件绝对路径
+- `GMXA_REAL_TRAJECTORY` — 轨迹文件绝对路径
+- `GMXA_REAL_SYSTEM_DIR` — 基准输出目录（`Settings.real_system_dir` / `GMXA_REAL_SYSTEM_DIR`）
+
+运行 `scripts/prepare_real_system_benchmark.sh` 生成 `benchmarks/*.xvg` 与 `system.meta.toml`，再跑 `uv run pytest tests/integration/test_real_system_cross_backend.py -m requires_data`。
 
 | 项 | 要求 |
 |---|---|

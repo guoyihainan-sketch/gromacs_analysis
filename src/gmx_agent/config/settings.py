@@ -131,6 +131,14 @@ class Settings(BaseSettings):
             "keeping MDAnalysis as the default compute path."
         ),
     )
+    real_system_dir: Path | None = Field(
+        default=None,
+        description=(
+            "Optional path to a real-system benchmark bundle for ticket-17 parity tests. "
+            "When unset, those tests skip. Set via GMXA_REAL_SYSTEM_DIR on the server "
+            "that already holds the trajectory (no need to copy data to your laptop)."
+        ),
+    )
 
 
 @dataclass(frozen=True)

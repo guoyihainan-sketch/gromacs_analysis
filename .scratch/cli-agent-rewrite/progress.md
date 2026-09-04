@@ -151,14 +151,14 @@
 | 07 | 配置分层与 config show | **landed, 已批量复核** | 隔离分支 `8c6e8a0` + 合并 `6522924`。批量复核未在此票范围内发现活跃正确性 bug；CLI 配置层未接进 `gmxa run` 记入「待处理技术债」 |
 | 08 | DAG 编排与跨任务并行 | **landed, 已批量复核** | 隔离分支 `acda9de` + 合并 `f4f082a`。三处裸 `assert` 已随修复轮 `c5a1474` 移除；死代码/加速比断言等记入「待处理技术债」 |
 | 09 | 单位契约与 PBC 检查 | **landed, 已批量复核** | 隔离分支 `4e9d579` + 合并 `04e78b7`。PBC 缺口已在本会话早前收口为单一收口处（见「合并后仍未闭合的缺口」小节） |
-| 10 | GROMACS 后端与索引组解析 | **wip（用户手动派出）** | 前置 05+09 已满足；派票 prompt 已交给用户在独立会话/worktree 里跑，分支约定为 `ticket/10-gmx-backend`。**编排者不要重复派这张票**，等分支出现后按常规流程独立验证再合并 |
-| 11 | 后端优雅降级 | todo | |
+| 10 | GROMACS 后端与索引组解析 | **done** | `7463a80` → 合并 `rewrite/cli-agent`（`--no-ff`，无冲突）。与 11 同批落地（graceful fallback 同分支） |
+| 11 | 后端优雅降级 | **done** | 同上。`--backend gmx` 在无 GROMACS 机器上自动回退 MDAnalysis 并打印告警 |
 | 12 | 氢键 | **landed, 已批量复核** | 隔离分支 `ea828a2` + 合并 `d566e81`。帧号越界隐患已随修复轮 `c5a1474` 修正（改用按绝对帧号计数的 `Counter`） |
 | 13 | 回旋半径（自实现可并行类） | **landed, 已批量复核** | 隔离分支 `877f78b` + 合并 `bc9988f`。批量复核未在此票范围内发现活跃正确性 bug；串并一致性测试未走真实并行后端记入「待处理技术债」 |
 | 14 | 主成分分析 | **landed, 已批量复核** | 隔离分支 `b2e69ca` + 合并 `2d65970`。`variance_fraction` 归一化分母 bug 已随修复轮 `c5a1474` 修正，`pc1_variance_fraction` 新回归锚点 `0.892400` |
 | 15 | 自由能景观与依赖自动补全实证 | **done** | 隔离分支 `ticket/15-fel-skill` → 合并 `b953505`，已进 `rewrite/cli-agent`（分支已清理） |
 | 16 | 帧级并行与支持矩阵守护 | **done** | 隔离分支 `ticket/16-frame-parallel-support-matrix` → 合并 `e1e0220` + 缺口修复 `176db0b`，已进 `rewrite/cli-agent`（分支已清理） |
-| 17 | 真实数据与双后端一致性 | **blocked** | 等外部数据，见下 |
+| 17 | 真实数据与双后端一致性 | **blocked（脚手架已就绪）** | 10 已 done；数据留在服务器、设 `GMXA_REAL_SYSTEM_DIR` 即可，见下 |
 | 18 | 图表与三件产物 | **done** | 隔离分支 `ticket/18-plots-and-artifacts` → 合并 `3daba56`，已进 `rewrite/cli-agent`（分支已清理） |
 | 19 | 汇总报告 | **done** | 隔离分支 `ticket/19-summary-report` → 合并 `0031771`，已进 `rewrite/cli-agent`（分支已清理） |
 | 20 | 终端富文本与中英切换 | **done** | 隔离分支 `ticket/20-rich-terminal-i18n`，commit `9194061` → 合并 `71b6fe5`，已进 `rewrite/cli-agent`（分支已清理） |
@@ -700,7 +700,19 @@ uv run gmxa run rmsd --demo && uv run gmxa run rmsd --demo --resume <dir>
 
 **清理**：`ticket/31-toy-skill-pluggability-drill` 对应的隔离 worktree（`../gmx-agent-ticket31`）与分支已清理。
 
-**至此 29-33 号票全部落地。10 号票仍在等用户手动完成（`ticket/10-gmx-backend` 分支尚未出现）。剩余 todo：11（blocked by 10）、17（blocked，等外部数据）、28（blocked by 17）。主线上再无可派的 ready 票据——下一步是持续关注 10 号票分支，或按用户指示评估是否需要新一轮技术债/功能票。**
+**至此 10/11 与 29-33 号票全部落地。剩余 todo：17（需用户在服务器上设路径并跑基准脚本）、28（blocked by 17）。**
+
+## 10+11 号票（GROMACS 后端 + 优雅降级）落地记录（2026-09-04，本轮）
+
+用户授权编排者接手（原「用户手动派 10 号票」裁定撤销）。隔离分支 `ticket/10-gmx-backend`（commit `7463a80`）→ 合并 `rewrite/cli-agent`（`--no-ff`，**无冲突**）。**10 与 11 同批实现**。
+
+**实现摘要**：`GmxBackend`（rmsd/rmsf）、索引组按名解析、`.xvg` 解析器、`--backend {auto,mdanalysis,gmx}`、gmx 不可用时最多一次回退 MDAnalysis 并写入 trace/终端告警。
+
+**编排者独立核验**：隔离 + 合并树 CI 全六步均为 **454 passed, ~94% 覆盖率**；六条回归锚点逐位不变；`test_backend_fallback` 通过。
+
+**清理**：`../gmx-agent-ticket10` worktree 与 `ticket/10-gmx-backend` 分支已清理。
+
+**17 号票服务器工作流（不必把大数据拷到本机）**：仓库拷到轨迹所在服务器 → 设 `GMXA_REAL_TOPOLOGY`/`GMXA_REAL_TRAJECTORY`/`GMXA_REAL_SYSTEM_DIR` → 跑 `scripts/prepare_real_system_benchmark.sh` → `pytest -m requires_data`。numeric parity 断言仍为 17 剩余工作。
 
 ## 22 号票落地记录（2026-09-03，本轮）
 
@@ -798,9 +810,17 @@ uv run gmxa run rmsd --demo && uv run gmxa run rmsd --demo --resume <dir>
 
 ## 17 号票的外部输入依赖
 
-这是唯一被外部输入阻塞的票据。需要用户通过 SSH 从另一台有数据的机器提供：降采样至 200–500 帧且已做周期性边界修正的真实蛋白轨迹、对应拓扑与索引文件、**以及在源机器上用 GROMACS 原生命令跑出的全套基准输出**（双后端数值一致性测试的唯一真源，缺此项该验收作废）、加体系元信息。总体积不超过 50 MB。详细规格见该票据正文与 PRD 附录 B。
+**不必 SSH/拷贝大轨迹到本机。** 把仓库拷到**已有数据的服务器**，用环境变量指向路径即可：
 
-它不阻塞任何主线票据，只阻塞 28 号票的覆盖率徽章。
+| 变量 | 含义 |
+|---|---|
+| `GMXA_REAL_TOPOLOGY` | 拓扑（`.tpr` 优先） |
+| `GMXA_REAL_TRAJECTORY` | 轨迹（`.xtc`/`.trr`） |
+| `GMXA_REAL_SYSTEM_DIR` | 基准输出与元数据目录（写入 `Settings.real_system_dir`） |
+
+在服务器上跑 `scripts/prepare_real_system_benchmark.sh` 生成 GROMACS 基准 `.xvg`，再跑 `uv run pytest tests/integration/test_real_system_cross_backend.py -m requires_data`。numeric parity 断言待 17 号票实现（脚手架已入库）。
+
+它不阻塞主线，只阻塞 28 号票的覆盖率徽章。
 
 ## 派票 prompt 模板
 
