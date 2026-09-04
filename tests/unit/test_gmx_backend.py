@@ -1,0 +1,98 @@
+"""GmxBackend command assembly and subprocess seams (ticket 10)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from gmx_agent.backends.gmx_backend import GmxBackend
+from gmx_agent.backends.gmx_subprocess import GmxCommandResult
+from gmx_agent.core.errors import BackendError, UserInputError
+
+_FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "gmx"
+
+
+def test_compute_rmsd_builds_argv_with_ntomp_and_group_stdin(monkeypatch, tmp_path: Path) -> None:
+    # load_index_groups reads a sibling .ndx next to the topology path.
+    top = tmp_path / "system.tpr"
+    top.write_text("stub")
+    ndx = tmp_path / "system.ndx"
+    ndx.write_text(_FIXTURES.joinpath("sample.ndx").read_text())
+    traj = tmp_path / "traj.xtc"
+    traj.write_text("stub")
+
+    captured: dict[str, object] = {}
+
+    def fake_run(args, *, stdin, timeout_s=3600, cwd=None):
+        captured["args"] = args
+        captured["stdin"] = stdin
+        out_xvg = Path(args[args.index("-o") + 1])
+        out_xvg.write_text("0.0 0.1\n1.0 0.2\n")
+        return GmxCommandResult(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.gmx_backend.run_gmx_command", fake_run)
+
+    backend = GmxBackend()
+    result = backend.compute_rmsd(
+        topology=top,
+        trajectory=traj,
+        selection="protein and name CA",
+        frame_parallel=True,
+        n_workers=4,
+    )
+
+    args = captured["args"]
+    assert args[0] == "rms"
+    assert "-ntomp" in args
+    assert args[args.index("-ntomp") + 1] == "4"
+    assert captured["stdin"] == "2\n3\n"  # Backbone #2, C-alpha #3
+    assert result.rmsd_nm == [0.1, 0.2]
+
+
+def test_compute_rmsd_unknown_group_raises_user_input_error(monkeypatch, tmp_path: Path) -> None:
+    top = tmp_path / "system.tpr"
+    top.write_text("stub")
+    ndx = tmp_path / "system.ndx"
+    ndx.write_text("[ Protein ]\n 1\n")
+    traj = tmp_path / "traj.xtc"
+    traj.write_text("stub")
+
+    backend = GmxBackend()
+    with pytest.raises(UserInputError, match="Available groups"):
+        backend.compute_rmsd(
+            topology=top,
+            trajectory=traj,
+            selection="protein and name CA",
+        )
+
+
+def test_compute_rmsf_parses_residue_column(monkeypatch, tmp_path: Path) -> None:
+    top = tmp_path / "system.tpr"
+    top.write_text("stub")
+    ndx = tmp_path / "system.ndx"
+    ndx.write_text(_FIXTURES.joinpath("sample.ndx").read_text())
+    traj = tmp_path / "traj.xtc"
+    traj.write_text("stub")
+
+    def fake_run(args, *, stdin, timeout_s=3600, cwd=None):
+        out_xvg = Path(args[args.index("-o") + 1])
+        out_xvg.write_text("1 0.11\n2 0.22\n")
+        return GmxCommandResult(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.gmx_backend.run_gmx_command", fake_run)
+
+    backend = GmxBackend()
+    result = backend.compute_rmsf(topology=top, trajectory=traj, selection="protein")
+    assert result.resids == [1, 2]
+    assert result.rmsf_nm == [0.11, 0.22]
+
+
+def test_unimplemented_capabilities_raise_backend_error(tmp_path: Path) -> None:
+    backend = GmxBackend()
+    top = tmp_path / "t"
+    top.write_text("x")
+    with pytest.raises(BackendError, match="hydrogen-bond"):
+        backend.compute_hbonds(topology=top, trajectory=top)
+    with pytest.raises(BackendError, match="radius of gyration"):
+        backend.compute_gyrate(topology=top, trajectory=top, selection="protein")

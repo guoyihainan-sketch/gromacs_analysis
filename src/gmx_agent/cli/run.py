@@ -28,13 +28,14 @@ from rich.console import Console
 from rich.table import Table
 
 from gmx_agent.backends.base import Backend
-from gmx_agent.backends.registry import resolve_backend
+from gmx_agent.backends.resolution import resolve_run_backend
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.params import build_params_signature
 from gmx_agent.cli.run_group import RunSkillGroup
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
+from gmx_agent.core.capability import Capability
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import BackendError, InternalError, LLMError, classify
 from gmx_agent.core.fingerprint import fingerprint_for_skill_step
@@ -100,6 +101,7 @@ class _StartedRun:
     run_dir: Path
     created_at: str
     backend: Backend
+    backend_warnings: tuple[str, ...]
     resumed_from: str | None
     plan: ExecutionPlan
 
@@ -117,6 +119,28 @@ def validate_skill_capabilities(skill_cls: type[Skill[Any]], backend: Backend) -
         raise BackendError(
             f"backend '{backend.name}' does not support required capability: {names}"
         )
+
+
+def _collect_required_capabilities(plan: ExecutionPlan) -> frozenset[Capability]:
+    required: set[Capability] = set()
+    for step in plan.steps:
+        required.update(get_skill(step.skill).required_capabilities)
+    return frozenset(required)
+
+
+def _apply_backend_warnings(
+    executions: list[StepExecution], backend_warnings: tuple[str, ...]
+) -> list[StepExecution]:
+    if not backend_warnings:
+        return executions
+    patched: list[StepExecution] = []
+    for execution in executions:
+        if execution.result is None or execution.blocked:
+            patched.append(execution)
+            continue
+        execution.result.warnings = [*backend_warnings, *execution.result.warnings]
+        patched.append(execution)
+    return patched
 
 
 def _print_result(result: SkillResult, run_dir: Path, locale: Locale) -> None:
@@ -585,6 +609,7 @@ def run_from_targets(
     thought: str | None = None,
     rationales: dict[str, str] | None = None,
     generation: dict[str, object] | None = None,
+    backend_choice: str | None = None,
     **kwargs: Any,
 ) -> None:
     state: AppState = ctx.obj
@@ -596,9 +621,13 @@ def run_from_targets(
     try:
         plan = build_execution_plan(targets, get_skill=get_skill)
         params_by_skill = build_params_for_skills([step.skill for step in plan.steps], kwargs)
-        backend = resolve_backend(state.settings.default_backend)
-        for step in plan.steps:
-            validate_skill_capabilities(get_skill(step.skill), backend)
+        requested_backend = backend_choice or state.settings.default_backend
+        resolution = resolve_run_backend(
+            requested_backend,
+            prefer_gmx=state.settings.prefer_gmx,
+            required_capabilities=_collect_required_capabilities(plan),
+        )
+        resolved_backend = resolution.backend
 
         previous_trace: TraceRecord | None = None
         if resume is not None:
@@ -608,7 +637,8 @@ def run_from_targets(
             started = _StartedRun(
                 run_dir=run_dir,
                 created_at=previous_manifest.created_at,
-                backend=backend,
+                backend=resolved_backend,
+                backend_warnings=resolution.warnings,
                 resumed_from=previous_trace.trace_id,
                 plan=plan,
             )
@@ -619,7 +649,8 @@ def run_from_targets(
             started = _StartedRun(
                 run_dir=run_dir,
                 created_at=created_at,
-                backend=backend,
+                backend=resolved_backend,
+                backend_warnings=resolution.warnings,
                 resumed_from=None,
                 plan=plan,
             )
@@ -704,6 +735,8 @@ def run_from_targets(
     if started is None:
         raise InternalError("run_from_targets: no exception but the run never started")
     plan = started.plan
+    patched_executions = _apply_backend_warnings(outcome.executions, started.backend_warnings)
+    outcome = _RunOutcome(executions=patched_executions, all_input_files=outcome.all_input_files)
 
     trace_steps = [
         _trace_step_from_execution(execution, backend_name=started.backend.name)
@@ -821,6 +854,19 @@ def _common_run_parameters() -> list[inspect.Parameter]:
             ),
             annotation=bool,
         ),
+        inspect.Parameter(
+            "backend",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                None,
+                "--backend",
+                help=(
+                    "Compute backend: mdanalysis (default path), gmx (native GROMACS "
+                    "when installed), or auto (respect prefer_gmx in config)."
+                ),
+            ),
+            annotation=str | None,
+        ),
     ]
 
 
@@ -835,6 +881,7 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         strict_hash: bool = False,
         workers: int | None = None,
         frame_parallel: bool = False,
+        backend: str | None = None,
         **kwargs: Any,
     ) -> None:
         _ = workers  # single-skill runs stay in-process; --workers applies to multi only
@@ -845,6 +892,7 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
             resume=resume,
             strict_hash=strict_hash,
             frame_parallel=frame_parallel,
+            backend_choice=backend,
             use_process_pool=False,
             **kwargs,
         )
@@ -891,6 +939,7 @@ def _build_multi_run_command() -> Any:
         strict_hash: bool = False,
         workers: int | None = None,
         frame_parallel: bool = False,
+        backend: str | None = None,
         **kwargs: Any,
     ) -> None:
         run_from_targets(
@@ -901,6 +950,7 @@ def _build_multi_run_command() -> Any:
             strict_hash=strict_hash,
             workers=workers,
             frame_parallel=frame_parallel,
+            backend_choice=backend,
             use_process_pool=True,
             **kwargs,
         )

@@ -1,0 +1,152 @@
+"""GROMACS subprocess backend for RMSD and RMSF (ticket 10).
+
+Uses native ``gmx rms`` / ``gmx rmsf`` with index groups resolved by name.
+OpenMP thread count is forwarded via ``-ntomp`` (FR-PAR-4).
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+
+from gmx_agent.backends.base import (
+    Backend,
+    GyrateBackendResult,
+    HbondBackendResult,
+    RmsdBackendResult,
+    RmsfBackendResult,
+)
+from gmx_agent.backends.gmx_selection import rmsd_group_names, rmsf_group_name
+from gmx_agent.backends.gmx_subprocess import run_gmx_command
+from gmx_agent.backends.index_groups import load_index_groups, resolve_group_index
+from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+from gmx_agent.backends.xvg import parse_xvg_file
+from gmx_agent.core.capability import Capability
+from gmx_agent.core.errors import BackendError
+
+
+def _openmp_threads(*, frame_parallel: bool, n_workers: int | None) -> int:
+    if frame_parallel and n_workers is not None:
+        return max(1, n_workers)
+    return max(1, os.cpu_count() or 1)
+
+
+class GmxBackend(Backend):
+    name = "gmx"
+    capabilities = frozenset({Capability.RMSD, Capability.RMSF})
+
+    def compute_rmsd(
+        self,
+        topology: Path,
+        trajectory: Path,
+        selection: str,
+        *,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
+    ) -> RmsdBackendResult:
+        fit_name, rmsd_name = rmsd_group_names(selection)
+        groups = load_index_groups(topology)
+        fit_index = resolve_group_index(fit_name, groups)
+        rmsd_index = resolve_group_index(rmsd_name, groups)
+        n_threads = _openmp_threads(frame_parallel=frame_parallel, n_workers=n_workers)
+
+        with tempfile.TemporaryDirectory(prefix="gmx-agent-rmsd-") as tmp:
+            out_xvg = Path(tmp) / "rmsd.xvg"
+            completed = run_gmx_command(
+                [
+                    "rms",
+                    "-s",
+                    str(topology),
+                    "-f",
+                    str(trajectory),
+                    "-o",
+                    str(out_xvg),
+                    "-xvg",
+                    "none",
+                    "-ntomp",
+                    str(n_threads),
+                ],
+                stdin=f"{fit_index}\n{rmsd_index}\n",
+            )
+            if completed.returncode != 0 or not out_xvg.is_file():
+                stderr = completed.stderr.strip() or completed.stdout.strip() or "unknown error"
+                raise BackendError(f"gmx rms failed: {stderr}")
+
+            series = parse_xvg_file(out_xvg)
+            if not series.primary_y:
+                raise BackendError("gmx rms produced an empty .xvg file")
+            return RmsdBackendResult(rmsd_nm=list(series.primary_y))
+
+    def compute_rmsf(self, topology: Path, trajectory: Path, selection: str) -> RmsfBackendResult:
+        group_name = rmsf_group_name(selection)
+        groups = load_index_groups(topology)
+        group_index = resolve_group_index(group_name, groups)
+
+        with tempfile.TemporaryDirectory(prefix="gmx-agent-rmsf-") as tmp:
+            out_xvg = Path(tmp) / "rmsf.xvg"
+            completed = run_gmx_command(
+                [
+                    "rmsf",
+                    "-s",
+                    str(topology),
+                    "-f",
+                    str(trajectory),
+                    "-o",
+                    str(out_xvg),
+                    "-res",
+                    "-xvg",
+                    "none",
+                ],
+                stdin=f"{group_index}\n",
+            )
+            if completed.returncode != 0 or not out_xvg.is_file():
+                stderr = completed.stderr.strip() or completed.stdout.strip() or "unknown error"
+                raise BackendError(f"gmx rmsf failed: {stderr}")
+
+            series = parse_xvg_file(out_xvg)
+            if not series.primary_y:
+                raise BackendError("gmx rmsf produced an empty .xvg file")
+
+            # gmx rmsf -res writes (residue_number, rmsf_nm); x-axis is resid.
+            resids = [int(round(value)) for value in series.x_values]
+            return RmsfBackendResult(resids=resids, rmsf_nm=list(series.primary_y))
+
+    def compute_hbonds(
+        self,
+        topology: Path,
+        trajectory: Path,
+        *,
+        distance_cutoff_nm: float = 0.3,
+        angle_cutoff_deg: float = 150.0,
+        top_n_pairs: int = 5,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
+    ) -> HbondBackendResult:
+        _ = (
+            topology,
+            trajectory,
+            distance_cutoff_nm,
+            angle_cutoff_deg,
+            top_n_pairs,
+            frame_parallel,
+            n_workers,
+        )
+        raise BackendError("gmx backend does not implement hydrogen-bond analysis yet")
+
+    def compute_gyrate(
+        self,
+        topology: Path,
+        trajectory: Path,
+        selection: str,
+        *,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
+    ) -> GyrateBackendResult:
+        _ = (topology, trajectory, selection, frame_parallel, n_workers)
+        raise BackendError("gmx backend does not implement radius of gyration yet")
+
+    def check_pbc(self, topology: Path, trajectory: Path, selection: str = "all") -> list[str]:
+        # Reuse the MDAnalysis heuristic so PBC warnings are not silently skipped
+        # on the gmx path (cross-ticket coupling noted in progress.md).
+        return MDAnalysisBackend().check_pbc(topology, trajectory, selection)
