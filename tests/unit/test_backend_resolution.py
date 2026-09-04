@@ -1,0 +1,89 @@
+"""Backend selection and graceful fallback (ticket 11)."""
+
+from __future__ import annotations
+
+import itertools
+
+import pytest
+
+from gmx_agent.backends.gmx_backend import GmxBackend
+from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+from gmx_agent.backends.resolution import resolve_run_backend
+from gmx_agent.core.capability import Capability
+from gmx_agent.core.errors import BackendError
+
+
+@pytest.mark.parametrize(
+    ("gmx_installed", "prefer_gmx", "requested", "gmx_can_satisfy"),
+    list(
+        itertools.product(
+            [False, True],
+            [False, True],
+            ["auto", "gmx"],
+            [True, False],
+        )
+    ),
+)
+def test_auto_and_gmx_selection_matrix(
+    monkeypatch,
+    gmx_installed: bool,
+    prefer_gmx: bool,
+    requested: str,
+    gmx_can_satisfy: bool,
+) -> None:
+    monkeypatch.setattr("gmx_agent.backends.resolution.probe_gmx_available", lambda: gmx_installed)
+    required = frozenset({Capability.RMSD}) if gmx_can_satisfy else frozenset({Capability.HBOND})
+
+    if requested == "gmx" and (not gmx_installed or not gmx_can_satisfy):
+        resolution = resolve_run_backend(
+            requested, prefer_gmx=prefer_gmx, required_capabilities=required
+        )
+        assert isinstance(resolution.backend, MDAnalysisBackend)
+        assert resolution.warnings
+        assert "fell back" in resolution.warnings[0]
+        return
+
+    if requested == "auto":
+        use_gmx = gmx_installed and prefer_gmx and gmx_can_satisfy
+        resolution = resolve_run_backend(
+            requested, prefer_gmx=prefer_gmx, required_capabilities=required
+        )
+        if use_gmx:
+            assert isinstance(resolution.backend, GmxBackend)
+        else:
+            assert isinstance(resolution.backend, MDAnalysisBackend)
+        return
+
+    resolution = resolve_run_backend(
+        requested, prefer_gmx=prefer_gmx, required_capabilities=required
+    )
+    assert isinstance(resolution.backend, GmxBackend)
+
+
+def test_mdanalysis_explicit_never_falls_back() -> None:
+    resolution = resolve_run_backend(
+        "mdanalysis",
+        prefer_gmx=True,
+        required_capabilities=frozenset({Capability.RMSD}),
+    )
+    assert isinstance(resolution.backend, MDAnalysisBackend)
+    assert resolution.warnings == ()
+
+
+def test_no_third_backend_when_mdanalysis_cannot_satisfy(monkeypatch) -> None:
+    monkeypatch.setattr("gmx_agent.backends.resolution.probe_gmx_available", lambda: False)
+
+    class EmptyBackend(MDAnalysisBackend):
+        capabilities = frozenset()
+
+    monkeypatch.setattr(
+        "gmx_agent.backends.resolution.resolve_backend",
+        lambda name: EmptyBackend() if name == "mdanalysis" else GmxBackend(),
+    )
+
+    with pytest.raises(BackendError, match="mdanalysis"):
+        resolve_run_backend(
+            "gmx",
+            prefer_gmx=False,
+            required_capabilities=frozenset({Capability.RMSD}),
+        )

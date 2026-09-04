@@ -1,0 +1,8 @@
+# Legend block and comments
+# Created by gmx
+@ title "With legend"
+@ xaxis label "Time"
+@ yaxis label "RMSD"
+& s0 legend "Protein"
+0.0 0.5
+1.0 0.6

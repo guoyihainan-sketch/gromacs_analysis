@@ -123,6 +123,14 @@ class Settings(BaseSettings):
             "Default: 'auto'. Override via GMXA_LANG or the 'lang' key in gmxa.toml."
         ),
     )
+    prefer_gmx: bool = Field(
+        default=False,
+        description=(
+            "When backend selection is 'auto', prefer the GROMACS (gmx) backend when it "
+            "is installed and implements the requested capabilities. Default: False, "
+            "keeping MDAnalysis as the default compute path."
+        ),
+    )
 
 
 @dataclass(frozen=True)
