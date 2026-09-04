@@ -10,7 +10,7 @@
 
 **Blocked by:** 05, 09
 
-**Status:** ready-for-agent（10 已 done；数据路径工作流见 progress.md「17 号票的外部输入依赖」）
+**Status:** done
 
 **PRD:** FR-BE-5/6/7、FR-PAR-4
 
