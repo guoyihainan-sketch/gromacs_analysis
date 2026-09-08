@@ -4,7 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from gmx_agent.backends.gmx_subprocess import GmxCommandResult
 from gmx_agent.backends.index_groups import (
+    _load_index_groups_cached,
+    load_index_groups,
     parse_ndx_file,
     parse_ndx_text,
     resolve_group_index,
@@ -43,3 +46,28 @@ def test_missing_group_lists_all_available_names() -> None:
     message = str(exc_info.value)
     assert "'Protein' (#1)" in message
     assert "'Backbone' (#2)" in message
+
+
+def test_load_index_groups_runs_make_ndx_once_per_topology_mtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _load_index_groups_cached.cache_clear()
+    topology = tmp_path / "sys.gro"
+    topology.write_text("dummy\n")
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kwargs: object) -> GmxCommandResult:
+        calls.append(list(args))
+        out_ndx = Path(args[args.index("-o") + 1])
+        out_ndx.write_text("[ Protein ]\n 1\n", encoding="utf-8")
+        return GmxCommandResult(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.index_groups.run_gmx_command", fake_run)
+    first = load_index_groups(topology)
+    second = load_index_groups(topology)
+    assert first == second == {"Protein": 1}
+    assert len(calls) == 1
+
+    topology.write_text("dummy-changed\n")
+    load_index_groups(topology)
+    assert len(calls) == 2

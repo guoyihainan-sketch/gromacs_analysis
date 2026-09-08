@@ -31,9 +31,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 from gmx_agent.backends.registry import resolve_backend
 from gmx_agent.config.settings import Settings, load_settings
-from gmx_agent.core.dag import build_execution_plan
+from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import InternalError
 from gmx_agent.core.logging_setup import set_trace_id
 from gmx_agent.core.orchestrator import execute_execution_plan
@@ -181,18 +183,13 @@ def _fresh_trace_id() -> str:
 
 
 def _measure_cross_task_samples(
-    skills: Sequence[str],
+    plan: ExecutionPlan,
+    params_by_skill: dict[str, BaseModel],
     *,
     workers: int,
     repeats: int,
     settings: Settings,
 ) -> list[float]:
-    plan = build_execution_plan(list(skills), get_skill=get_skill)
-    # `plan.steps`, not the raw `skills` list: a dependency chain like `fel`
-    # auto-adds `pca` (see `build_execution_plan`), and `execute_execution_plan`
-    # needs a params entry for every step it actually runs, not just the
-    # ones the caller named on the command line.
-    params_by_skill = build_params_for_skills([step.skill for step in plan.steps], {"demo": True})
     samples: list[float] = []
     for _ in range(repeats):
         trace_id = _fresh_trace_id()
@@ -221,8 +218,16 @@ def run_cross_task_dimension(
     repeats: int,
     settings: Settings,
 ) -> DimensionResult:
+    plan = build_execution_plan(list(skills), get_skill=get_skill)
+    # `plan.steps`, not the raw `skills` list: a dependency chain like `fel`
+    # auto-adds `pca` (see `build_execution_plan`), and `execute_execution_plan`
+    # needs a params entry for every step it actually runs, not just the
+    # ones the caller named on the command line.
+    params_by_skill = build_params_for_skills([step.skill for step in plan.steps], {"demo": True})
     duration_samples = [
-        _measure_cross_task_samples(skills, workers=workers, repeats=repeats, settings=settings)
+        _measure_cross_task_samples(
+            plan, params_by_skill, workers=workers, repeats=repeats, settings=settings
+        )
         for workers in worker_values
     ]
     return build_dimension_result(

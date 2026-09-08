@@ -108,13 +108,15 @@ graph TD
   for the numbers themselves.
 - **DAG orchestration**: expands the requested skill set into a dependency-resolved
   execution graph (`requires=("pca",)` on `fel` auto-adds a `pca` step), runs
-  independent skills across a process pool, and skips steps whose fingerprint is
-  unchanged on `--resume`.
+  independent skills across one process pool (created once per plan so
+  `forkserver` preload is not thrown away each layer), and skips steps whose
+  fingerprint is unchanged on `--resume`. The PBC heuristic walks each unique
+  `(topology, trajectory, selection)` once, not once per skill.
 - **Skill**: one directory per analysis (`skill.py` + `SKILL.md`); adding a new one
   needs no changes to any existing framework file.
 - **Backend**: the compute layer a skill calls into. Two backends ship:
   `MDAnalysisBackend` (default; no external binaries) and `GmxBackend` (`--backend
-  gmx`). PBC checks, unit conversion (Å → nm), and frame-level parallelism
+  gmx`). PBC checks (once per unique input), unit conversion (Å → nm), and frame-level parallelism
   (`analysis.run(backend="multiprocessing")`) live on the MDAnalysis path. The
   gmx backend is real subprocess code; it has **not** earned
   `verified-against-gmx`.

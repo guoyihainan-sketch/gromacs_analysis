@@ -27,6 +27,7 @@ from gmx_agent.core.artifact import (
     input_file_from_json,
     input_file_to_json,
 )
+from gmx_agent.core.trace_schema import TraceStep
 
 # Small enough to leave most of a local model's context budget for the skill
 # catalog and the structured state block, generous enough to preserve the
@@ -61,6 +62,9 @@ class ChatSession:
     input_files: list[InputFile] = field(default_factory=list)
     max_recent_messages: int = DEFAULT_MAX_RECENT_MESSAGES
     recent_messages: deque[ChatMessage] = field(default_factory=deque)
+    # In-memory trace accumulation for the live `gmxa chat` loop. Not persisted
+    # in session.json — on-disk source of truth remains trace.json.
+    trace_steps: list[TraceStep] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.recent_messages.maxlen != self.max_recent_messages:

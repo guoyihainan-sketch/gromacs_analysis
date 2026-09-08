@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from gmx_agent.backends.base import Backend
 from gmx_agent.backends.registry import resolve_backend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
@@ -76,6 +77,9 @@ class _WorkerPayload:
     # worker does that filtering itself -- mirrors `upstream_artifacts`
     # above, which is likewise the whole accumulated set, not per-skill).
     upstream_fingerprints: dict[str, str] = field(default_factory=dict)
+    fingerprint: str = ""
+    input_files: tuple[InputFile, ...] = ()
+    pbc_warnings: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +166,32 @@ def _pbc_warnings_before_run(skill: Skill[Any], params: BaseModel, ctx: SkillCon
     )
 
 
+def _pbc_cache_key(topology: Path, trajectory: Path, selection: str) -> tuple[str, str, str]:
+    return (str(topology.resolve()), str(trajectory.resolve()), selection)
+
+
+def memoized_pbc_warnings(
+    skill: Skill[Any],
+    params: BaseModel,
+    backend: Backend,
+    cache: dict[tuple[str, str, str], list[str]],
+) -> list[str]:
+    """PBC pre-check once per unique (topology, trajectory, selection)."""
+    check_inputs = skill.pbc_check_inputs(params)
+    if check_inputs is None:
+        return []
+    key = _pbc_cache_key(check_inputs.topology, check_inputs.trajectory, check_inputs.selection)
+    cached = cache.get(key)
+    if cached is None:
+        cached = backend.check_pbc(
+            topology=check_inputs.topology,
+            trajectory=check_inputs.trajectory,
+            selection=check_inputs.selection,
+        )
+        cache[key] = cached
+    return list(cached)
+
+
 def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
     set_trace_id(payload.trace_id)
     worker_trace_id = get_trace_id()
@@ -185,17 +215,14 @@ def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
         n_workers=payload.n_workers,
     )
     skill = skill_cls()
-    fingerprint, input_files_list = fingerprint_for_skill_step(
-        skill_cls,
-        params,
-        backend_name=backend.name,
-        strict_hash=payload.strict_hash,
-        upstream_fingerprints=payload.upstream_fingerprints,
-    )
-    input_files = tuple(input_files_list)
+    fingerprint = payload.fingerprint
+    input_files = payload.input_files
     worker_pid = os.getpid()
     try:
-        pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
+        if payload.pbc_warnings is not None:
+            pbc_warnings = list(payload.pbc_warnings)
+        else:
+            pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
         result = skill.run(skill_ctx, params)
         result.warnings = [*pbc_warnings, *result.warnings]
         if result.input_files:
@@ -251,36 +278,68 @@ def execute_plan_layer(
     frame_parallel: bool = False,
     n_workers: int | None = None,
     executor_factory: ExecutorFactory | None = None,
+    executor: ProcessPoolExecutor | None = None,
     upstream_artifacts: Sequence[Artifact] = (),
     upstream_fingerprints: Mapping[str, str] | None = None,
+    fingerprints_by_skill: Mapping[str, str] | None = None,
+    input_files_by_skill: Mapping[str, tuple[InputFile, ...]] | None = None,
+    pbc_warnings_by_skill: Mapping[str, Sequence[str]] | None = None,
     step_timeout_s: float | None = None,
 ) -> list[StepExecution]:
     if not layer:
         return []
     settings_dict = settings.model_dump(mode="json")
-    payloads = [
-        _WorkerPayload(
-            skill_name=name,
-            params_dict=params_by_skill[name].model_dump(mode="json"),
-            trace_id=trace_id,
-            run_dir=str(run_dir),
-            backend_name=backend_name,
-            settings_dict=settings_dict,
-            strict_hash=strict_hash,
-            upstream_artifacts=tuple(upstream_artifacts),
-            frame_parallel=frame_parallel,
-            n_workers=n_workers,
-            upstream_fingerprints=dict(upstream_fingerprints or {}),
+    payloads: list[_WorkerPayload] = []
+    for name in layer:
+        fingerprint = ""
+        input_files: tuple[InputFile, ...] = ()
+        if fingerprints_by_skill is not None and name in fingerprints_by_skill:
+            fingerprint = fingerprints_by_skill[name]
+            if input_files_by_skill is not None and name in input_files_by_skill:
+                input_files = input_files_by_skill[name]
+        else:
+            skill_cls = get_skill(name)
+            fingerprint, input_files_list = fingerprint_for_skill_step(
+                skill_cls,
+                params_by_skill[name],
+                backend_name=backend_name,
+                strict_hash=strict_hash,
+                upstream_fingerprints=upstream_fingerprints,
+            )
+            input_files = tuple(input_files_list)
+        pbc_warnings: tuple[str, ...] | None = None
+        if pbc_warnings_by_skill is not None and name in pbc_warnings_by_skill:
+            pbc_warnings = tuple(pbc_warnings_by_skill[name])
+        payloads.append(
+            _WorkerPayload(
+                skill_name=name,
+                params_dict=params_by_skill[name].model_dump(mode="json"),
+                trace_id=trace_id,
+                run_dir=str(run_dir),
+                backend_name=backend_name,
+                settings_dict=settings_dict,
+                strict_hash=strict_hash,
+                upstream_artifacts=tuple(upstream_artifacts),
+                frame_parallel=frame_parallel,
+                n_workers=n_workers,
+                upstream_fingerprints=dict(upstream_fingerprints or {}),
+                fingerprint=fingerprint,
+                input_files=input_files,
+                pbc_warnings=pbc_warnings,
+            )
         )
-        for name in layer
-    ]
     factory = executor_factory or (
         lambda workers: ProcessPoolExecutor(max_workers=workers, mp_context=_default_mp_context())
     )
     workers = min(max_workers, len(layer))
     layer_start = time.monotonic()
-    with factory(workers) as executor:
-        futures = [executor.submit(_run_skill_worker, payload) for payload in payloads]
+    owns_executor = executor is None
+    if owns_executor:
+        executor = factory(workers)
+    assert executor is not None
+
+    def _collect(active: ProcessPoolExecutor) -> list[StepExecution]:
+        futures = [active.submit(_run_skill_worker, payload) for payload in payloads]
         # Collect by future in submission order (== `layer` order), not
         # completion order: downstream consumers (`execute_execution_plan`)
         # match outcomes to `layer` positionally.
@@ -296,7 +355,7 @@ def execute_plan_layer(
                     else:
                         outcomes.append(future.result())
                 except TimeoutError as exc:
-                    _terminate_timed_out_pool_workers(executor)
+                    _terminate_timed_out_pool_workers(active)
                     outcomes.append(
                         StepExecution(
                             skill=name,
@@ -360,6 +419,11 @@ def execute_plan_layer(
             raise LayerInterrupted(outcomes) from exc
         return outcomes
 
+    if owns_executor:
+        with executor:
+            return _collect(executor)
+    return _collect(executor)
+
 
 def run_skill_in_process(
     skill_cls: type[Skill[Any]],
@@ -369,6 +433,9 @@ def run_skill_in_process(
     strict_hash: bool,
     frame_parallel: bool = False,
     upstream_fingerprints: Mapping[str, str] | None = None,
+    fingerprint: str | None = None,
+    input_files: tuple[InputFile, ...] | None = None,
+    pbc_warnings: Sequence[str] | None = None,
 ) -> StepExecution:
     """In-process single-skill execution (no process pool).
 
@@ -389,17 +456,20 @@ def run_skill_in_process(
     )
     start = time.monotonic()
     skill = skill_cls()
-    fingerprint, input_files_list = fingerprint_for_skill_step(
-        skill_cls,
-        params,
-        backend_name=effective_ctx.backend.name,
-        strict_hash=strict_hash,
-        upstream_fingerprints=upstream_fingerprints,
-    )
-    input_files = tuple(input_files_list)
+    if fingerprint is None or input_files is None:
+        fingerprint, input_files_list = fingerprint_for_skill_step(
+            skill_cls,
+            params,
+            backend_name=effective_ctx.backend.name,
+            strict_hash=strict_hash,
+            upstream_fingerprints=upstream_fingerprints,
+        )
+        input_files = tuple(input_files_list)
     worker_pid = os.getpid()
     try:
-        pbc_warnings = _pbc_warnings_before_run(skill, params, effective_ctx)
+        if pbc_warnings is None:
+            pbc_warnings = _pbc_warnings_before_run(skill, params, effective_ctx)
+        pbc_warnings = list(pbc_warnings)
         result = skill.run(effective_ctx, params)
         result.warnings = [*pbc_warnings, *result.warnings]
         if result.input_files:
@@ -459,134 +529,165 @@ def execute_execution_plan(
     requires_by_skill = {step.skill: set(step.requires) for step in plan.steps}
     artifact_store = ArtifactStore()
     computed_fingerprints: dict[str, str] = {}
+    computed_input_files: dict[str, tuple[InputFile, ...]] = {}
+    backend = resolve_backend(backend_name)
+    pbc_cache: dict[tuple[str, str, str], list[str]] = {}
+    pbc_warnings_by_skill: dict[str, list[str]] = {}
+    for step in plan.steps:
+        pbc_warnings_by_skill[step.skill] = memoized_pbc_warnings(
+            get_skill(step.skill)(),
+            params_by_skill[step.skill],
+            backend,
+            pbc_cache,
+        )
 
-    for layer in plan.layers:
-        to_run: list[str] = []
-        for name in layer:
-            deps = requires_by_skill.get(name, set())
-            if deps & failed:
-                blocked = StepExecution(
-                    skill=name,
-                    result=None,
-                    error=None,
-                    duration_s=0.0,
-                    fingerprint="",
-                    input_files=(),
-                    blocked=True,
+    pool: ProcessPoolExecutor | None = None
+    try:
+        for layer in plan.layers:
+            to_run: list[str] = []
+            for name in layer:
+                deps = requires_by_skill.get(name, set())
+                if deps & failed:
+                    blocked = StepExecution(
+                        skill=name,
+                        result=None,
+                        error=None,
+                        duration_s=0.0,
+                        fingerprint="",
+                        input_files=(),
+                        blocked=True,
+                    )
+                    sink.append(blocked)
+                    if hooks is not None and hooks.on_step_done is not None:
+                        hooks.on_step_done(blocked)
+                    continue
+
+                skill_cls = get_skill(name)
+                params = params_by_skill[name]
+                upstream_fingerprints = {
+                    dep: computed_fingerprints[dep] for dep in deps if dep in computed_fingerprints
+                }
+                fingerprint, input_files_list = fingerprint_for_skill_step(
+                    skill_cls,
+                    params,
+                    backend_name=backend_name,
+                    strict_hash=strict_hash,
+                    upstream_fingerprints=upstream_fingerprints,
                 )
-                sink.append(blocked)
-                if hooks is not None and hooks.on_step_done is not None:
-                    hooks.on_step_done(blocked)
+                input_files = tuple(input_files_list)
+                computed_fingerprints[name] = fingerprint
+                computed_input_files[name] = input_files
+
+                cached: StepExecution | None = None
+                if step_cache_policy is not None:
+                    cached = step_cache_policy(name, fingerprint, input_files)
+                if cached is not None:
+                    if hooks is not None and hooks.on_step_cached is not None:
+                        hooks.on_step_cached(cached)
+                    sink.append(cached)
+                    if all_input_files is not None:
+                        all_input_files.extend(input_files)
+                    if cached.result is not None:
+                        for artifact in cached.result.artifacts:
+                            artifact_store.add(artifact)
+                    if hooks is not None and hooks.on_step_done is not None:
+                        hooks.on_step_done(cached)
+                    continue
+
+                to_run.append(name)
+
+            if not to_run:
                 continue
 
-            skill_cls = get_skill(name)
-            params = params_by_skill[name]
-            upstream_fingerprints = {
-                dep: computed_fingerprints[dep] for dep in deps if dep in computed_fingerprints
-            }
-            fingerprint, input_files_list = fingerprint_for_skill_step(
-                skill_cls,
-                params,
-                backend_name=backend_name,
-                strict_hash=strict_hash,
-                upstream_fingerprints=upstream_fingerprints,
-            )
-            input_files = tuple(input_files_list)
-            computed_fingerprints[name] = fingerprint
-
-            cached: StepExecution | None = None
-            if step_cache_policy is not None:
-                cached = step_cache_policy(name, fingerprint, input_files)
-            if cached is not None:
-                if hooks is not None and hooks.on_step_cached is not None:
-                    hooks.on_step_cached(cached)
-                sink.append(cached)
-                if all_input_files is not None:
-                    all_input_files.extend(input_files)
-                if cached.result is not None:
-                    for artifact in cached.result.artifacts:
+            def _absorb_step_outcome(step_outcome: StepExecution) -> None:
+                sink.append(step_outcome)
+                if all_input_files is not None and step_outcome.input_files:
+                    all_input_files.extend(step_outcome.input_files)
+                if step_outcome.blocked:
+                    return
+                if step_outcome.error is not None or (
+                    step_outcome.result is not None
+                    and step_outcome.result.status == SkillStatus.FAILED
+                ):
+                    failed.add(step_outcome.skill)
+                if step_outcome.result is not None:
+                    for artifact in step_outcome.result.artifacts:
                         artifact_store.add(artifact)
                 if hooks is not None and hooks.on_step_done is not None:
-                    hooks.on_step_done(cached)
-                continue
+                    hooks.on_step_done(step_outcome)
 
-            to_run.append(name)
-
-        if not to_run:
-            continue
-
-        def _absorb_step_outcome(step_outcome: StepExecution) -> None:
-            sink.append(step_outcome)
-            if all_input_files is not None and step_outcome.input_files:
-                all_input_files.extend(step_outcome.input_files)
-            if step_outcome.blocked:
-                return
-            if step_outcome.error is not None or (
-                step_outcome.result is not None and step_outcome.result.status == SkillStatus.FAILED
-            ):
-                failed.add(step_outcome.skill)
-            if step_outcome.result is not None:
-                for artifact in step_outcome.result.artifacts:
-                    artifact_store.add(artifact)
-            if hooks is not None and hooks.on_step_done is not None:
-                hooks.on_step_done(step_outcome)
-
-        use_pool = (
-            force_process_pool
-            or (use_process_pool and len(to_run) > 1)
-            or (step_timeout_s is not None and len(to_run) >= 1)
-        )
-        if use_pool:
-            for skill_name in to_run:
-                if hooks is not None and hooks.on_step_start is not None:
-                    hooks.on_step_start(skill_name)
-            try:
-                layer_outcomes = execute_plan_layer(
-                    to_run,
-                    params_by_skill=params_by_skill,
+            use_pool = (
+                force_process_pool
+                or (use_process_pool and len(to_run) > 1)
+                or (step_timeout_s is not None and len(to_run) >= 1)
+            )
+            if use_pool:
+                for skill_name in to_run:
+                    if hooks is not None and hooks.on_step_start is not None:
+                        hooks.on_step_start(skill_name)
+                if pool is None:
+                    factory = executor_factory or (
+                        lambda workers: ProcessPoolExecutor(
+                            max_workers=workers, mp_context=_default_mp_context()
+                        )
+                    )
+                    pool = factory(max_workers)
+                try:
+                    layer_outcomes = execute_plan_layer(
+                        to_run,
+                        params_by_skill=params_by_skill,
+                        trace_id=trace_id,
+                        run_dir=run_dir,
+                        backend_name=backend_name,
+                        settings=settings,
+                        strict_hash=strict_hash,
+                        max_workers=max_workers,
+                        frame_parallel=frame_parallel,
+                        n_workers=n_workers,
+                        executor=pool,
+                        upstream_artifacts=tuple(artifact_store.all()),
+                        upstream_fingerprints=computed_fingerprints,
+                        fingerprints_by_skill=computed_fingerprints,
+                        input_files_by_skill=computed_input_files,
+                        pbc_warnings_by_skill=pbc_warnings_by_skill,
+                        step_timeout_s=step_timeout_s,
+                    )
+                except LayerInterrupted as exc:
+                    for step_outcome in exc.outcomes:
+                        _absorb_step_outcome(step_outcome)
+                    raise KeyboardInterrupt from exc
+                for step_outcome in layer_outcomes:
+                    _absorb_step_outcome(step_outcome)
+            else:
+                skill_ctx = SkillContext(
+                    backend=backend,
+                    settings=settings,
                     trace_id=trace_id,
                     run_dir=run_dir,
-                    backend_name=backend_name,
-                    settings=settings,
+                    artifacts=artifact_store,
                     strict_hash=strict_hash,
-                    max_workers=max_workers,
                     frame_parallel=frame_parallel,
                     n_workers=n_workers,
-                    executor_factory=executor_factory,
-                    upstream_artifacts=tuple(artifact_store.all()),
-                    upstream_fingerprints=computed_fingerprints,
-                    step_timeout_s=step_timeout_s,
                 )
-            except LayerInterrupted as exc:
-                for step_outcome in exc.outcomes:
+                for skill_name in to_run:
+                    if hooks is not None and hooks.on_step_start is not None:
+                        hooks.on_step_start(skill_name)
+                    skill_cls = get_skill(skill_name)
+                    step_outcome = run_skill_in_process(
+                        skill_cls,
+                        params_by_skill[skill_name],
+                        skill_ctx=skill_ctx,
+                        strict_hash=strict_hash,
+                        frame_parallel=frame_parallel,
+                        upstream_fingerprints=computed_fingerprints,
+                        fingerprint=computed_fingerprints[skill_name],
+                        input_files=computed_input_files[skill_name],
+                        pbc_warnings=pbc_warnings_by_skill[skill_name],
+                    )
                     _absorb_step_outcome(step_outcome)
-                raise KeyboardInterrupt from exc
-            for step_outcome in layer_outcomes:
-                _absorb_step_outcome(step_outcome)
-        else:
-            skill_ctx = SkillContext(
-                backend=resolve_backend(backend_name),
-                settings=settings,
-                trace_id=trace_id,
-                run_dir=run_dir,
-                artifacts=artifact_store,
-                strict_hash=strict_hash,
-                frame_parallel=frame_parallel,
-                n_workers=n_workers,
-            )
-            for skill_name in to_run:
-                if hooks is not None and hooks.on_step_start is not None:
-                    hooks.on_step_start(skill_name)
-                skill_cls = get_skill(skill_name)
-                step_outcome = run_skill_in_process(
-                    skill_cls,
-                    params_by_skill[skill_name],
-                    skill_ctx=skill_ctx,
-                    strict_hash=strict_hash,
-                    frame_parallel=frame_parallel,
-                    upstream_fingerprints=computed_fingerprints,
-                )
-                _absorb_step_outcome(step_outcome)
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True)
 
     return sink
 
@@ -599,5 +700,6 @@ __all__ = [
     "default_worker_count",
     "execute_execution_plan",
     "execute_plan_layer",
+    "memoized_pbc_warnings",
     "run_skill_in_process",
 ]

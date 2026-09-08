@@ -21,7 +21,6 @@ from __future__ import annotations
 import readline  # noqa: F401 -- import side effect: gives input() history + line editing (Unix)
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 
 import typer
 
@@ -37,7 +36,7 @@ from gmx_agent.core.capability import (
 )
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import UserInputError, classify
-from gmx_agent.core.orchestrator import run_skill_in_process
+from gmx_agent.core.orchestrator import memoized_pbc_warnings, run_skill_in_process
 from gmx_agent.core.plan import (
     UserPlan,
     extract_json_from_model_text,
@@ -47,10 +46,8 @@ from gmx_agent.core.plan import (
     validate_user_plan,
 )
 from gmx_agent.core.run_directory import (
-    TRACE_FILENAME,
     TraceStep,
     create_run_directory,
-    read_trace,
     write_manifest,
     write_plan,
     write_report,
@@ -77,12 +74,6 @@ _WELCOME_TEXT = (
     "Commands: 'status' (completed analyses + artifact locations), "
     "'exit'/'quit' (end session)."
 )
-
-
-def _read_previous_trace_steps(run_dir: Path) -> list[TraceStep]:
-    if not (run_dir / TRACE_FILENAME).is_file():
-        return []
-    return read_trace(run_dir).steps
 
 
 def resolve_turn_plan(
@@ -124,7 +115,7 @@ def _persist_turn(
 ) -> None:
     run_dir = session.run_dir
     assert run_dir is not None
-    combined_steps = [*_read_previous_trace_steps(run_dir), *new_trace_steps]
+    session.trace_steps.extend(new_trace_steps)
     write_manifest(
         run_dir,
         trace_id=trace_id,
@@ -141,8 +132,8 @@ def _persist_turn(
         steps=plan_step_records(plan, rationales=rationales),
         thought=thought,
     )
-    write_trace(run_dir, trace_id=trace_id, steps=combined_steps)
-    write_report(run_dir, trace_id=trace_id, steps=combined_steps)
+    write_trace(run_dir, trace_id=trace_id, steps=session.trace_steps)
+    write_report(run_dir, trace_id=trace_id, steps=session.trace_steps)
     session.save(run_dir / SESSION_FILENAME)
 
 
@@ -192,11 +183,17 @@ def execute_turn(
 
     new_trace_steps: list[TraceStep] = []
     turn_error: Exception | None = None
+    pbc_cache: dict[tuple[str, str, str], list[str]] = {}
     for name in [step.skill for step in plan.steps]:
         skill_cls = get_skill(name)
         params = params_by_skill[name]
         execution = run_skill_in_process(
-            skill_cls, params, skill_ctx=skill_ctx, strict_hash=False, frame_parallel=False
+            skill_cls,
+            params,
+            skill_ctx=skill_ctx,
+            strict_hash=False,
+            frame_parallel=False,
+            pbc_warnings=memoized_pbc_warnings(skill_cls(), params, backend, pbc_cache),
         )
         session.input_files.extend(execution.input_files)
         if execution.error is not None:

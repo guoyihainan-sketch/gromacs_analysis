@@ -5,6 +5,7 @@ All calls use argv lists — never ``shell=True`` — and always carry a timeout
 
 from __future__ import annotations
 
+import functools
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -61,6 +62,7 @@ def _resolve_capture_max_bytes(capture_max_bytes: int | None) -> int:
     return load_settings().gmx_capture_max_bytes
 
 
+@functools.lru_cache(maxsize=1)
 def probe_gmx_available() -> bool:
     """Return whether a ``gmx`` binary responds; never raises."""
     try:

@@ -13,10 +13,12 @@ import os
 import pytest
 
 from gmx_agent.cli.benchmark import parse_int_list, parse_skill_list
+from gmx_agent.config.settings import Settings
 from gmx_agent.core.benchmark import (
     EnvironmentInfo,
     build_dimension_result,
     collect_environment_info,
+    run_cross_task_dimension,
     select_frame_parallel_skill,
 )
 from gmx_agent.core.errors import InternalError, UserInputError
@@ -107,3 +109,39 @@ def test_collect_environment_info_reports_real_cpu_count_and_demo_trajectory_sha
     assert info.n_frames == 98
     assert info.n_atoms == 3341
     assert info.memory_bytes is None or info.memory_bytes > 0
+
+
+def test_run_cross_task_dimension_builds_plan_and_params_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan_calls: list[list[str]] = []
+    param_calls: list[list[str]] = []
+
+    def fake_plan(skills: list[str], **_kwargs: object) -> object:
+        from gmx_agent.core.dag import build_execution_plan
+        from gmx_agent.skills.registry import get_skill
+
+        plan_calls.append(list(skills))
+        return build_execution_plan(skills, get_skill=get_skill)
+
+    def fake_params(skill_names: list[str], kwargs: dict[str, object]) -> object:
+        from gmx_agent.core.params import build_params_for_skills
+
+        param_calls.append(list(skill_names))
+        return build_params_for_skills(skill_names, kwargs)
+
+    monkeypatch.setattr("gmx_agent.core.benchmark.build_execution_plan", fake_plan)
+    monkeypatch.setattr("gmx_agent.core.benchmark.build_params_for_skills", fake_params)
+    monkeypatch.setattr(
+        "gmx_agent.core.benchmark.execute_execution_plan",
+        lambda *_args, **_kwargs: [],
+    )
+
+    run_cross_task_dimension(
+        ["rmsd", "rmsf"],
+        [1, 2, 4],
+        repeats=1,
+        settings=Settings(),
+    )
+    assert len(plan_calls) == 1
+    assert len(param_calls) == 1

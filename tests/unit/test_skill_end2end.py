@@ -180,6 +180,34 @@ def test_frame_parallel_requested_emits_warning_without_failing(ctx: SkillContex
     assert any("does not support frame-level parallel" in warning for warning in result.warnings)
 
 
+def test_demo_run_uses_one_calc_bonds_not_per_frame_distance_array(
+    ctx: SkillContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from MDAnalysis.lib import distances
+
+    bond_calls: list[int] = []
+    array_calls: list[int] = []
+    real_bonds = distances.calc_bonds
+    real_array = distances.distance_array
+
+    def _spy_bonds(*args: object, **kwargs: object) -> object:
+        bond_calls.append(1)
+        return real_bonds(*args, **kwargs)
+
+    def _spy_array(*args: object, **kwargs: object) -> object:
+        array_calls.append(1)
+        return real_array(*args, **kwargs)
+
+    monkeypatch.setattr("gmx_agent.skills.end2end.skill.distances.calc_bonds", _spy_bonds)
+    monkeypatch.setattr("gmx_agent.skills.end2end.skill.distances.distance_array", _spy_array)
+
+    result = End2EndSkill().run(ctx, End2EndParams(demo=True))
+
+    assert result.metrics["distance_mean"].value == pytest.approx(0.979602, abs=1e-4)
+    assert bond_calls == [1]
+    assert array_calls == []
+
+
 def test_fingerprint_changes_when_end2end_trajectory_file_changes(tmp_path: Path) -> None:
     topology = tmp_path / "topo.psf"
     topology.write_bytes(b"topology-bytes")

@@ -66,7 +66,7 @@ CLI resolves Params
   → orchestrator assigns layer + optional ProcessPool worker
   → worker: set_trace_id, rebuild SkillContext + ArtifactStore (+ upstream artifacts)
   → describe_inputs() → step fingerprint (cache / --resume)
-  → pbc_check_inputs() → orchestrator calls Backend.check_pbc() once
+  → pbc_check_inputs() → orchestrator calls Backend.check_pbc() once per unique (topology, trajectory, selection)
   → skill.run(ctx, params) → SkillResult
   → artifacts written under run_dir; metrics rendered; trace.json updated
 ```
@@ -98,7 +98,7 @@ A manifest-only skill would still need an execution entry point somewhere, doubl
 3. Assigns **parallel layers** by longest-path depth: steps in the same layer have no dependency edge between them and may run concurrently.
 4. Marks steps not in the original target list as `auto_added=True` (e.g. `pca` when user asks only for `fel`).
 
-`core/orchestrator.py` executes layer-by-layer with `ProcessPoolExecutor`. Each worker receives serialized params, settings, upstream artifacts/fingerprints, and re-establishes `trace_id` via `set_trace_id()` (contextvars do not cross processes).
+`core/orchestrator.py` executes layer-by-layer with one `ProcessPoolExecutor` created lazily on the first pooled layer and closed when the plan finishes — so `set_forkserver_preload` actually pays off instead of being undone by a new pool (and a cold template) per layer. Each worker receives serialized params, settings, the parent-computed step fingerprint/input files, optional precomputed PBC warnings, upstream artifacts/fingerprints, and re-establishes `trace_id` via `set_trace_id()` (contextvars do not cross processes).
 
 `plan.json` records `{trace_id, targets, layers, steps:[{skill, requires, auto_added, layer}]}`.
 

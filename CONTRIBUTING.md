@@ -69,7 +69,11 @@ Copy the contract from `end2end/skill.py` (or from `TrajectorySkill` in
 | `calls_backend = False` | Your `run()` does not call `ctx.backend.compute_*` (direct MDAnalysis / NumPy, like `pca`, `fel`, and `end2end`). |
 | `supports_frame_parallel = False` | MDAnalysis cannot safely split your analysis across frames (`rmsf`, `pca`, `fel`, `end2end`). |
 
-**Do not** call `ctx.backend.check_pbc()` inside `run()` — the orchestrator calls it once before every `run()` via `pbc_check_inputs()`.
+**Do not** call `ctx.backend.check_pbc()` inside `run()` — the orchestrator
+calls it once per unique `(topology, trajectory, selection)` before the layer
+loop via `pbc_check_inputs()`, then injects the warnings into every step that
+shares that key. `gmxa run rmsd rmsf gyrate` on the same files walks the
+trajectory for the PBC heuristic once, not once per skill.
 
 **`produces`** lists **artifact kind names** (`timeseries`, `table`, `plot`, `pca_projection`, …), not metric names. See existing skills under `src/gmx_agent/skills/`.
 

@@ -62,6 +62,36 @@ def _endpoint_distance_angstrom(
     )
 
 
+def _endpoint_distances_angstrom(
+    first_positions: np.ndarray,
+    last_positions: np.ndarray,
+    boxes: list[np.ndarray | None],
+) -> np.ndarray:
+    """Pairwise first/last distances. One `calc_bonds` when the box is shared.
+
+    `calc_bonds` accepts a single ``[lx, ly, lz, alpha, beta, gamma]`` box.
+    A per-frame box array is rejected by MDAnalysis, and using one box for an
+    NPT trajectory would change the minimum-image numbers — fall back to the
+    per-frame path only when boxes actually differ.
+    """
+    if first_positions.size == 0:
+        return np.asarray([], dtype=float)
+    if all(box is None for box in boxes):
+        return np.atleast_1d(distances.calc_bonds(first_positions, last_positions))
+    first_box = boxes[0]
+    if first_box is not None and all(
+        box is not None and np.array_equal(box, first_box) for box in boxes
+    ):
+        return np.atleast_1d(distances.calc_bonds(first_positions, last_positions, box=first_box))
+    return np.asarray(
+        [
+            _endpoint_distance_angstrom(first, last, box)
+            for first, last, box in zip(first_positions, last_positions, boxes, strict=True)
+        ],
+        dtype=float,
+    )
+
+
 @register
 class End2EndSkill(TrajectorySkill[End2EndParams]):
     name = "end2end"
@@ -87,15 +117,24 @@ class End2EndSkill(TrajectorySkill[End2EndParams]):
         first, last = atoms[0], atoms[-1]
 
         no_box_warning_added = False
-        distances_nm: list[float] = []
+        first_positions: list[np.ndarray] = []
+        last_positions: list[np.ndarray] = []
+        boxes: list[np.ndarray | None] = []
         for ts in universe.trajectory:
             if ts.dimensions is None and not no_box_warning_added:
                 warnings.append(_NO_BOX_WARNING)
                 no_box_warning_added = True
-            distance_angstrom = _endpoint_distance_angstrom(
-                first.position, last.position, ts.dimensions
+            first_positions.append(np.array(first.position, copy=True))
+            last_positions.append(np.array(last.position, copy=True))
+            boxes.append(None if ts.dimensions is None else np.array(ts.dimensions, copy=True))
+        distances_nm = [
+            angstrom_to_nm(float(value))
+            for value in _endpoint_distances_angstrom(
+                np.asarray(first_positions),
+                np.asarray(last_positions),
+                boxes,
             )
-            distances_nm.append(angstrom_to_nm(distance_angstrom))
+        ]
 
         n_frames = len(distances_nm)
         artifact = write_json_artifact(

@@ -129,6 +129,43 @@ def test_execute_turn_accumulates_trace_steps_instead_of_overwriting(_settings: 
     assert (session.run_dir / TRACE_FILENAME).is_file()
 
 
+def test_execute_turn_does_not_reread_trace_on_follow_up(
+    _settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[Path] = []
+
+    def _spy_read(run_dir: Path) -> object:
+        reads.append(run_dir)
+        from gmx_agent.core.run_directory import read_trace as real_read
+
+        return real_read(run_dir)
+
+        monkeypatch.setattr("gmx_agent.core.run_directory.read_trace", _spy_read)
+
+    session = ChatSession()
+    execute_turn(
+        session,
+        UserPlan.model_validate(json.loads(_plan_json(skill="rmsd"))),
+        settings=_settings,
+        trace_id="abc123456789",
+    )
+    execute_turn(
+        session,
+        UserPlan.model_validate(json.loads(_plan_json(skill="rmsf"))),
+        settings=_settings,
+        trace_id="abc123456789",
+    )
+    execute_turn(
+        session,
+        UserPlan.model_validate(json.loads(_plan_json(skill="gyrate"))),
+        settings=_settings,
+        trace_id="abc123456789",
+    )
+    assert reads == []
+    assert session.run_dir is not None
+    assert [step.skill for step in read_trace(session.run_dir).steps] == ["rmsd", "rmsf", "gyrate"]
+
+
 def test_render_status_reports_completed_analyses_and_artifact_locations() -> None:
     session = ChatSession()
     session.record_capability("rmsd")

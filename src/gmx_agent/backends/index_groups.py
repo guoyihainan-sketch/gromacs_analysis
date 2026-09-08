@@ -7,6 +7,7 @@ are forbidden — they silently compute the wrong atoms when the system changes.
 
 from __future__ import annotations
 
+import functools
 import re
 import tempfile
 from pathlib import Path
@@ -78,16 +79,17 @@ def _default_ndx_candidates(topology: Path) -> list[Path]:
     return candidates
 
 
-def load_index_groups(topology: Path) -> dict[str, int]:
-    """Load group-name mapping from a sibling ``.ndx`` file or ``gmx make_ndx``."""
-    for candidate in _default_ndx_candidates(topology):
+@functools.lru_cache(maxsize=32)
+def _load_index_groups_cached(topology: str, mtime_ns: int) -> dict[str, int]:
+    path = Path(topology)
+    for candidate in _default_ndx_candidates(path):
         if candidate.is_file():
             return parse_ndx_file(candidate)
 
     with tempfile.TemporaryDirectory(prefix="gmx-agent-ndx-") as tmp:
         out_ndx = Path(tmp) / "index.ndx"
         completed = run_gmx_command(
-            ["make_ndx", "-f", str(topology), "-o", str(out_ndx)],
+            ["make_ndx", "-f", topology, "-o", str(out_ndx)],
             stdin="q\n",
             timeout_s=120,
         )
@@ -95,3 +97,10 @@ def load_index_groups(topology: Path) -> dict[str, int]:
             stderr = completed.stderr.strip() or completed.stdout.strip() or "unknown error"
             raise BackendError(f"gmx make_ndx failed while building index groups: {stderr}")
         return parse_ndx_file(out_ndx)
+
+
+def load_index_groups(topology: Path) -> dict[str, int]:
+    """Load group-name mapping from a sibling ``.ndx`` file or ``gmx make_ndx``."""
+    resolved = topology.resolve()
+    mtime_ns = resolved.stat().st_mtime_ns if resolved.is_file() else 0
+    return dict(_load_index_groups_cached(str(resolved), mtime_ns))
