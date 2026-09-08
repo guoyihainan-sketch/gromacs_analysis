@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -80,7 +81,7 @@ def _write_atomic_text(path: Path, content: str) -> None:
     not `/tmp`: `os.replace()` is only atomic within a single filesystem.
     """
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(content)
+    tmp.write_text(content, encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -279,14 +280,14 @@ def read_trace(run_dir: Path) -> TraceRecord:
             "Pass a run directory produced by a previous `gmxa run`."
         )
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         resumed_from = data.get("resumed_from")
         return TraceRecord(
             trace_id=str(data["trace_id"]),
             steps=[_trace_step_from_json(step) for step in data.get("steps") or []],
             resumed_from=str(resumed_from) if resumed_from is not None else None,
         )
-    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         raise _corrupt_metadata_error(TRACE_FILENAME, run_dir, exc) from exc
 
 
@@ -304,9 +305,9 @@ def read_manifest(run_dir: Path) -> ManifestRecord:
             "Pass a run directory produced by a previous `gmxa run`."
         )
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         return ManifestRecord(trace_id=str(data["trace_id"]), created_at=str(data["created_at"]))
-    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         raise _corrupt_metadata_error(MANIFEST_FILENAME, run_dir, exc) from exc
 
 
@@ -495,6 +496,48 @@ def write_report(
     return path
 
 
+def _generate_interpretation_bounded(
+    summaries: Sequence[Any],
+    *,
+    settings: Settings,
+    generate: Any,
+    timeout_s: float,
+) -> str:
+    """Bound a hung `generate` so a completed analysis cannot stall the process.
+
+    `generate`'s own `timeout_s` only applies when the injectable transport
+    honours it; a patched or broken transport can sleep forever. A daemon
+    thread plus `Event.wait` is the hard wall-clock cap.
+    """
+    from gmx_agent.llm.interpretation import generate_report_interpretation
+
+    box: list[str | BaseException] = []
+    done = threading.Event()
+
+    def _call() -> None:
+        try:
+            box.append(
+                generate_report_interpretation(
+                    summaries,
+                    settings=settings,
+                    generate=generate,
+                    timeout_s=timeout_s,
+                )
+            )
+        except BaseException as exc:
+            box.append(exc)
+        finally:
+            done.set()
+
+    threading.Thread(target=_call, daemon=True).start()
+    if not done.wait(timeout=timeout_s):
+        raise TimeoutError(f"interpretation timed out after {timeout_s}s")
+    outcome = box[0]
+    if isinstance(outcome, BaseException):
+        raise outcome
+    return outcome
+
+
 def build_report_interpretation(
     executions: Sequence[StepExecution],
     *,
@@ -508,10 +551,9 @@ def build_report_interpretation(
     other raw-data reference. `None` here means "no reasoning service", in
     which case `write_report` adds neither a section nor a warning.
     """
-    from gmx_agent.core.errors import LLMError
     from gmx_agent.llm.availability import is_llm_available
     from gmx_agent.llm.client import generate
-    from gmx_agent.llm.interpretation import StepMetricsSummary, generate_report_interpretation
+    from gmx_agent.llm.interpretation import StepMetricsSummary
 
     if not is_llm_available(settings):
         return None
@@ -527,9 +569,15 @@ def build_report_interpretation(
     if not summaries:
         return None
 
+    timeout_s = settings.llm_interpretation_timeout_s
     try:
-        text = generate_report_interpretation(summaries, settings=settings, generate=generate)
-    except LLMError as exc:
+        text = _generate_interpretation_bounded(
+            summaries,
+            settings=settings,
+            generate=generate,
+            timeout_s=timeout_s,
+        )
+    except Exception as exc:
         return ReportInterpretation(warning=f"AI interpretation unavailable: {exc}")
     return ReportInterpretation(text=text)
 

@@ -62,6 +62,8 @@ def main(
     try:
         settings = load_settings()
         configure_logging(settings)
+    except typer.Exit:
+        raise
     except Exception as exc:
         report_and_exit(exc, trace_id=trace_id, verbose=verbose)
         return

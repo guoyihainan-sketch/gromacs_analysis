@@ -429,7 +429,7 @@ def write_react_trace(run_dir: Path, result: ReactResult) -> Path:
     rather than a new field folded into `trace.json`.
     """
     path = run_dir / REACT_TRACE_FILENAME
-    path.write_text(json.dumps(result.to_json(), indent=2))
+    path.write_text(json.dumps(result.to_json(), indent=2), encoding="utf-8")
     return path
 
 

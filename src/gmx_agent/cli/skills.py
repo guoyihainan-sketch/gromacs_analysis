@@ -35,6 +35,8 @@ def list_skills(ctx: typer.Context) -> None:
             typer.echo(
                 f"WARNING: third-party skill '{failure.name}' failed to load: {failure.reason}"
             )
+    except typer.Exit:
+        raise
     except Exception as exc:
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
 
@@ -66,6 +68,8 @@ def show_skill(ctx: typer.Context, name: str) -> None:
             default = None if field_info.default is PydanticUndefined else field_info.default
             cli_flag = f"--{field_name.replace('_', '-')}"
             typer.echo(f"  {cli_flag} (default: {default!r}): {field_info.description}")
+    except typer.Exit:
+        raise
     except Exception as exc:
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
 

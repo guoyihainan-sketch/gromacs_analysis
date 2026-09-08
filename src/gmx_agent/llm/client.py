@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
+from http.client import HTTPException
 from typing import Any, cast
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -75,7 +76,7 @@ def generate(
                 raise LLMError(f"Ollama API returned HTTP {exc.code}") from exc
             sleep(_retry_backoff_s(settings, attempt))
             continue
-        except (URLError, TimeoutError, OSError) as exc:
+        except (URLError, TimeoutError, OSError, HTTPException, ValueError) as exc:
             if attempt + 1 >= max_attempts:
                 raise LLMError(f"Cannot reach Ollama at {settings.llm_base_url}") from exc
             sleep(_retry_backoff_s(settings, attempt))

@@ -9,6 +9,7 @@ monkeypatched directly, no real Ollama server).
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -98,6 +99,50 @@ def test_report_still_generates_with_a_warning_when_the_model_call_fails(
     assert "## Warnings" in report
     assert "interpretation" in report.lower()
     assert "Cannot reach Ollama" in report
+
+
+def test_successful_run_survives_generate_value_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("gmx_agent.llm.availability.is_llm_available", lambda _settings: True)
+
+    def exploding_generate(prompt: str, **_kwargs: object) -> str:
+        raise ValueError("invalid literal for int() with base 10: 'x'")
+
+    monkeypatch.setattr("gmx_agent.llm.client.generate", exploding_generate)
+
+    result = runner.invoke(app, ["run", "rmsd", "--demo"])
+    assert result.exit_code == 0, result.output
+
+    run_dir = _single_run_directory(tmp_path / "runs")
+    report = run_dir / "report.md"
+    assert report.is_file()
+    text = report.read_text()
+    assert "AI interpretation unavailable" in text
+    assert "invalid literal" in text
+
+
+def test_interpretation_timeout_aborts_hung_generate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GMXA_LLM_INTERPRETATION_TIMEOUT_S", "1")
+    monkeypatch.setattr("gmx_agent.llm.availability.is_llm_available", lambda _settings: True)
+
+    def hung_generate(prompt: str, **_kwargs: object) -> str:
+        time.sleep(20)
+        return "should never be written"
+
+    monkeypatch.setattr("gmx_agent.llm.client.generate", hung_generate)
+
+    started = time.monotonic()
+    result = runner.invoke(app, ["run", "rmsd", "--demo"])
+    elapsed = time.monotonic() - started
+
+    assert result.exit_code == 0, result.output
+    assert elapsed < 5
+    run_dir = _single_run_directory(tmp_path / "runs")
+    assert (run_dir / "report.md").is_file()
+    assert "should never be written" not in (run_dir / "report.md").read_text()
 
 
 def _metrics_rows(report: str) -> set[str]:

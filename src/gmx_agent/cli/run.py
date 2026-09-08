@@ -322,6 +322,7 @@ def run_from_targets(
     generation: dict[str, object] | None = None,
     backend_choice: str | None = None,
     output_format: str = "text",
+    params_by_skill: dict[str, BaseModel] | None = None,
     **kwargs: Any,
 ) -> None:
     state: AppState = ctx.obj
@@ -333,7 +334,11 @@ def run_from_targets(
 
     try:
         plan = build_execution_plan(targets, get_skill=get_skill)
-        params_by_skill = build_params_for_skills([step.skill for step in plan.steps], kwargs)
+        resolved_params = (
+            params_by_skill
+            if params_by_skill is not None
+            else build_params_for_skills([step.skill for step in plan.steps], kwargs)
+        )
         requested_backend = backend_choice or state.settings.default_backend
         resolution = resolve_run_backend(
             requested_backend,
@@ -367,7 +372,7 @@ def run_from_targets(
         with status_ctx:
             execute_plan(
                 plan,
-                params_by_skill=params_by_skill,
+                params_by_skill=resolved_params,
                 trace_id=state.trace_id,
                 started=started,
                 strict_hash=strict_hash,
@@ -449,7 +454,15 @@ def run_from_targets(
     # item 5). A `KeyboardInterrupt`/`SystemExit` here still has the full,
     # real `trace_steps` on hand -- no need to fall back to a placeholder.
     try:
-        interpretation = build_report_interpretation_for_outcome(outcome, settings=state.settings)
+        interpretation_status = (
+            _status_console(output_format).status("Interpreting results…")
+            if _status_spinner_enabled(output_format)
+            else nullcontext()
+        )
+        with interpretation_status:
+            interpretation = build_report_interpretation_for_outcome(
+                outcome, settings=state.settings
+            )
         persist_run_metadata(
             started,
             trace_id=state.trace_id,

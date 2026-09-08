@@ -293,6 +293,45 @@ def _sample_step(
     )
 
 
+def test_run_metadata_text_io_passes_utf8_encoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_write = Path.write_text
+    original_read = Path.read_text
+
+    def write_text(
+        self: Path,
+        data: str,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> int:
+        if encoding is None:
+            raise TypeError("encoding is required")
+        return original_write(self, data, encoding=encoding, errors=errors, newline=newline)
+
+    def read_text(self: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        if encoding is None:
+            raise TypeError("encoding is required")
+        return original_read(self, encoding=encoding, errors=errors)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+    write_trace(tmp_path, trace_id="enc", steps=[_sample_step()], resumed_from=None)
+    record = read_trace(tmp_path)
+    assert record.trace_id == "enc"
+    manifest = write_manifest(
+        tmp_path,
+        trace_id="enc",
+        tool_version="0.1.0",
+        settings=Settings(),
+        input_files=[],
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+    assert read_manifest(manifest.parent).trace_id == "enc"
+
+
 def test_read_trace_on_truncated_json_raises_user_input_error(tmp_path: Path) -> None:
     (tmp_path / TRACE_FILENAME).write_text('{"trace_id": "abc", "steps": [')
 

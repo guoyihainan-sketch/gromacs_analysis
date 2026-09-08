@@ -102,6 +102,8 @@ A manifest-only skill would still need an execution entry point somewhere, doubl
 
 `plan.json` records `{trace_id, targets, layers, steps:[{skill, requires, auto_added, layer}]}`.
 
+User-authored plans (`gmxa plan --from-file` / `gmxa chat`) keep **per-skill** Params via `params_for_execution_plan`. Flattening every step's kwargs into one dict is forbidden: two steps with different `selection` values would silently execute the last one. Auto-added dependencies inherit inputs only from the authored step that required them (`fel --demo` → auto-`pca` is demo; `fel` on a real trajectory → auto-`pca` uses that trajectory). A sibling's `demo: true` does not leak. If several authored steps caused the same auto-add and they disagree on `demo`, the plan is rejected. Duplicate `step.skill` entries are rejected at validation.
+
 ### Why not sequential-only or ad-hoc shell scripts?
 
 Independent skills (`gmxa run rmsd rmsf`) would waste wall clock if run serially on separate cores. A shell `&&` chain cannot auto-insert `pca` before `fel` or skip unchanged steps on `--resume`. *(ADR Q9, Q10)*
@@ -140,6 +142,12 @@ Two fingerprint concepts (do not conflate):
 | **Step fingerprint** | `describe_inputs`, serialized params, `skill.version`, backend name, hash mode | `--resume` skip (`SKIPPED` + `cache_hit=True`) |
 | **Artifact fingerprint** | File content sha256 | Diffing artifact files between runs |
 
+`--strict-hash` hashes input files in 1 MiB chunks; it must not `read_bytes()` an entire trajectory into memory.
+
+Corrupt `trace.json` / `manifest.json` (including a non-numeric `duration_s`) raise `UserInputError` naming `--resume`, not a raw `ValueError` conversion message.
+
+Run-directory metadata (`trace.json`, `manifest.json`, `report.md`, ReAct traces, chat sessions) is always read and written as UTF-8. Locale default encodings are not used.
+
 Run directory layout (always created for `gmxa run`, not for `config`/`skills` listing):
 
 ```
@@ -151,7 +159,7 @@ runs/<timestamp>-<trace_id[:8]>/
 └── report.md
 ```
 
-Upstream artifacts accumulate across DAG layers (`WorkerPayload.upstream_artifacts`) so layer-1 skills can read layer-0 outputs (e.g. `fel` reading `pca_projection`).
+Upstream artifacts accumulate in a single `ArtifactStore` across DAG layers (cache hits and freshly computed steps). Process-pool workers receive `tuple(artifact_store.all())` as `WorkerPayload.upstream_artifacts` so a later in-process layer can still `get()` layer-0 outputs (e.g. `fel` reading `pca_projection` after a pooled `rmsd`+`pca` layer).
 
 ### Why not in-memory artifact caches?
 
@@ -163,7 +171,7 @@ Disk paths keep runs **diffable**, **resumable**, and inspectable without a long
 
 `backends/base.py` defines `Backend` with one typed method per capability (`compute_rmsd`, `compute_rmsf`, `compute_hbonds`, `compute_gyrate`, …). Results are plain dataclasses with **nm** as the internal unit for spatial quantities.
 
-`backends/registry.py` resolves the configured backend name (`Settings.default_backend`, default `mdanalysis`). Skills call `ctx.backend.compute_*`; they do not spawn subprocesses directly.
+`gmxa run`, `gmxa plan`, and `gmxa chat` all resolve compute backends through `resolve_run_backend`, which accepts `mdanalysis`, `gmx`, and `auto` (plus `prefer_gmx` fallback warnings). `resolve_backend` is the name-to-instance lookup and does not understand `auto`. Skills call `ctx.backend.compute_*`; they do not spawn subprocesses directly.
 
 `Backend.check_pbc()` returns heuristic warnings (empty default on ABC); MDAnalysis backend implements trajectory box checks. GROMACS backend must override this — a no-op there would **silently** skip warnings.
 
@@ -255,7 +263,7 @@ Language models **never** execute analyses. They may:
 
 - Turn natural language into a structured plan (`gmxa plan "…"`).
 - Drive experimental multi-step `--react` mode.
-- Add narrative paragraphs to reports (clearly separated from computed metrics).
+- Add narrative paragraphs to reports (clearly separated from computed metrics). A hung or crashing model call is capped by `llm_interpretation_timeout_s` and recorded as a warning; the run still exits 0.
 
 Core commands (`run`, `skills`, `benchmark`, `config`, `plan --from-file`) must succeed with **no** inference service. See [docs/architecture-principles.md](docs/architecture-principles.md).
 

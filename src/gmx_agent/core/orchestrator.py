@@ -379,7 +379,6 @@ def execute_execution_plan(
     sink = outcomes if outcomes is not None else []
     failed: set[str] = set()
     requires_by_skill = {step.skill: set(step.requires) for step in plan.steps}
-    accumulated_artifacts: list[Artifact] = []
     artifact_store = ArtifactStore()
     computed_fingerprints: dict[str, str] = {}
 
@@ -449,7 +448,8 @@ def execute_execution_plan(
             ):
                 failed.add(step_outcome.skill)
             if step_outcome.result is not None:
-                accumulated_artifacts.extend(step_outcome.result.artifacts)
+                for artifact in step_outcome.result.artifacts:
+                    artifact_store.add(artifact)
             if hooks is not None and hooks.on_step_done is not None:
                 hooks.on_step_done(step_outcome)
 
@@ -473,7 +473,7 @@ def execute_execution_plan(
                 max_workers=max_workers,
                 frame_parallel=frame_parallel,
                 executor_factory=executor_factory,
-                upstream_artifacts=tuple(accumulated_artifacts),
+                upstream_artifacts=tuple(artifact_store.all()),
                 upstream_fingerprints=computed_fingerprints,
                 step_timeout_s=step_timeout_s,
             )

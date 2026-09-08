@@ -44,6 +44,22 @@ def _spy_compute_rmsd(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return calls
 
 
+def test_resume_corrupt_duration_uses_resume_metadata_message(tmp_path: Path) -> None:
+    first = runner.invoke(app, ["run", "rmsd", "--demo"])
+    assert first.exit_code == 0, first.output
+    run_dir = _single_run_directory(tmp_path / "runs")
+    trace_path = run_dir / "trace.json"
+    payload = json.loads(trace_path.read_text())
+    payload["steps"][0]["duration_s"] = "abc"
+    trace_path.write_text(json.dumps(payload))
+
+    second = runner.invoke(app, ["run", "rmsd", "--demo", "--resume", str(run_dir)])
+
+    assert second.exit_code == 1
+    assert "not complete enough to use with --resume" in second.output
+    assert "trace.json" in second.output
+
+
 def test_resume_same_command_marks_step_skipped_cache_hit_without_recompute(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -33,6 +33,8 @@ def report_and_exit(
     configured yet (or may be exactly what failed) -- this function never
     depends on it to produce correct user-facing output.
     """
+    if isinstance(exc, typer.Exit):
+        raise
     error = classify(exc)
     if logger is not None:
         logger.error("%s", error, exc_info=exc)

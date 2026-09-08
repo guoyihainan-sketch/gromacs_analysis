@@ -12,6 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
 from pydantic import BaseModel
 
 from gmx_agent.core.artifact import InputFile, describe_input_file
@@ -41,6 +42,25 @@ def test_describe_input_file_default_is_path_size_mtime(tmp_path: Path) -> None:
     assert described.size_bytes == 3
     assert described.mtime_ns == path.stat().st_mtime_ns
     assert described.content_sha256 is None
+
+
+def test_strict_hash_does_not_call_read_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "traj.dcd"
+    content = b"chunked-hash-payload"
+    _write(path, content)
+    calls: list[Path] = []
+    original = Path.read_bytes
+
+    def _spy(self: Path) -> bytes:
+        calls.append(self)
+        return original(self)
+
+    monkeypatch.setattr(Path, "read_bytes", _spy)
+    described = describe_input_file(path, strict_hash=True)
+    assert described.content_sha256 == hashlib.sha256(content).hexdigest()
+    assert calls == []
 
 
 def test_describe_input_file_strict_hash_fills_content_sha256(tmp_path: Path) -> None:

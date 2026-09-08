@@ -53,6 +53,8 @@ def config_show(
     state: AppState = ctx.obj
     try:
         resolved = resolve_settings(cli_overrides=_parse_set_options(set_values or []))
+    except typer.Exit:
+        raise
     except Exception as exc:
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
         return

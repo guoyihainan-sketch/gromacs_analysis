@@ -6,10 +6,15 @@ import json
 from pathlib import Path
 
 import pytest
+import typer
 import yaml
 from typer.testing import CliRunner
 
 from gmx_agent.cli.main import app
+from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.fingerprint import fingerprint_for_skill_step
+from gmx_agent.skills.pca.skill import PcaSkill
+from gmx_agent.skills.rmsd.skill import RmsdSkill
 
 pytest.importorskip("MDAnalysisTests")
 
@@ -39,6 +44,26 @@ def _single_run_directory(run_root: Path) -> Path:
     children = [p for p in run_root.iterdir() if p.is_dir()]
     assert len(children) == 1
     return children[0]
+
+
+def test_plan_dry_run_accepts_auto_backend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GMXA_DEFAULT_BACKEND", "auto")
+    plan_path = _write_plan_file(
+        tmp_path,
+        steps=[
+            {
+                "skill": "rmsd",
+                "params": {"demo": True},
+                "rationale": "Measure deviation.",
+            }
+        ],
+    )
+
+    result = runner.invoke(app, ["plan", "--from-file", str(plan_path), "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "unknown compute backend" not in result.output.lower()
+    assert "InternalError" not in result.output
 
 
 def test_plan_dry_run_prints_tree_and_mermaid_without_creating_run_dir(tmp_path: Path) -> None:
@@ -147,6 +172,179 @@ def test_plan_without_dry_run_executes_and_writes_run_directory(tmp_path: Path) 
     rmsd_step = next(s for s in plan_json["steps"] if s["skill"] == "rmsd")
     assert rmsd_step["rationale"] == "Run backbone RMSD."
     assert (run_dir / "trace.json").exists()
+
+
+def test_plan_keeps_per_skill_selection_params(tmp_path: Path) -> None:
+    plan_path = _write_plan_file(
+        tmp_path,
+        thought="Different selections must not clobber each other.",
+        steps=[
+            {
+                "skill": "rmsd",
+                "params": {"demo": True, "selection": "backbone"},
+                "rationale": "Backbone RMSD.",
+            },
+            {
+                "skill": "rmsf",
+                "params": {"demo": True, "selection": "protein"},
+                "rationale": "Protein RMSF.",
+            },
+        ],
+    )
+    result = runner.invoke(app, ["plan", "--from-file", str(plan_path)])
+    assert result.exit_code == 0, result.output
+
+    run_dir = _single_run_directory(tmp_path / "runs")
+    trace = json.loads((run_dir / "trace.json").read_text())
+    # Plan YAML supplies trajectory/topology on every Params even with --demo.
+    backbone_params = RmsdSkill.Params(
+        demo=True,
+        selection="backbone",
+        trajectory=Path("traj.dcd"),
+        topology=Path("topo.psf"),
+    )
+    protein_params = RmsdSkill.Params(
+        demo=True,
+        selection="protein",
+        trajectory=Path("traj.dcd"),
+        topology=Path("topo.psf"),
+    )
+    backbone_fp, _ = fingerprint_for_skill_step(
+        RmsdSkill, backbone_params, backend_name="mdanalysis"
+    )
+    protein_fp, _ = fingerprint_for_skill_step(RmsdSkill, protein_params, backend_name="mdanalysis")
+    assert backbone_fp != protein_fp
+    rmsd_step = next(step for step in trace["steps"] if step["skill"] == "rmsd")
+    assert rmsd_step["fingerprint"] == backbone_fp
+
+
+def test_plan_rejects_duplicate_skill_steps(tmp_path: Path) -> None:
+    plan_path = _write_plan_file(
+        tmp_path,
+        steps=[
+            {
+                "skill": "rmsd",
+                "params": {"demo": True, "selection": "backbone"},
+                "rationale": "first",
+            },
+            {
+                "skill": "rmsd",
+                "params": {"demo": True, "selection": "protein"},
+                "rationale": "second",
+            },
+        ],
+    )
+
+    result = runner.invoke(app, ["plan", "--from-file", str(plan_path), "--dry-run"])
+
+    assert result.exit_code == 1
+    assert "duplicate" in result.output.lower()
+    assert "rmsd" in result.output
+
+
+def test_plan_skill_failure_exits_one_with_real_error_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan_path = _write_plan_file(
+        tmp_path,
+        steps=[
+            {
+                "skill": "rmsd",
+                "params": {"demo": True},
+                "rationale": "Will fail at Skill.run.",
+            }
+        ],
+    )
+
+    def _failing_run(self, ctx, params):  # type: ignore[no-untyped-def]
+        raise UserInputError("synthetic rmsd failure")
+
+    monkeypatch.setattr("gmx_agent.skills.rmsd.skill.RmsdSkill.run", _failing_run)
+    result = runner.invoke(app, ["plan", "--from-file", str(plan_path)])
+
+    assert result.exit_code == 1
+    assert "synthetic rmsd failure" in result.output
+    # classify(typer.Exit) yields InternalError('') and a second
+    # " (trace_id: …)" line with no message — that must not appear.
+    blank_reclassified = [
+        line for line in result.output.splitlines() if line.startswith(" (trace_id:")
+    ]
+    assert blank_reclassified == [], result.output
+
+
+def test_plan_interrupt_exits_130(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    plan_path = _write_plan_file(
+        tmp_path,
+        steps=[
+            {
+                "skill": "rmsd",
+                "params": {"demo": True},
+                "rationale": "Interrupted before compute.",
+            }
+        ],
+    )
+
+    def _interrupt(*_args: object, **_kwargs: object) -> None:
+        raise typer.Exit(code=130)
+
+    monkeypatch.setattr("gmx_agent.cli.plan.run_from_targets", _interrupt)
+    result = runner.invoke(app, ["plan", "--from-file", str(plan_path)])
+
+    assert result.exit_code == 130
+
+
+def test_auto_pca_follows_fel_demo_not_sibling_rmsd_demo(tmp_path: Path) -> None:
+    from MDAnalysis.tests.datafiles import DCD, PSF
+
+    topology = Path(PSF)
+    trajectory = Path(DCD)
+    plan_path = tmp_path / "mixed.yaml"
+    plan_path.write_text(
+        yaml.safe_dump(
+            {
+                "trajectory": "traj.dcd",
+                "topology": "topo.psf",
+                "thought": "rmsd on AdK demo; fel on an explicit trajectory.",
+                "steps": [
+                    {
+                        "skill": "rmsd",
+                        "params": {"demo": True},
+                        "rationale": "Demo RMSD must not leak demo=True to pca.",
+                    },
+                    {
+                        "skill": "fel",
+                        "params": {
+                            "trajectory": str(trajectory),
+                            "topology": str(topology),
+                        },
+                        "rationale": "Real-input FEL; auto-pca must follow this step.",
+                    },
+                ],
+            }
+        )
+    )
+
+    result = runner.invoke(app, ["plan", "--from-file", str(plan_path)])
+    assert result.exit_code == 0, result.output
+
+    run_dir = _single_run_directory(tmp_path / "runs")
+    plan_json = json.loads((run_dir / "plan.json").read_text())
+    pca_plan = next(step for step in plan_json["steps"] if step["skill"] == "pca")
+    assert pca_plan["auto_added"] is True
+
+    trace = json.loads((run_dir / "trace.json").read_text())
+    pca_step = next(step for step in trace["steps"] if step["skill"] == "pca")
+    real_params = PcaSkill.Params(demo=False, trajectory=trajectory, topology=topology)
+    leaked_demo_params = PcaSkill.Params(
+        demo=True, trajectory=Path("traj.dcd"), topology=Path("topo.psf")
+    )
+    real_fp, _ = fingerprint_for_skill_step(PcaSkill, real_params, backend_name="mdanalysis")
+    leaked_fp, _ = fingerprint_for_skill_step(
+        PcaSkill, leaked_demo_params, backend_name="mdanalysis"
+    )
+    assert real_fp != leaked_fp
+    assert pca_step["fingerprint"] == real_fp
+    assert pca_step["fingerprint"] != leaked_fp
 
 
 def test_plan_fel_expands_pca_and_executes(tmp_path: Path) -> None:

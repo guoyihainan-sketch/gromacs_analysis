@@ -50,6 +50,7 @@ def test_defaults_apply_when_no_environment_variables_are_set() -> None:
     assert settings.llm_generate_timeout_s == 60.0
     assert settings.llm_generate_retry_count == 2
     assert settings.llm_generate_retry_base_s == 0.5
+    assert settings.llm_interpretation_timeout_s == 15.0
     assert settings.llm_probe_cache_ttl_s == 30.0
     assert settings.llm_probe_circuit_failure_threshold == 3
     assert settings.llm_probe_circuit_open_s == 60.0

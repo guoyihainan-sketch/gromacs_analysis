@@ -25,10 +25,10 @@ from pathlib import Path
 
 import typer
 
-from gmx_agent.backends.registry import resolve_backend
+from gmx_agent.backends.resolution import resolve_run_backend
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run import (
-    build_params_for_skills,
+    _collect_required_capabilities,
     plan_step_records,
     validate_skill_capabilities,
 )
@@ -41,7 +41,7 @@ from gmx_agent.core.orchestrator import run_skill_in_process
 from gmx_agent.core.plan import (
     UserPlan,
     extract_json_from_model_text,
-    merged_run_kwargs,
+    params_for_execution_plan,
     rationales_by_skill,
     user_plan_from_model_dict,
     validate_user_plan,
@@ -164,12 +164,15 @@ def execute_turn(
     steps that did complete this turn -- a failed follow-up turn does not
     erase earlier turns' recorded results.
     """
-    backend = resolve_backend(settings.default_backend)
     targets = [step.skill for step in user_plan.steps]
     plan = build_execution_plan(targets, get_skill=get_skill)
-    params_by_skill = build_params_for_skills(
-        [step.skill for step in plan.steps], merged_run_kwargs(user_plan)
+    resolution = resolve_run_backend(
+        settings.default_backend,
+        prefer_gmx=settings.prefer_gmx,
+        required_capabilities=_collect_required_capabilities(plan),
     )
+    backend = resolution.backend
+    params_by_skill = params_for_execution_plan(user_plan, plan)
     for step in plan.steps:
         validate_skill_capabilities(get_skill(step.skill), backend)
 
@@ -209,7 +212,7 @@ def execute_turn(
                     backend=backend.name,
                     duration_s=execution.duration_s,
                     cache_hit=False,
-                    warnings=[],
+                    warnings=list(resolution.warnings),
                     artifacts=[],
                     error={
                         "type": type(execution.error).__name__,
@@ -230,7 +233,7 @@ def execute_turn(
                 backend=result.backend_used,
                 duration_s=result.duration_s,
                 cache_hit=result.cache_hit,
-                warnings=result.warnings,
+                warnings=[*resolution.warnings, *result.warnings],
                 artifacts=result.artifacts,
                 fingerprint=execution.fingerprint,
                 metrics=metrics_to_json(result.metrics),
@@ -327,6 +330,8 @@ def run_chat_loop(
             trace_steps = execute_turn(
                 session, user_plan, settings=state.settings, trace_id=state.trace_id
             )
+        except typer.Exit:
+            raise
         except Exception as exc:
             error = classify(exc)
             typer.echo(f"error: {error.message}")
@@ -346,6 +351,8 @@ def chat_command(ctx: typer.Context) -> None:
         raise typer.Exit(code=1)
     try:
         run_chat_loop(ctx)
+    except typer.Exit:
+        raise
     except Exception as exc:  # pragma: no cover -- defensive; turn errors are caught in-loop
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
 

@@ -99,6 +99,26 @@ def test_resume_reruns_fel_when_only_upstream_pca_params_change(tmp_path: Path) 
     assert fel_step["fingerprint"] != fel_fp_first
 
 
+def test_run_rmsd_fel_demo_writes_fel_grid(tmp_path: Path) -> None:
+    """Layer 0 (rmsd + pca) uses the process pool; layer 1 (fel) runs
+    in-process. Those two paths must share one artifact accumulator or
+    fel cannot see pca_projection."""
+    result = runner.invoke(app, ["run", "rmsd", "fel", "--demo"])
+    assert result.exit_code == 0, result.output
+    run_dir = _single_run_directory(tmp_path / "runs")
+    assert (run_dir / "artifacts" / "fel" / "free_energy_grid.json").exists()
+
+
+def test_resume_rmsd_fel_demo_writes_fel_grid(tmp_path: Path) -> None:
+    first = runner.invoke(app, ["run", "rmsd", "fel", "--demo"])
+    assert first.exit_code == 0, first.output
+    run_dir = _single_run_directory(tmp_path / "runs")
+
+    second = runner.invoke(app, ["run", "rmsd", "fel", "--demo", "--resume", str(run_dir)])
+    assert second.exit_code == 0, second.output
+    assert (run_dir / "artifacts" / "fel" / "free_energy_grid.json").exists()
+
+
 def test_run_rmsd_rmsf_demo_still_independent(tmp_path: Path) -> None:
     result = runner.invoke(app, ["run", "rmsd", "rmsf", "--demo"])
     assert result.exit_code == 0

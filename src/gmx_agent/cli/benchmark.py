@@ -93,6 +93,8 @@ def benchmark_command(
         )
         target_dir = output_dir if output_dir is not None else default_benchmark_output_dir()
         artifacts = write_benchmark_outputs(report, target_dir)
+    except typer.Exit:
+        raise
     except Exception as exc:
         report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
         return

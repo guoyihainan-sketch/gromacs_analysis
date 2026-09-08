@@ -146,6 +146,15 @@ class Settings(BaseSettings):
             "Base interval in seconds for generate retry exponential backoff. Default: 0.5."
         ),
     )
+    llm_interpretation_timeout_s: float = Field(
+        default=15.0,
+        gt=0,
+        description=(
+            "Hard wall-clock seconds for optional report interpretation after a "
+            "successful analysis. Default: 15.0. A timeout or any other model "
+            "failure becomes a report warning; the run still exits 0."
+        ),
+    )
     llm_probe_cache_ttl_s: float = Field(
         default=30.0,
         ge=0,

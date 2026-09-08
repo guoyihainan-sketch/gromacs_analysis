@@ -17,6 +17,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field, ValidationError
 
+from gmx_agent.core.dag import ExecutionPlan
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.llm.prompting import build_planning_prompt, build_skill_catalog_text
 from gmx_agent.skills.registry import all_skills, get_skill
@@ -80,6 +81,10 @@ def validate_user_plan(plan: UserPlan) -> dict[str, BaseModel]:
     """Validate skills and params; return validated Params models keyed by skill."""
     validated: dict[str, BaseModel] = {}
     for step in plan.steps:
+        if step.skill in validated:
+            raise UserInputError(
+                f"duplicate skill '{step.skill}' in plan; each skill may appear at most once"
+            )
         skill_cls = get_skill(step.skill)
         merged = _merged_params_for_step(plan, step)
         try:
@@ -89,15 +94,59 @@ def validate_user_plan(plan: UserPlan) -> dict[str, BaseModel]:
     return validated
 
 
-def merged_run_kwargs(plan: UserPlan) -> dict[str, Any]:
-    """Keyword arguments shared across all skills in an expanded execution plan."""
-    merged: dict[str, Any] = {
-        "trajectory": plan.trajectory,
-        "topology": plan.topology,
-    }
-    for step in plan.steps:
-        merged.update(step.params)
-    return merged
+def _requires_closure(skill_name: str) -> frozenset[str]:
+    found: set[str] = set()
+    stack = [skill_name]
+    while stack:
+        current = stack.pop()
+        for dep in get_skill(current).requires:
+            if dep not in found:
+                found.add(dep)
+                stack.append(dep)
+    return frozenset(found)
+
+
+def _authored_dependers(plan: UserPlan, auto_skill: str) -> list[UserPlanStep]:
+    return [step for step in plan.steps if auto_skill in _requires_closure(step.skill)]
+
+
+def _params_for_auto_added_skill(plan: UserPlan, auto_skill: str) -> dict[str, Any]:
+    """Inputs for a DAG-inserted skill come only from the authored step(s)
+    that required it. A sibling's ``demo: true`` must not leak across.
+    """
+    dependers = _authored_dependers(plan, auto_skill)
+    if not dependers:
+        return {"trajectory": plan.trajectory, "topology": plan.topology}
+    demo_values = {step.params.get("demo") is True for step in dependers}
+    if len(demo_values) > 1:
+        names = ", ".join(sorted(step.skill for step in dependers))
+        raise UserInputError(
+            f"auto-added skill '{auto_skill}' is required by {names}, "
+            "which disagree on demo; resolve the contradiction in the plan"
+        )
+    return _merged_params_for_step(plan, dependers[0])
+
+
+def params_for_execution_plan(
+    plan: UserPlan, execution_plan: ExecutionPlan
+) -> dict[str, BaseModel]:
+    """Per-skill Params for the expanded DAG, never a flattened kwargs merge."""
+    user_steps = {step.skill: step for step in plan.steps}
+    validated: dict[str, BaseModel] = {}
+    for dag_step in execution_plan.steps:
+        skill_cls = get_skill(dag_step.skill)
+        user_step = user_steps.get(dag_step.skill)
+        if user_step is not None:
+            merged = _merged_params_for_step(plan, user_step)
+        else:
+            merged = _params_for_auto_added_skill(plan, dag_step.skill)
+        field_names = set(skill_cls.Params.model_fields)
+        filtered = {key: value for key, value in merged.items() if key in field_names}
+        try:
+            validated[dag_step.skill] = skill_cls.Params(**filtered)
+        except ValidationError as exc:
+            raise UserInputError(_describe_skill_params_error(dag_step.skill, exc)) from exc
+    return validated
 
 
 def rationales_by_skill(plan: UserPlan) -> dict[str, str]:
@@ -221,7 +270,7 @@ __all__ = [
     "extract_json_from_model_text",
     "generate_user_plan_from_nl",
     "load_user_plan",
-    "merged_run_kwargs",
+    "params_for_execution_plan",
     "rationales_by_skill",
     "user_plan_from_model_dict",
     "validate_user_plan",

@@ -160,7 +160,7 @@ class ChatSession:
         }
 
     def save(self, path: Path) -> None:
-        path.write_text(json.dumps(self.to_json(), indent=2))
+        path.write_text(json.dumps(self.to_json(), indent=2), encoding="utf-8")
 
     @classmethod
     def from_json(cls, raw: dict[str, Any]) -> ChatSession:
@@ -186,7 +186,7 @@ class ChatSession:
 
     @classmethod
     def load(cls, path: Path) -> ChatSession:
-        return cls.from_json(json.loads(path.read_text()))
+        return cls.from_json(json.loads(path.read_text(encoding="utf-8")))
 
 
 __all__ = [

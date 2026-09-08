@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from http.client import HTTPException
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -38,7 +39,7 @@ def probe_ollama_available(
     """
     try:
         status, _body = http_get(_tags_url(settings), settings.llm_probe_timeout_s)
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, HTTPException):
         return False
     return 200 <= status < 300
 

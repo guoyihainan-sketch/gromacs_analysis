@@ -31,6 +31,16 @@ from matplotlib.figure import Figure
 
 from gmx_agent.core.errors import InternalError
 
+_HASH_CHUNK_BYTES = 1024 * 1024
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(_HASH_CHUNK_BYTES), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
 
 @dataclass(frozen=True)
 class Artifact:
@@ -63,7 +73,7 @@ class InputFile:
 def describe_input_file(path: Path, *, strict_hash: bool = False) -> InputFile:
     resolved = path.resolve()
     stat = resolved.stat()
-    content_sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest() if strict_hash else None
+    content_sha256 = _sha256_file(resolved) if strict_hash else None
     return InputFile(
         path=resolved,
         size_bytes=stat.st_size,
@@ -84,7 +94,12 @@ class ArtifactStore:
         self._artifacts: list[Artifact] = []
 
     def add(self, artifact: Artifact) -> None:
+        if artifact in self._artifacts:
+            return
         self._artifacts.append(artifact)
+
+    def all(self) -> list[Artifact]:
+        return list(self._artifacts)
 
     def get(self, kind: str, *, producer: str | None = None) -> Artifact:
         matches = [a for a in self._artifacts if a.kind == kind]

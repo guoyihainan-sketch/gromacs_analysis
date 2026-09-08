@@ -12,9 +12,9 @@ from pydantic import BaseModel
 from rich.console import Console
 from rich.tree import Tree
 
-from gmx_agent.backends.registry import resolve_backend
+from gmx_agent.backends.resolution import resolve_run_backend
 from gmx_agent.cli.errors import report_and_exit
-from gmx_agent.cli.run import run_from_targets
+from gmx_agent.cli.run import _collect_required_capabilities, run_from_targets
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
@@ -26,7 +26,7 @@ from gmx_agent.core.plan import (
     UserPlan,
     generate_user_plan_from_nl,
     load_user_plan,
-    merged_run_kwargs,
+    params_for_execution_plan,
     rationales_by_skill,
     validate_user_plan,
 )
@@ -155,12 +155,7 @@ def _print_dry_run(user_plan: UserPlan, preview_steps: list[_PreviewStep]) -> No
 def _params_for_execution_plan(
     user_plan: UserPlan, execution_plan: ExecutionPlan
 ) -> dict[str, BaseModel]:
-    from gmx_agent.cli.run import build_params_for_skills
-
-    return build_params_for_skills(
-        [step.skill for step in execution_plan.steps],
-        merged_run_kwargs(user_plan),
-    )
+    return params_for_execution_plan(user_plan, execution_plan)
 
 
 def _validate_capabilities(skill_cls: type[Any], backend: Any) -> None:
@@ -173,6 +168,7 @@ def _execute_user_plan(
     ctx: typer.Context, user_plan: UserPlan, *, generation: PlanGenerationResult
 ) -> None:
     targets = [step.skill for step in user_plan.steps]
+    execution_plan = build_execution_plan(targets, get_skill=get_skill)
     run_from_targets(
         ctx,
         targets,
@@ -180,7 +176,7 @@ def _execute_user_plan(
         rationales=rationales_by_skill(user_plan),
         use_process_pool=len(targets) > 1,
         generation=generation.to_plan_json_metadata(),
-        **merged_run_kwargs(user_plan),
+        params_by_skill=params_for_execution_plan(user_plan, execution_plan),
     )
 
 
@@ -231,7 +227,14 @@ def _run_react_mode(
     def _generate(prompt: str) -> str:
         return generate(prompt, settings=state.settings)
 
-    backend = resolve_backend(state.settings.default_backend)
+    resolution = resolve_run_backend(
+        state.settings.default_backend,
+        prefer_gmx=state.settings.prefer_gmx,
+        required_capabilities=frozenset(),
+    )
+    backend = resolution.backend
+    for warning in resolution.warnings:
+        typer.echo(f"WARNING: {warning}")
     run_dir, _created_at = create_run_directory(state.settings.run_root, trace_id=state.trace_id)
     skill_ctx = SkillContext(
         backend=backend,
@@ -326,9 +329,16 @@ def plan_command(
                 raise UserInputError(degradation_message)
             user_plan = generation.plan
 
-        backend = resolve_backend(state.settings.default_backend)
         targets = [step.skill for step in user_plan.steps]
         execution_plan = build_execution_plan(targets, get_skill=get_skill)
+        resolution = resolve_run_backend(
+            state.settings.default_backend,
+            prefer_gmx=state.settings.prefer_gmx,
+            required_capabilities=_collect_required_capabilities(execution_plan),
+        )
+        backend = resolution.backend
+        for warning in resolution.warnings:
+            typer.echo(f"WARNING: {warning}")
         params_by_skill = _params_for_execution_plan(user_plan, execution_plan)
         for dag_step in execution_plan.steps:
             _validate_capabilities(get_skill(dag_step.skill), backend)
@@ -353,7 +363,9 @@ def plan_command(
             thought=user_plan.thought,
             rationales=rationales_by_skill(user_plan),
             use_process_pool=len(targets) > 1,
-            **merged_run_kwargs(user_plan),
+            params_by_skill=params_for_execution_plan(user_plan, execution_plan),
         )
+    except typer.Exit:
+        raise
     except Exception as exc:
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)

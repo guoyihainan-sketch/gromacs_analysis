@@ -52,7 +52,7 @@ Stdout is a single JSON object aligned with `trace.json` (`trace_id`, `run_dir`,
 |------|---------|
 | `0` | Success |
 | `1` | Failure (user input, backend, or internal error) |
-| `130` | Interrupted (Ctrl-C / SIGINT) |
+| `130` | Interrupted (Ctrl-C / SIGINT). `gmxa plan` / `chat` / `benchmark` re-raise `typer.Exit` instead of remapping it to exit 1. |
 
 Explore from there:
 

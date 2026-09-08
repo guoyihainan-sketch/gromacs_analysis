@@ -8,6 +8,8 @@ Language models are **optional orchestration**, never an execution-layer depende
 - The `gmx_agent.llm` package is imported only from LLM-facing CLI paths (for example `gmxa chat`), not from skill or backend code.
 - When Ollama is absent, core commands (`run`, `config show`, and others that do not require natural language) keep working; `gmxa chat` prints a one-line optional install hint and exits 0.
 - `LLMError` is reserved for failures against a **reachable** service (HTTP errors, malformed API responses), not for "nothing listening".
+- A completed scientific run never fails because the model misbehaved: report interpretation catches transport and unexpected errors (including `ValueError` / `http.client.HTTPException`) and writes a warning instead of exiting 1.
+- Interpretation is bounded by `llm_interpretation_timeout_s` (default 15s) and shows a status spinner while it runs.
 
 Optional local setup: `scripts/setup_ollama.sh` (never run automatically).
 
@@ -19,3 +21,4 @@ Configure the probe via settings (five-layer precedence applies):
 | `llm_model` | `llama3.2` | `GMXA_LLM_MODEL` |
 | `llm_probe_timeout_s` | `2.0` | `GMXA_LLM_PROBE_TIMEOUT_S` |
 | `llm_tags_path` | `api/tags` | `GMXA_LLM_TAGS_PATH` |
+| `llm_interpretation_timeout_s` | `15.0` | `GMXA_LLM_INTERPRETATION_TIMEOUT_S` |
