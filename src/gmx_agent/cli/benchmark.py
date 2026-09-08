@@ -13,6 +13,7 @@ from pathlib import Path
 
 import typer
 
+from gmx_agent.cli.benchmark_render import write_benchmark_outputs
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.state import AppState
 from gmx_agent.core.benchmark import (
@@ -20,16 +21,49 @@ from gmx_agent.core.benchmark import (
     DEFAULT_REPEATS,
     DEFAULT_WORKER_VALUES,
     default_benchmark_output_dir,
-    parse_int_list,
-    parse_skill_list,
     run_benchmark,
-    write_benchmark_outputs,
 )
+from gmx_agent.core.errors import UserInputError
+from gmx_agent.skills.registry import all_skills
 
 _logger = logging.getLogger("gmx_agent.cli.benchmark")
 
 _DEFAULT_SKILLS_CSV = ",".join(DEFAULT_CROSS_TASK_SKILLS)
 _DEFAULT_WORKERS_CSV = ",".join(str(value) for value in DEFAULT_WORKER_VALUES)
+
+
+def parse_int_list(raw: str, *, flag: str) -> list[int]:
+    """Parse a `--workers`-style comma-separated list of positive integers."""
+    values: list[int] = []
+    for chunk in raw.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        try:
+            value = int(chunk)
+        except ValueError as exc:
+            raise UserInputError(f"{flag} expects comma-separated integers, got {raw!r}") from exc
+        if value < 1:
+            raise UserInputError(f"{flag} values must be >= 1, got {value}")
+        values.append(value)
+    if not values:
+        raise UserInputError(f"{flag} requires at least one value")
+    return values
+
+
+def parse_skill_list(raw: str, *, flag: str = "--skills") -> list[str]:
+    """Parse a `--skills`-style comma-separated list, validated against the registry."""
+    names = [chunk.strip() for chunk in raw.split(",") if chunk.strip()]
+    if not names:
+        raise UserInputError(f"{flag} requires at least one skill name")
+    known = all_skills()
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        raise UserInputError(
+            f"{flag} named unknown skill(s): {', '.join(unknown)}; "
+            f"known skills: {', '.join(sorted(known))}"
+        )
+    return names
 
 
 def benchmark_command(

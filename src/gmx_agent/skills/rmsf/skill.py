@@ -11,16 +11,13 @@ command works with no GROMACS, no Ollama, and no user-supplied data.
 
 from __future__ import annotations
 
-import statistics
-import time
 from collections.abc import Sequence
-from pathlib import Path
 from typing import ClassVar
 
 from pydantic import Field
 
 from gmx_agent.core.artifact import (
-    InputFile,
+    Artifact,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
@@ -28,20 +25,9 @@ from gmx_agent.core.artifact import (
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_rmsf_per_residue
-from gmx_agent.core.skill import (
-    Metric,
-    MetricKind,
-    PbcCheckInputs,
-    Skill,
-    SkillContext,
-    SkillResult,
-    SkillStatus,
-)
-from gmx_agent.skills.params import (
-    TrajectorySelectionParams,
-    describe_trajectory_inputs,
-    pbc_check_trajectory_inputs,
-)
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
+from gmx_agent.skills.base import TrajectorySkill
+from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
 
 
@@ -110,16 +96,8 @@ def _format_flexible_regions(regions: Sequence[tuple[int, int]]) -> str:
     return ", ".join(f"{start}-{end}" for start, end in regions)
 
 
-def _frame_parallel_warning() -> str:
-    return (
-        "rmsf does not support frame-level parallel execution: MDAnalysis's RMSF "
-        "implementation cannot split-apply-combine across frames, so this run "
-        "proceeds serially."
-    )
-
-
 @register
-class RmsfSkill(Skill[RmsfParams]):
+class RmsfSkill(TrajectorySkill[RmsfParams]):
     name = "rmsf"
     description = (
         "Per-residue root-mean-square fluctuation, with automatic flexible-region detection."
@@ -132,22 +110,22 @@ class RmsfSkill(Skill[RmsfParams]):
     Params = RmsfParams
     required_capabilities = frozenset({Capability.RMSF})
     supports_frame_parallel: ClassVar[bool] = False
+    frame_parallel_unsupported_reason = (
+        "rmsf does not support frame-level parallel execution: MDAnalysis's RMSF "
+        "implementation cannot split-apply-combine across frames, so this run "
+        "proceeds serially."
+    )
 
-    def describe_inputs(self, params: RmsfParams, *, strict_hash: bool = False) -> list[InputFile]:
-        return describe_trajectory_inputs(params, strict_hash=strict_hash)
-
-    def pbc_check_inputs(self, params: RmsfParams) -> PbcCheckInputs:
-        return pbc_check_trajectory_inputs(params, selection=params.selection)
-
-    def run(self, ctx: SkillContext, params: RmsfParams) -> SkillResult:
-        start = time.monotonic()
+    def _compute(
+        self, ctx: SkillContext, params: RmsfParams
+    ) -> tuple[list[Artifact], dict[str, Metric], list[str]]:
         topology, trajectory = _resolve_input_paths(params)
-        warnings: list[str] = []
-        if ctx.frame_parallel and not self.supports_frame_parallel:
-            warnings.append(_frame_parallel_warning())
-
         backend_result = ctx.backend.compute_rmsf(
-            topology=topology, trajectory=trajectory, selection=params.selection
+            topology=topology,
+            trajectory=trajectory,
+            selection=params.selection,
+            frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
+            n_workers=None,
         )
         resids = backend_result.resids
         rmsf_nm = backend_result.rmsf_nm
@@ -161,7 +139,7 @@ class RmsfSkill(Skill[RmsfParams]):
             ctx.run_dir,
             kind="per_residue",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "rmsf_per_residue.json",
+            relative_path=self._artifact_path("rmsf_per_residue.json"),
             payload={"resids": resids, "rmsf_nm": rmsf_nm},
             units="nm",
             meta={
@@ -175,7 +153,7 @@ class RmsfSkill(Skill[RmsfParams]):
             ctx.run_dir,
             kind="table",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "rmsf_per_residue.csv",
+            relative_path=self._artifact_path("rmsf_per_residue.csv"),
             header=["resid", "rmsf_nm"],
             rows=[[resid, value] for resid, value in zip(resids, rmsf_nm, strict=True)],
             units="nm",
@@ -185,39 +163,19 @@ class RmsfSkill(Skill[RmsfParams]):
             ctx.run_dir,
             kind="plot",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "rmsf_per_residue.png",
+            relative_path=self._artifact_path("rmsf_per_residue.png"),
             figure=plot_rmsf_per_residue(resids, rmsf_nm, flexible_regions),
             meta={
                 "n_residues": n_residues,
                 "flexible_regions": [list(region) for region in flexible_regions],
             },
         )
-        ctx.artifacts.add(artifact)
-        ctx.artifacts.add(table_artifact)
-        ctx.artifacts.add(plot_artifact)
-
-        input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
-
         metrics = {
-            "rmsf_mean": Metric(statistics.fmean(rmsf_nm), unit="nm"),
-            "rmsf_max": Metric(max(rmsf_nm), unit="nm"),
-            "rmsf_min": Metric(min(rmsf_nm), unit="nm"),
-            "rmsf_std": Metric(statistics.pstdev(rmsf_nm) if n_residues > 1 else 0.0, unit="nm"),
+            **summary_metrics("rmsf", rmsf_nm, unit="nm"),
             "n_residues": Metric(float(n_residues), kind=MetricKind.COUNT),
             "n_flexible_regions": Metric(float(len(flexible_regions)), kind=MetricKind.COUNT),
             "flexible_regions": Metric(
                 _format_flexible_regions(flexible_regions), kind=MetricKind.TEXT
             ),
         }
-
-        return SkillResult(
-            skill=self.name,
-            status=SkillStatus.OK,
-            metrics=metrics,
-            warnings=warnings,
-            duration_s=time.monotonic() - start,
-            backend_used=ctx.backend.name,
-            cache_hit=False,
-            artifacts=[artifact, table_artifact, plot_artifact],
-            input_files=input_files,
-        )
+        return [artifact, table_artifact, plot_artifact], metrics, list(backend_result.warnings)

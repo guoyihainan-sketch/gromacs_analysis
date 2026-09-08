@@ -56,6 +56,7 @@ class RmsfBackendResult:
 
     resids: list[int]
     rmsf_nm: list[float]
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -89,7 +90,13 @@ class Backend(ABC):
 
     @abstractmethod
     def compute_rmsf(
-        self, topology: Path, trajectory: Path, selection: str
+        self,
+        topology: Path,
+        trajectory: Path,
+        selection: str,
+        *,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
     ) -> RmsfBackendResult: ...
 
     @abstractmethod

@@ -9,10 +9,6 @@ at that timestep.
 
 from __future__ import annotations
 
-import statistics
-import time
-from pathlib import Path
-
 import MDAnalysis as mda  # noqa: N813
 import numpy as np
 from MDAnalysis.lib import distances
@@ -20,28 +16,17 @@ from pydantic import Field
 
 from gmx_agent.backends.mdanalysis_backend import _select_atoms_or_raise
 from gmx_agent.core.artifact import (
-    InputFile,
+    Artifact,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
 )
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_end2end_timeseries
-from gmx_agent.core.skill import (
-    Metric,
-    MetricKind,
-    PbcCheckInputs,
-    Skill,
-    SkillContext,
-    SkillResult,
-    SkillStatus,
-)
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
 from gmx_agent.core.units import angstrom_to_nm
-from gmx_agent.skills.params import (
-    TrajectorySelectionParams,
-    describe_trajectory_inputs,
-    pbc_check_trajectory_inputs,
-)
+from gmx_agent.skills.base import TrajectorySkill
+from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
 
 _NO_BOX_WARNING = (
@@ -62,14 +47,6 @@ class End2EndParams(TrajectorySelectionParams):
     )
 
 
-def _frame_parallel_warning() -> str:
-    return (
-        "end2end does not support frame-level parallel execution: each frame's "
-        "endpoint distance depends on the full atom positions at that timestep, "
-        "so this run proceeds serially."
-    )
-
-
 def _endpoint_distance_angstrom(
     first_position: np.ndarray, last_position: np.ndarray, dimensions: np.ndarray | None
 ) -> float:
@@ -86,28 +63,24 @@ def _endpoint_distance_angstrom(
 
 
 @register
-class End2EndSkill(Skill[End2EndParams]):
+class End2EndSkill(TrajectorySkill[End2EndParams]):
     name = "end2end"
     description = "End-to-end distance between first and last selected atom."
     produces = ("timeseries", "table", "plot")
     Params = End2EndParams
     supports_frame_parallel = False
+    frame_parallel_unsupported_reason = (
+        "end2end does not support frame-level parallel execution: each frame's "
+        "endpoint distance depends on the full atom positions at that timestep, "
+        "so this run proceeds serially."
+    )
     calls_backend = False
 
-    def describe_inputs(
-        self, params: End2EndParams, *, strict_hash: bool = False
-    ) -> list[InputFile]:
-        return describe_trajectory_inputs(params, strict_hash=strict_hash)
-
-    def pbc_check_inputs(self, params: End2EndParams) -> PbcCheckInputs:
-        return pbc_check_trajectory_inputs(params, selection=params.selection)
-
-    def run(self, ctx: SkillContext, params: End2EndParams) -> SkillResult:
-        start = time.monotonic()
+    def _compute(
+        self, ctx: SkillContext, params: End2EndParams
+    ) -> tuple[list[Artifact], dict[str, Metric], list[str]]:
         topology, trajectory = _resolve_input_paths(params)
         warnings: list[str] = []
-        if ctx.frame_parallel and not self.supports_frame_parallel:
-            warnings.append(_frame_parallel_warning())
 
         universe = mda.Universe(str(topology), str(trajectory))
         atoms = _select_atoms_or_raise(universe, params.selection, min_atoms=2)
@@ -129,7 +102,7 @@ class End2EndSkill(Skill[End2EndParams]):
             ctx.run_dir,
             kind="timeseries",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "end2end_timeseries.json",
+            relative_path=self._artifact_path("end2end_timeseries.json"),
             payload={"distance_nm": distances_nm},
             units="nm",
             meta={"n_frames": n_frames, "selection": params.selection},
@@ -138,7 +111,7 @@ class End2EndSkill(Skill[End2EndParams]):
             ctx.run_dir,
             kind="table",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "end2end_timeseries.csv",
+            relative_path=self._artifact_path("end2end_timeseries.csv"),
             header=["frame_index", "distance_nm"],
             rows=[[index, value] for index, value in enumerate(distances_nm)],
             units="nm",
@@ -148,31 +121,12 @@ class End2EndSkill(Skill[End2EndParams]):
             ctx.run_dir,
             kind="plot",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "end2end_timeseries.png",
+            relative_path=self._artifact_path("end2end_timeseries.png"),
             figure=plot_end2end_timeseries(distances_nm),
             meta={"n_frames": n_frames, "selection": params.selection},
         )
-        ctx.artifacts.add(artifact)
-        ctx.artifacts.add(table_artifact)
-        ctx.artifacts.add(plot_artifact)
-
-        input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
-
-        metrics: dict[str, Metric] = {
-            "distance_mean": Metric(statistics.fmean(distances_nm), unit="nm"),
-            "distance_max": Metric(max(distances_nm), unit="nm"),
-            "distance_min": Metric(min(distances_nm), unit="nm"),
+        metrics = {
+            **summary_metrics("distance", distances_nm, unit="nm"),
             "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
         }
-
-        return SkillResult(
-            skill=self.name,
-            status=SkillStatus.OK,
-            metrics=metrics,
-            warnings=warnings,
-            duration_s=time.monotonic() - start,
-            backend_used=ctx.backend.name,
-            cache_hit=False,
-            artifacts=[artifact, table_artifact, plot_artifact],
-            input_files=input_files,
-        )
+        return [artifact, table_artifact, plot_artifact], metrics, warnings

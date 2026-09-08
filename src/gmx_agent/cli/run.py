@@ -27,18 +27,18 @@ from pydantic import BaseModel
 from rich.console import Console
 from rich.table import Table
 
-from gmx_agent.backends.base import Backend
 from gmx_agent.backends.resolution import resolve_run_backend
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.params import build_params_option, build_params_signature
 from gmx_agent.cli.run_group import RunSkillGroup
 from gmx_agent.cli.state import AppState
 from gmx_agent.core.artifact import InputFile
-from gmx_agent.core.capability import Capability
+from gmx_agent.core.capability import _collect_required_capabilities
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
-from gmx_agent.core.errors import BackendError, InternalError, classify
+from gmx_agent.core.errors import InternalError, classify
 from gmx_agent.core.i18n import Locale, resolve_locale, translate
 from gmx_agent.core.orchestrator import StepExecution
+from gmx_agent.core.params import build_params_for_skills
 from gmx_agent.core.run_directory import PlanStepRecord, TraceStep
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
@@ -110,22 +110,6 @@ def _build_run_output_payload(
 
 def _emit_json_output(payload: dict[str, object]) -> None:
     typer.echo(json.dumps(payload, indent=2))
-
-
-def validate_skill_capabilities(skill_cls: type[Skill[Any]], backend: Backend) -> None:
-    missing = skill_cls.required_capabilities - backend.capabilities
-    if missing:
-        names = ", ".join(sorted(capability.value for capability in missing))
-        raise BackendError(
-            f"backend '{backend.name}' does not support required capability: {names}"
-        )
-
-
-def _collect_required_capabilities(plan: ExecutionPlan) -> frozenset[Capability]:
-    required: set[Capability] = set()
-    for step in plan.steps:
-        required.update(get_skill(step.skill).required_capabilities)
-    return frozenset(required)
 
 
 def _print_result(result: SkillResult, run_dir: Path, locale: Locale) -> None:
@@ -225,19 +209,6 @@ def plan_step_records(
         )
         for step in plan.steps
     ]
-
-
-def build_params_for_skills(
-    skill_names: list[str],
-    kwargs: dict[str, Any],
-) -> dict[str, BaseModel]:
-    params_by_skill: dict[str, BaseModel] = {}
-    for name in skill_names:
-        skill_cls = get_skill(name)
-        field_names = set(skill_cls.Params.model_fields)
-        filtered = {key: value for key, value in kwargs.items() if key in field_names}
-        params_by_skill[name] = skill_cls.Params(**filtered)
-    return params_by_skill
 
 
 def _summarize_and_exit(

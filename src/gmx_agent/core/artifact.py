@@ -220,6 +220,48 @@ def write_json_artifact(
     )
 
 
+def artifact_to_json(artifact: Artifact) -> dict[str, Any]:
+    return {
+        "kind": artifact.kind,
+        "path": str(artifact.path),
+        "producer": artifact.producer,
+        "units": artifact.units,
+        "meta": artifact.meta,
+        "fingerprint": artifact.fingerprint,
+    }
+
+
+def artifact_from_json(raw: dict[str, Any]) -> Artifact:
+    return Artifact(
+        kind=str(raw["kind"]),
+        path=Path(str(raw["path"])),
+        producer=str(raw["producer"]),
+        units=raw["units"] if raw.get("units") is None else str(raw["units"]),
+        meta=dict(raw.get("meta") or {}),
+        fingerprint=str(raw.get("fingerprint") or ""),
+    )
+
+
+def input_file_to_json(input_file: InputFile) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "path": str(input_file.path),
+        "size_bytes": input_file.size_bytes,
+        "mtime_ns": input_file.mtime_ns,
+    }
+    if input_file.content_sha256 is not None:
+        payload["content_sha256"] = input_file.content_sha256
+    return payload
+
+
+def input_file_from_json(raw: dict[str, Any]) -> InputFile:
+    return InputFile(
+        path=Path(str(raw["path"])),
+        size_bytes=int(raw["size_bytes"]),
+        mtime_ns=int(raw["mtime_ns"]),
+        content_sha256=raw.get("content_sha256"),
+    )
+
+
 def dedupe_input_files(input_files: Sequence[InputFile]) -> list[InputFile]:
     seen: set[str] = set()
     deduped: list[InputFile] = []
@@ -235,8 +277,12 @@ __all__ = [
     "Artifact",
     "ArtifactStore",
     "InputFile",
+    "artifact_from_json",
+    "artifact_to_json",
     "dedupe_input_files",
     "describe_input_file",
+    "input_file_from_json",
+    "input_file_to_json",
     "write_csv_artifact",
     "write_figure_artifact",
     "write_json_artifact",

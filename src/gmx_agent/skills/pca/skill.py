@@ -24,9 +24,6 @@ matrix depends on the mean structure over the entire trajectory.
 
 from __future__ import annotations
 
-import time
-from pathlib import Path
-
 import MDAnalysis as mda  # noqa: N813
 from MDAnalysis.analysis.align import AlignTraj
 from MDAnalysis.analysis.pca import PCA
@@ -34,28 +31,17 @@ from pydantic import Field
 
 from gmx_agent.backends.mdanalysis_backend import _select_atoms_or_raise
 from gmx_agent.core.artifact import (
-    InputFile,
+    Artifact,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
 )
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_pca_scree_and_projection
-from gmx_agent.core.skill import (
-    Metric,
-    MetricKind,
-    PbcCheckInputs,
-    Skill,
-    SkillContext,
-    SkillResult,
-    SkillStatus,
-)
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext
 from gmx_agent.core.units import angstrom_to_nm_series
-from gmx_agent.skills.params import (
-    TrajectorySelectionParams,
-    describe_trajectory_inputs,
-    pbc_check_trajectory_inputs,
-)
+from gmx_agent.skills.base import TrajectorySkill
+from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
 
 _PROJECTION_COMPONENTS = 2
@@ -109,16 +95,8 @@ def _variance_fractions(cumulated_variance: list[float]) -> list[float]:
     return fractions
 
 
-def _frame_parallel_warning() -> str:
-    return (
-        "pca does not support frame-level parallel execution: the covariance matrix "
-        "requires the mean structure over the full trajectory, so this run proceeds "
-        "serially."
-    )
-
-
 @register
-class PcaSkill(Skill[PcaParams]):
+class PcaSkill(TrajectorySkill[PcaParams]):
     name = "pca"
     description = (
         "Principal component analysis with variance contribution fractions and "
@@ -127,24 +105,21 @@ class PcaSkill(Skill[PcaParams]):
     produces = ("pca_variance", "pca_projection", "table", "plot")
     Params = PcaParams
     supports_frame_parallel = False
+    frame_parallel_unsupported_reason = (
+        "pca does not support frame-level parallel execution: the covariance matrix "
+        "requires the mean structure over the full trajectory, so this run proceeds "
+        "serially."
+    )
     # See `Skill.calls_backend`: this skill calls MDAnalysis's `PCA` class
     # directly (module docstring), never `ctx.backend.compute_*`, so its
     # `SkillResult.backend_used` reports only the run's configured default
     # backend, not a backend this skill actually delegated computation to.
     calls_backend = False
 
-    def describe_inputs(self, params: PcaParams, *, strict_hash: bool = False) -> list[InputFile]:
-        return describe_trajectory_inputs(params, strict_hash=strict_hash)
-
-    def pbc_check_inputs(self, params: PcaParams) -> PbcCheckInputs:
-        return pbc_check_trajectory_inputs(params, selection=params.selection)
-
-    def run(self, ctx: SkillContext, params: PcaParams) -> SkillResult:
-        start = time.monotonic()
+    def _compute(
+        self, ctx: SkillContext, params: PcaParams
+    ) -> tuple[list[Artifact], dict[str, Metric], list[str]]:
         topology, trajectory = _resolve_input_paths(params)
-        warnings: list[str] = []
-        if ctx.frame_parallel and not self.supports_frame_parallel:
-            warnings.append(_frame_parallel_warning())
 
         universe = mda.Universe(str(topology), str(trajectory), in_memory=params.align)
         atomgroup = _select_atoms_or_raise(universe, params.selection)
@@ -170,7 +145,7 @@ class PcaSkill(Skill[PcaParams]):
             ctx.run_dir,
             kind="pca_variance",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "pca_variance.json",
+            relative_path=self._artifact_path("pca_variance.json"),
             payload={
                 "component_index": list(range(1, n_components + 1)),
                 "variance_fraction": variance_fraction,
@@ -187,7 +162,7 @@ class PcaSkill(Skill[PcaParams]):
             ctx.run_dir,
             kind="pca_projection",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "pca_projection.json",
+            relative_path=self._artifact_path("pca_projection.json"),
             payload={
                 "frame_index": list(range(n_frames)),
                 "projection_nm": {
@@ -202,8 +177,6 @@ class PcaSkill(Skill[PcaParams]):
                 "n_frames": n_frames,
             },
         )
-        ctx.artifacts.add(variance_artifact)
-        ctx.artifacts.add(projection_artifact)
         table_header = ["frame_index", "pc1_nm"]
         table_rows = [[index, projection_nm[0][index]] for index in range(n_frames)]
         if n_projection_components > 1:
@@ -216,7 +189,7 @@ class PcaSkill(Skill[PcaParams]):
             ctx.run_dir,
             kind="table",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "pca_projection.csv",
+            relative_path=self._artifact_path("pca_projection.csv"),
             header=table_header,
             rows=table_rows,
             units="nm",
@@ -227,7 +200,7 @@ class PcaSkill(Skill[PcaParams]):
             ctx.run_dir,
             kind="plot",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "pca_plot.png",
+            relative_path=self._artifact_path("pca_plot.png"),
             figure=plot_pca_scree_and_projection(
                 variance_fraction,
                 projection_nm[0],
@@ -235,11 +208,6 @@ class PcaSkill(Skill[PcaParams]):
             ),
             meta={"n_components": n_components, "n_frames": n_frames},
         )
-        ctx.artifacts.add(table_artifact)
-        ctx.artifacts.add(plot_artifact)
-
-        input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
-
         metrics: dict[str, Metric] = {
             "n_components": Metric(float(n_components), kind=MetricKind.COUNT),
             "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
@@ -251,14 +219,8 @@ class PcaSkill(Skill[PcaParams]):
             metrics[f"pc{index}_variance_fraction"] = Metric(fraction, unit="")
             metrics[f"pc{index}_cumulated_variance"] = Metric(cumulative, unit="")
 
-        return SkillResult(
-            skill=self.name,
-            status=SkillStatus.OK,
-            metrics=metrics,
-            warnings=warnings,
-            duration_s=time.monotonic() - start,
-            backend_used=ctx.backend.name,
-            cache_hit=False,
-            artifacts=[variance_artifact, projection_artifact, table_artifact, plot_artifact],
-            input_files=input_files,
+        return (
+            [variance_artifact, projection_artifact, table_artifact, plot_artifact],
+            metrics,
+            [],
         )

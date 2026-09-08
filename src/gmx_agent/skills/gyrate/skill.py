@@ -9,13 +9,11 @@ other analysis skills.
 from __future__ import annotations
 
 import statistics
-import time
-from pathlib import Path
 
 from pydantic import Field
 
 from gmx_agent.core.artifact import (
-    InputFile,
+    Artifact,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
@@ -23,20 +21,9 @@ from gmx_agent.core.artifact import (
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_gyrate_timeseries_and_histogram
-from gmx_agent.core.skill import (
-    Metric,
-    MetricKind,
-    PbcCheckInputs,
-    Skill,
-    SkillContext,
-    SkillResult,
-    SkillStatus,
-)
-from gmx_agent.skills.params import (
-    TrajectorySelectionParams,
-    describe_trajectory_inputs,
-    pbc_check_trajectory_inputs,
-)
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
+from gmx_agent.skills.base import TrajectorySkill
+from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
 
 
@@ -52,23 +39,16 @@ class GyrateParams(TrajectorySelectionParams):
 
 
 @register
-class GyrateSkill(Skill[GyrateParams]):
+class GyrateSkill(TrajectorySkill[GyrateParams]):
     name = "gyrate"
     description = "Radius of gyration with principal-axis components over time."
     produces = ("timeseries", "table", "plot")
     Params = GyrateParams
     required_capabilities = frozenset({Capability.GYRATE})
 
-    def describe_inputs(
-        self, params: GyrateParams, *, strict_hash: bool = False
-    ) -> list[InputFile]:
-        return describe_trajectory_inputs(params, strict_hash=strict_hash)
-
-    def pbc_check_inputs(self, params: GyrateParams) -> PbcCheckInputs:
-        return pbc_check_trajectory_inputs(params, selection=params.selection)
-
-    def run(self, ctx: SkillContext, params: GyrateParams) -> SkillResult:
-        start = time.monotonic()
+    def _compute(
+        self, ctx: SkillContext, params: GyrateParams
+    ) -> tuple[list[Artifact], dict[str, Metric], list[str]]:
         topology, trajectory = _resolve_input_paths(params)
 
         backend_result = ctx.backend.compute_gyrate(
@@ -88,7 +68,7 @@ class GyrateSkill(Skill[GyrateParams]):
             ctx.run_dir,
             kind="timeseries",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "gyrate_timeseries.json",
+            relative_path=self._artifact_path("gyrate_timeseries.json"),
             payload={
                 "gyrate_nm": gyrate_nm,
                 "axis1_nm": axis1_nm,
@@ -102,7 +82,7 @@ class GyrateSkill(Skill[GyrateParams]):
             ctx.run_dir,
             kind="table",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "gyrate_timeseries.csv",
+            relative_path=self._artifact_path("gyrate_timeseries.csv"),
             header=["frame_index", "gyrate_nm", "axis1_nm", "axis2_nm", "axis3_nm"],
             rows=[
                 [index, gyrate_nm[index], axis1_nm[index], axis2_nm[index], axis3_nm[index]]
@@ -115,39 +95,15 @@ class GyrateSkill(Skill[GyrateParams]):
             ctx.run_dir,
             kind="plot",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "gyrate_plot.png",
+            relative_path=self._artifact_path("gyrate_plot.png"),
             figure=plot_gyrate_timeseries_and_histogram(gyrate_nm),
             meta={"n_frames": n_frames, "selection": params.selection},
         )
-        ctx.artifacts.add(artifact)
-        ctx.artifacts.add(table_artifact)
-        ctx.artifacts.add(plot_artifact)
-
-        input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
-
-        axis1_mean = statistics.fmean(axis1_nm)
-        axis2_mean = statistics.fmean(axis2_nm)
-        axis3_mean = statistics.fmean(axis3_nm)
-
         metrics = {
-            "gyrate_mean": Metric(statistics.fmean(gyrate_nm), unit="nm"),
-            "gyrate_max": Metric(max(gyrate_nm), unit="nm"),
-            "gyrate_min": Metric(min(gyrate_nm), unit="nm"),
-            "gyrate_std": Metric(statistics.pstdev(gyrate_nm) if n_frames > 1 else 0.0, unit="nm"),
-            "axis1_mean": Metric(axis1_mean, unit="nm"),
-            "axis2_mean": Metric(axis2_mean, unit="nm"),
-            "axis3_mean": Metric(axis3_mean, unit="nm"),
+            **summary_metrics("gyrate", gyrate_nm, unit="nm"),
+            "axis1_mean": Metric(statistics.fmean(axis1_nm), unit="nm"),
+            "axis2_mean": Metric(statistics.fmean(axis2_nm), unit="nm"),
+            "axis3_mean": Metric(statistics.fmean(axis3_nm), unit="nm"),
             "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
         }
-
-        return SkillResult(
-            skill=self.name,
-            status=SkillStatus.OK,
-            metrics=metrics,
-            warnings=[],
-            duration_s=time.monotonic() - start,
-            backend_used=ctx.backend.name,
-            cache_hit=False,
-            artifacts=[artifact, table_artifact, plot_artifact],
-            input_files=input_files,
-        )
+        return [artifact, table_artifact, plot_artifact], metrics, []

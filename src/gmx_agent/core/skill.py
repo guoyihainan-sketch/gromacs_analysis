@@ -15,7 +15,9 @@ would strip.
 
 from __future__ import annotations
 
+import statistics
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -72,6 +74,16 @@ class Metric:
         if self.kind is MetricKind.COUNT:
             return str(int(self.value))
         return f"{float(self.value):.6f} {self.unit}"
+
+
+def summary_metrics(prefix: str, values: Sequence[float], *, unit: str) -> dict[str, Metric]:
+    n = len(values)
+    return {
+        f"{prefix}_mean": Metric(statistics.fmean(values), unit=unit),
+        f"{prefix}_max": Metric(max(values), unit=unit),
+        f"{prefix}_min": Metric(min(values), unit=unit),
+        f"{prefix}_std": Metric(statistics.pstdev(values) if n > 1 else 0.0, unit=unit),
+    }
 
 
 @dataclass(frozen=True)

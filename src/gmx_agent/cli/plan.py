@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import typer
 from pydantic import BaseModel
@@ -14,10 +14,14 @@ from rich.tree import Tree
 
 from gmx_agent.backends.resolution import resolve_run_backend
 from gmx_agent.cli.errors import report_and_exit
-from gmx_agent.cli.run import _collect_required_capabilities, run_from_targets
+from gmx_agent.cli.run import run_from_targets
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
+from gmx_agent.core.capability import (
+    _collect_required_capabilities,
+    validate_skill_capabilities,
+)
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.fingerprint import fingerprint_for_skill_step
@@ -150,18 +154,6 @@ def _print_dry_run(user_plan: UserPlan, preview_steps: list[_PreviewStep]) -> No
     typer.echo("```mermaid")
     typer.echo(_render_mermaid(preview_steps))
     typer.echo("```")
-
-
-def _params_for_execution_plan(
-    user_plan: UserPlan, execution_plan: ExecutionPlan
-) -> dict[str, BaseModel]:
-    return params_for_execution_plan(user_plan, execution_plan)
-
-
-def _validate_capabilities(skill_cls: type[Any], backend: Any) -> None:
-    from gmx_agent.cli.run import validate_skill_capabilities
-
-    validate_skill_capabilities(skill_cls, backend)
 
 
 def _execute_user_plan(
@@ -339,9 +331,9 @@ def plan_command(
         backend = resolution.backend
         for warning in resolution.warnings:
             typer.echo(f"WARNING: {warning}")
-        params_by_skill = _params_for_execution_plan(user_plan, execution_plan)
+        params_by_skill = params_for_execution_plan(user_plan, execution_plan)
         for dag_step in execution_plan.steps:
-            _validate_capabilities(get_skill(dag_step.skill), backend)
+            validate_skill_capabilities(get_skill(dag_step.skill), backend)
 
         if dry_run:
             preview = _build_preview_steps(

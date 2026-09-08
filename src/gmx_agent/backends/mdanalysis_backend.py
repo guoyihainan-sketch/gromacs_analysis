@@ -108,12 +108,27 @@ class MDAnalysisBackend(Backend):
         rmsd_nm = angstrom_to_nm_series(list(rmsd_angstrom))
         return RmsdBackendResult(rmsd_nm=rmsd_nm)
 
-    def compute_rmsf(self, topology: Path, trajectory: Path, selection: str) -> RmsfBackendResult:
+    def compute_rmsf(
+        self,
+        topology: Path,
+        trajectory: Path,
+        selection: str,
+        *,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
+    ) -> RmsfBackendResult:
         # rms.RMSF measures fluctuation about the average position in the
         # trajectory's own frame of reference, so an unsuperposed trajectory
         # reports whole-body translation and rotation as per-residue
         # flexibility. MDAnalysis requires the AlignTraj step for exactly this
         # reason; `gmx rmsf -fit` is the same correction on the other backend.
+        _ = n_workers
+        extra_warnings: list[str] = []
+        if frame_parallel:
+            extra_warnings.append(
+                "MDAnalysis rms.RMSF does not support frame-level parallel execution; "
+                "this computation proceeds serially."
+            )
         universe = mda.Universe(str(topology), str(trajectory), in_memory=True)
         atomgroup = _select_atoms_or_raise(universe, selection)
         align.AlignTraj(universe, universe, select=selection, in_memory=True).run()
@@ -130,7 +145,9 @@ class MDAnalysisBackend(Backend):
             per_residue.setdefault(int(resid), []).append(angstrom_to_nm(float(value_angstrom)))
         ordered_resids = sorted(per_residue)
         rmsf_nm = [statistics.fmean(per_residue[resid]) for resid in ordered_resids]
-        return RmsfBackendResult(resids=ordered_resids, rmsf_nm=rmsf_nm)
+        return RmsfBackendResult(
+            resids=ordered_resids, rmsf_nm=rmsf_nm, warnings=tuple(extra_warnings)
+        )
 
     def compute_hbonds(
         self,

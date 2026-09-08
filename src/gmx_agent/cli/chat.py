@@ -27,14 +27,14 @@ import typer
 
 from gmx_agent.backends.resolution import resolve_run_backend
 from gmx_agent.cli.errors import report_and_exit
-from gmx_agent.cli.run import (
-    _collect_required_capabilities,
-    plan_step_records,
-    validate_skill_capabilities,
-)
+from gmx_agent.cli.run import plan_step_records
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore, dedupe_input_files
+from gmx_agent.core.capability import (
+    _collect_required_capabilities,
+    validate_skill_capabilities,
+)
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import UserInputError, classify
 from gmx_agent.core.orchestrator import run_skill_in_process

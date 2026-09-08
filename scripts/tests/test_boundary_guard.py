@@ -204,6 +204,15 @@ def test_excludes_true_top_level_docs_directory() -> None:
     assert result.returncode == 0, result.stdout
 
 
+def test_flags_core_importing_cli() -> None:
+    fixture = FIXTURES / "violating_core_imports_cli"
+    result = run_guard(fixture)
+
+    assert result.returncode == 1
+    assert "[core-imports-cli]" in result.stdout
+    assert "bad.py" in result.stdout
+
+
 def test_passes_on_the_real_repository_source_and_tests() -> None:
     """The guard must be clean against the actual, non-fixture src/ and
     tests/ trees, whatever their current contents (ticket 01 skeleton today,

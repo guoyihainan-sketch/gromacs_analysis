@@ -13,8 +13,9 @@ from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.dag import PlanStep
 from gmx_agent.core.errors import InternalError
 from gmx_agent.core.orchestrator import StepCachePolicy, StepExecution
-from gmx_agent.core.run_directory import TraceRecord, TraceStep
 from gmx_agent.core.skill import Metric, MetricKind, SkillResult, SkillStatus
+from gmx_agent.core.trace_schema import TraceRecord, TraceStep
+from gmx_agent.skills.registry import get_skill
 
 _REUSABLE_STATUSES = frozenset({SkillStatus.OK.value, SkillStatus.SKIPPED.value})
 
@@ -66,6 +67,12 @@ def can_reuse_step(previous: TraceStep | None, fingerprint: str) -> bool:
     return bool(previous.fingerprint) and previous.fingerprint == fingerprint
 
 
+def _serialized_backend(skill_name: str, configured: str | None) -> str | None:
+    if not get_skill(skill_name).calls_backend:
+        return None
+    return configured
+
+
 def result_from_cached_step(step: TraceStep, input_files: list[InputFile]) -> SkillResult:
     return SkillResult(
         skill=step.skill,
@@ -73,7 +80,7 @@ def result_from_cached_step(step: TraceStep, input_files: list[InputFile]) -> Sk
         metrics=metrics_from_json(step.metrics or {}),
         warnings=list(step.warnings),
         duration_s=0.0,
-        backend_used=step.backend,
+        backend_used=step.backend or "",
         cache_hit=True,
         artifacts=list(step.artifacts),
         input_files=input_files,
@@ -84,7 +91,7 @@ def trace_step_from_result(result: SkillResult, fingerprint: str) -> TraceStep:
     return TraceStep(
         skill=result.skill,
         status=result.status.value,
-        backend=result.backend_used,
+        backend=_serialized_backend(result.skill, result.backend_used),
         duration_s=result.duration_s,
         cache_hit=result.cache_hit,
         warnings=result.warnings,
@@ -99,11 +106,12 @@ def trace_step_from_execution(
     *,
     backend_name: str,
 ) -> TraceStep:
+    recorded_backend = _serialized_backend(execution.skill, backend_name)
     if execution.blocked:
         return TraceStep(
             skill=execution.skill,
             status=SkillStatus.BLOCKED.value,
-            backend=backend_name,
+            backend=recorded_backend,
             duration_s=0.0,
             cache_hit=False,
             warnings=[],
@@ -114,7 +122,7 @@ def trace_step_from_execution(
         return TraceStep(
             skill=execution.skill,
             status=SkillStatus.FAILED.value,
-            backend=backend_name,
+            backend=recorded_backend,
             duration_s=execution.duration_s,
             cache_hit=False,
             warnings=[],
@@ -140,7 +148,7 @@ def interrupted_trace_step(skill_name: str, *, backend_name: str) -> TraceStep:
     return TraceStep(
         skill=skill_name,
         status=SkillStatus.INTERRUPTED.value,
-        backend=backend_name,
+        backend=_serialized_backend(skill_name, backend_name),
         duration_s=0.0,
         cache_hit=False,
         warnings=[],

@@ -186,7 +186,8 @@ Use `--frame-parallel` / `--no-frame-parallel` on any `gmxa run` command (single
 | `gyrate` | supported (self-implemented by this project) | no built-in MDAnalysis class; see ticket 13 |
 | `rmsf` | serial only | MDAnalysis's own implementation cannot currently split-apply-combine |
 | `pca` | serial only | MDAnalysis 2.9 CHANGELOG explicitly marks PCA as not parallelizable |
-| `fel` | serial only | pure numpy histogram, already fast |
+| `fel` | serial only | pure numpy histogram, already fast; `--frame-parallel` warns and is ignored |
+| `end2end` | serial only | per-frame endpoint distance; `--frame-parallel` warns and is ignored |
 
 This table is enforced, not just documented: `tests/unit/test_frame_parallel_support_matrix.py`
 walks every registered skill and fails if any skill lacks an explicit

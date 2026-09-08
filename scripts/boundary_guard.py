@@ -466,6 +466,53 @@ def check_web_framework_dependencies(toml_files: list[Path]) -> list[Violation]:
     return violations
 
 
+def _is_core_package_file(path: Path) -> bool:
+    parts = path.parts
+    return any(
+        parts[i] == "gmx_agent" and i + 1 < len(parts) and parts[i + 1] == "core"
+        for i in range(len(parts) - 1)
+    )
+
+
+def _import_targets_cli(module: str | None) -> bool:
+    if module is None:
+        return False
+    return module == "gmx_agent.cli" or module.startswith("gmx_agent.cli.")
+
+
+def check_core_does_not_import_cli(files: list[Path]) -> list[Violation]:
+    """`gmx_agent.core` is the domain layer: it must not import `gmx_agent.cli`."""
+    violations = []
+    for file in files:
+        if not _is_core_package_file(file):
+            continue
+        tree = _safe_parse(file)
+        if tree is None:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if _import_targets_cli(alias.name):
+                        violations.append(
+                            Violation(
+                                file,
+                                node.lineno,
+                                "core-imports-cli",
+                                f"core/ must not import {alias.name!r}",
+                            )
+                        )
+            elif isinstance(node, ast.ImportFrom) and _import_targets_cli(node.module):
+                violations.append(
+                    Violation(
+                        file,
+                        node.lineno,
+                        "core-imports-cli",
+                        f"core/ must not import {node.module!r}",
+                    )
+                )
+    return violations
+
+
 def run_checks(paths: list[Path]) -> list[Violation]:
     files = _iter_python_files(paths)
     toml_files = _iter_toml_files(paths)
@@ -476,6 +523,7 @@ def run_checks(paths: list[Path]) -> list[Violation]:
     violations.extend(check_absolute_path_literals(files))
     violations.extend(check_web_framework_imports(files))
     violations.extend(check_web_framework_dependencies(toml_files))
+    violations.extend(check_core_does_not_import_cli(files))
     return violations
 
 

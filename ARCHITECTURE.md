@@ -54,7 +54,7 @@ Every analysis implements `Skill[ParamsT]` in `core/skill.py`:
 | `produces` | **Artifact kinds** (`timeseries`, `per_residue`, `pca_projection`, …), not metric names. |
 | `required_capabilities` | Backend features the skill needs (`Capability.RMSF`, …). |
 | `supports_frame_parallel` | Opt-out for analyses MDAnalysis cannot split across frames. |
-| `calls_backend` | Whether `run()` actually invokes `Backend.compute_*` (false for `pca`, `fel`). |
+| `calls_backend` | Whether `run()` actually invokes `Backend.compute_*` (false for `pca`, `fel`, `end2end`). |
 
 Each skill also ships **`SKILL.md`** with YAML frontmatter (`name`, `requires`, `produces`, `validation`, …). At startup, `core/manifest.py` validates frontmatter against the class — a mismatch fails the entire CLI immediately.
 
@@ -121,7 +121,7 @@ MDAnalysis work is **CPU-bound**; Python threads contend on the GIL. Process poo
 | **L1 — cross-task** | DAG layers → `ProcessPoolExecutor` | `--workers N` on `gmxa run` |
 | **L2 — frame-level** | `Backend.compute_* (frame_parallel=True, n_workers=…)` | `--frame-parallel` / `--no-frame-parallel` (default **off**) |
 
-Skills opt out with `supports_frame_parallel = False` (`rmsf`, `pca`, `fel`). Unsupported requests produce a **warning** and run serially — there is no force/bypass flag.
+Skills opt out with `supports_frame_parallel = False` (`rmsf`, `pca`, `fel`, `end2end`). Unsupported requests produce a **warning** and run serially — there is no force/bypass flag. `fel` is included: requesting `--frame-parallel` on a FEL run warns the same way as `pca`/`rmsf`. MDAnalysis `compute_rmsf(..., frame_parallel=True)` also warns, because `rms.RMSF` is not split-apply-combine-safe.
 
 The support matrix is documented in [README.md](README.md#frame-level-parallel-execution-support-matrix) and enforced by `tests/unit/test_frame_parallel_support_matrix.py`.
 
@@ -193,8 +193,9 @@ Some skills bypass backend compute methods by design:
 
 - **`pca`** calls `MDAnalysis.analysis.pca.PCA` directly (covariance needs full-trajectory statistics).
 - **`fel`** consumes upstream `pca_projection` artifacts only.
+- **`end2end`** computes distances with MDAnalysis inside the skill.
 
-Both set `calls_backend = False` so `SkillResult.backend_used` is not misread as proof the backend computed the numbers.
+These set `calls_backend = False`. `core/run_serialization.py` then writes `backend` / `backend_used` as JSON `null`, and `report.md` renders that as `n/a — computed in-skill`, so `gmxa run pca --backend gmx` cannot claim the numbers came from GROMACS.
 
 ### Why not a single `compute(kind, **kwargs)` dispatch?
 

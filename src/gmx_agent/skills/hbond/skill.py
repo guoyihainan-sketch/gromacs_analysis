@@ -6,17 +6,14 @@ Uses MDAnalysis's ``HydrogenBondAnalysis`` via ``Backend.compute_hbonds`` (ticke
 
 from __future__ import annotations
 
-import statistics
-import time
 from collections.abc import Sequence
-from pathlib import Path
 from typing import ClassVar
 
 from pydantic import Field
 
 from gmx_agent.backends.base import HbondPairRanking
 from gmx_agent.core.artifact import (
-    InputFile,
+    Artifact,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
@@ -24,20 +21,9 @@ from gmx_agent.core.artifact import (
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_hbond_timeseries
-from gmx_agent.core.skill import (
-    Metric,
-    MetricKind,
-    PbcCheckInputs,
-    Skill,
-    SkillContext,
-    SkillResult,
-    SkillStatus,
-)
-from gmx_agent.skills.params import (
-    TrajectoryInputParams,
-    describe_trajectory_inputs,
-    pbc_check_trajectory_inputs,
-)
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
+from gmx_agent.skills.base import TrajectorySkill
+from gmx_agent.skills.params import TrajectoryInputParams
 from gmx_agent.skills.registry import register
 
 
@@ -80,7 +66,7 @@ def _format_top_pairs(pairs: Sequence[HbondPairRanking]) -> str:
 
 
 @register
-class HbondSkill(Skill[HbondParams]):
+class HbondSkill(TrajectorySkill[HbondParams]):
     name = "hbond"
     description = "Hydrogen-bond count per frame with ranked donor-acceptor residue pairs."
     # Per-frame counts reuse the timeseries kind (same shape as rmsd). Pair
@@ -93,15 +79,9 @@ class HbondSkill(Skill[HbondParams]):
     # 08/16 will wire real parallel execution -- this flag is the ledger record.
     supports_frame_parallel: ClassVar[bool] = True
 
-    def describe_inputs(self, params: HbondParams, *, strict_hash: bool = False) -> list[InputFile]:
-        return describe_trajectory_inputs(params, strict_hash=strict_hash)
-
-    def pbc_check_inputs(self, params: HbondParams) -> PbcCheckInputs:
-        # No --selection: hbond analyses the whole system, so the pre-check does too.
-        return pbc_check_trajectory_inputs(params)
-
-    def run(self, ctx: SkillContext, params: HbondParams) -> SkillResult:
-        start = time.monotonic()
+    def _compute(
+        self, ctx: SkillContext, params: HbondParams
+    ) -> tuple[list[Artifact], dict[str, Metric], list[str]]:
         topology, trajectory = _resolve_input_paths(params)
 
         backend_result = ctx.backend.compute_hbonds(
@@ -113,7 +93,7 @@ class HbondSkill(Skill[HbondParams]):
             frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
             n_workers=None,
         )
-        hbond_count = backend_result.hbond_count
+        hbond_count = [float(count) for count in backend_result.hbond_count]
         top_pairs = backend_result.top_pairs
         n_frames = len(hbond_count)
 
@@ -121,8 +101,8 @@ class HbondSkill(Skill[HbondParams]):
             ctx.run_dir,
             kind="timeseries",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "hbond_timeseries.json",
-            payload={"hbond_count": hbond_count},
+            relative_path=self._artifact_path("hbond_timeseries.json"),
+            payload={"hbond_count": backend_result.hbond_count},
             units=None,
             meta={
                 "n_frames": n_frames,
@@ -134,7 +114,7 @@ class HbondSkill(Skill[HbondParams]):
             ctx.run_dir,
             kind="pair_rankings",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "hbond_pair_rankings.json",
+            relative_path=self._artifact_path("hbond_pair_rankings.json"),
             payload={
                 "top_pairs": [
                     {
@@ -150,47 +130,30 @@ class HbondSkill(Skill[HbondParams]):
             units=None,
             meta={"top_n_pairs": params.top_n_pairs},
         )
-        ctx.artifacts.add(timeseries_artifact)
-        ctx.artifacts.add(pair_rankings_artifact)
         table_artifact = write_csv_artifact(
             ctx.run_dir,
             kind="table",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "hbond_timeseries.csv",
+            relative_path=self._artifact_path("hbond_timeseries.csv"),
             header=["frame_index", "hbond_count"],
-            rows=[[index, count] for index, count in enumerate(hbond_count)],
+            rows=[[index, count] for index, count in enumerate(backend_result.hbond_count)],
             meta={"n_frames": n_frames},
         )
         plot_artifact = write_figure_artifact(
             ctx.run_dir,
             kind="plot",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "hbond_timeseries.png",
-            figure=plot_hbond_timeseries(hbond_count),
+            relative_path=self._artifact_path("hbond_timeseries.png"),
+            figure=plot_hbond_timeseries(backend_result.hbond_count),
             meta={"n_frames": n_frames},
         )
-        ctx.artifacts.add(table_artifact)
-        ctx.artifacts.add(plot_artifact)
-
-        input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
-
         metrics = {
-            "hbond_mean": Metric(statistics.fmean(hbond_count)),
-            "hbond_max": Metric(float(max(hbond_count)), kind=MetricKind.COUNT),
-            "hbond_min": Metric(float(min(hbond_count)), kind=MetricKind.COUNT),
-            "hbond_std": Metric(statistics.pstdev(hbond_count) if n_frames > 1 else 0.0),
+            **summary_metrics("hbond", hbond_count, unit=""),
             "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
             "top_pairs": Metric(_format_top_pairs(top_pairs), kind=MetricKind.TEXT),
         }
-
-        return SkillResult(
-            skill=self.name,
-            status=SkillStatus.OK,
-            metrics=metrics,
-            warnings=[],
-            duration_s=time.monotonic() - start,
-            backend_used=ctx.backend.name,
-            cache_hit=False,
-            artifacts=[timeseries_artifact, pair_rankings_artifact, table_artifact, plot_artifact],
-            input_files=input_files,
+        return (
+            [timeseries_artifact, pair_rankings_artifact, table_artifact, plot_artifact],
+            metrics,
+            [],
         )

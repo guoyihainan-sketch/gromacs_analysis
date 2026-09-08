@@ -51,6 +51,7 @@ def test_demo_run_reports_correct_units_and_hand_checked_values(ctx: SkillContex
     assert result.units["distance_mean"] == "nm"
     assert result.units["distance_max"] == "nm"
     assert result.units["distance_min"] == "nm"
+    assert result.units["distance_std"] == "nm"
 
     assert result.metrics["n_frames"].value == 98
     assert result.metrics["n_frames"].render() == "98"

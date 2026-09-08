@@ -12,12 +12,11 @@ import os
 
 import pytest
 
+from gmx_agent.cli.benchmark import parse_int_list, parse_skill_list
 from gmx_agent.core.benchmark import (
     EnvironmentInfo,
     build_dimension_result,
     collect_environment_info,
-    parse_int_list,
-    parse_skill_list,
     select_frame_parallel_skill,
 )
 from gmx_agent.core.errors import InternalError, UserInputError

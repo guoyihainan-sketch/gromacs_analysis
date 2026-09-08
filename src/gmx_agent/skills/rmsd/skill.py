@@ -15,13 +15,11 @@ with no GROMACS, no Ollama, and no user-supplied data.
 from __future__ import annotations
 
 import statistics
-import time
-from pathlib import Path
 
 from pydantic import Field
 
 from gmx_agent.core.artifact import (
-    InputFile,
+    Artifact,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
@@ -29,20 +27,9 @@ from gmx_agent.core.artifact import (
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_rmsd_timeseries
-from gmx_agent.core.skill import (
-    Metric,
-    MetricKind,
-    PbcCheckInputs,
-    Skill,
-    SkillContext,
-    SkillResult,
-    SkillStatus,
-)
-from gmx_agent.skills.params import (
-    TrajectorySelectionParams,
-    describe_trajectory_inputs,
-    pbc_check_trajectory_inputs,
-)
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
+from gmx_agent.skills.base import TrajectorySkill
+from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
 
 # Plateau heuristic for "has RMSD converged": compare the coefficient of
@@ -75,7 +62,7 @@ def _is_converged(rmsd_nm: list[float]) -> bool:
 
 
 @register
-class RmsdSkill(Skill[RmsdParams]):
+class RmsdSkill(TrajectorySkill[RmsdParams]):
     name = "rmsd"
     description = "Mass-weighted root-mean-square deviation against a reference structure."
     # `produces` is artifact *kinds*, not metric names (the PRD's DAG and
@@ -86,14 +73,9 @@ class RmsdSkill(Skill[RmsdParams]):
     Params = RmsdParams
     required_capabilities = frozenset({Capability.RMSD})
 
-    def describe_inputs(self, params: RmsdParams, *, strict_hash: bool = False) -> list[InputFile]:
-        return describe_trajectory_inputs(params, strict_hash=strict_hash)
-
-    def pbc_check_inputs(self, params: RmsdParams) -> PbcCheckInputs:
-        return pbc_check_trajectory_inputs(params, selection=params.selection)
-
-    def run(self, ctx: SkillContext, params: RmsdParams) -> SkillResult:
-        start = time.monotonic()
+    def _compute(
+        self, ctx: SkillContext, params: RmsdParams
+    ) -> tuple[list[Artifact], dict[str, Metric], list[str]]:
         topology, trajectory = _resolve_input_paths(params)
 
         backend_result = ctx.backend.compute_rmsd(
@@ -110,7 +92,7 @@ class RmsdSkill(Skill[RmsdParams]):
             ctx.run_dir,
             kind="timeseries",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "rmsd_timeseries.json",
+            relative_path=self._artifact_path("rmsd_timeseries.json"),
             payload={"rmsd_nm": rmsd_nm},
             units="nm",
             meta={"n_frames": n_frames, "selection": params.selection},
@@ -119,7 +101,7 @@ class RmsdSkill(Skill[RmsdParams]):
             ctx.run_dir,
             kind="table",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "rmsd_timeseries.csv",
+            relative_path=self._artifact_path("rmsd_timeseries.csv"),
             header=["frame_index", "rmsd_nm"],
             rows=[[index, value] for index, value in enumerate(rmsd_nm)],
             units="nm",
@@ -130,33 +112,13 @@ class RmsdSkill(Skill[RmsdParams]):
             ctx.run_dir,
             kind="plot",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "rmsd_timeseries.png",
+            relative_path=self._artifact_path("rmsd_timeseries.png"),
             figure=plot_rmsd_timeseries(rmsd_nm, converged=converged),
             meta={"n_frames": n_frames, "converged": converged},
         )
-        ctx.artifacts.add(artifact)
-        ctx.artifacts.add(table_artifact)
-        ctx.artifacts.add(plot_artifact)
-
-        input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
-
         metrics = {
-            "rmsd_mean": Metric(statistics.fmean(rmsd_nm), unit="nm"),
-            "rmsd_max": Metric(max(rmsd_nm), unit="nm"),
-            "rmsd_min": Metric(min(rmsd_nm), unit="nm"),
-            "rmsd_std": Metric(statistics.pstdev(rmsd_nm) if n_frames > 1 else 0.0, unit="nm"),
+            **summary_metrics("rmsd", rmsd_nm, unit="nm"),
             "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
             "converged": Metric(1.0 if converged else 0.0, kind=MetricKind.BOOLEAN),
         }
-
-        return SkillResult(
-            skill=self.name,
-            status=SkillStatus.OK,
-            metrics=metrics,
-            warnings=[],
-            duration_s=time.monotonic() - start,
-            backend_used=ctx.backend.name,
-            cache_hit=False,
-            artifacts=[artifact, table_artifact, plot_artifact],
-            input_files=input_files,
-        )
+        return [artifact, table_artifact, plot_artifact], metrics, []

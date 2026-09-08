@@ -142,7 +142,8 @@ graph TD
 | `gyrate` | 支持（本项目自实现） | 没有内置的 MDAnalysis 类；见 13 号票 |
 | `rmsf` | 仅串行 | MDAnalysis 自身的实现目前无法做 split-apply-combine |
 | `pca` | 仅串行 | MDAnalysis 2.9 CHANGELOG 明确标注不可并行 |
-| `fel` | 仅串行 | 纯 numpy 直方图，本身已经很快 |
+| `fel` | 仅串行 | 纯 numpy 直方图，本身已经很快；`--frame-parallel` 会警告并忽略 |
+| `end2end` | 仅串行 | 逐帧端点距离；`--frame-parallel` 会警告并忽略 |
 
 这张表是被强制守护的，不只是写在文档里：`tests/unit/test_frame_parallel_support_matrix.py` 会遍历每一个已注册的技能，任何一个缺少显式 `supports_frame_parallel` 声明就会报错，因此这份清单不会悄悄和代码脱节。
 

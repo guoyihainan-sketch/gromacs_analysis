@@ -88,7 +88,16 @@ class GmxBackend(Backend):
                 raise BackendError("gmx rms produced an empty .xvg file")
             return RmsdBackendResult(rmsd_nm=list(series.primary_y))
 
-    def compute_rmsf(self, topology: Path, trajectory: Path, selection: str) -> RmsfBackendResult:
+    def compute_rmsf(
+        self,
+        topology: Path,
+        trajectory: Path,
+        selection: str,
+        *,
+        frame_parallel: bool = False,
+        n_workers: int | None = None,
+    ) -> RmsfBackendResult:
+        _ = (frame_parallel, n_workers)
         _warn_approximate_selection(selection)
         group_name = rmsf_group_name(selection)
         groups = load_index_groups(topology)

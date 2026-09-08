@@ -19,7 +19,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from gmx_agent.core.artifact import Artifact, InputFile
+from gmx_agent.core.artifact import (
+    Artifact,
+    InputFile,
+    artifact_from_json,
+    artifact_to_json,
+    input_file_from_json,
+    input_file_to_json,
+)
 
 # Small enough to leave most of a local model's context budget for the skill
 # catalog and the structured state block, generous enough to preserve the
@@ -33,48 +40,6 @@ SESSION_FILENAME = "session.json"
 class ChatMessage:
     role: str  # "user" | "assistant"
     text: str
-
-
-def _artifact_to_json(artifact: Artifact) -> dict[str, Any]:
-    return {
-        "kind": artifact.kind,
-        "path": str(artifact.path),
-        "producer": artifact.producer,
-        "units": artifact.units,
-        "meta": artifact.meta,
-        "fingerprint": artifact.fingerprint,
-    }
-
-
-def _artifact_from_json(raw: dict[str, Any]) -> Artifact:
-    return Artifact(
-        kind=str(raw["kind"]),
-        path=Path(str(raw["path"])),
-        producer=str(raw["producer"]),
-        units=raw["units"] if raw.get("units") is None else str(raw["units"]),
-        meta=dict(raw.get("meta") or {}),
-        fingerprint=str(raw.get("fingerprint") or ""),
-    )
-
-
-def _input_file_to_json(input_file: InputFile) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "path": str(input_file.path),
-        "size_bytes": input_file.size_bytes,
-        "mtime_ns": input_file.mtime_ns,
-    }
-    if input_file.content_sha256 is not None:
-        payload["content_sha256"] = input_file.content_sha256
-    return payload
-
-
-def _input_file_from_json(raw: dict[str, Any]) -> InputFile:
-    return InputFile(
-        path=Path(str(raw["path"])),
-        size_bytes=int(raw["size_bytes"]),
-        mtime_ns=int(raw["mtime_ns"]),
-        content_sha256=raw.get("content_sha256"),
-    )
 
 
 @dataclass
@@ -153,8 +118,8 @@ class ChatSession:
             "trajectory": str(self.trajectory) if self.trajectory is not None else None,
             "topology": str(self.topology) if self.topology is not None else None,
             "completed_capabilities": list(self.completed_capabilities),
-            "artifacts": [_artifact_to_json(a) for a in self.artifacts],
-            "input_files": [_input_file_to_json(f) for f in self.input_files],
+            "artifacts": [artifact_to_json(a) for a in self.artifacts],
+            "input_files": [input_file_to_json(f) for f in self.input_files],
             "max_recent_messages": self.max_recent_messages,
             "recent_messages": [{"role": m.role, "text": m.text} for m in self.recent_messages],
         }
@@ -171,8 +136,8 @@ class ChatSession:
             trajectory=Path(str(raw["trajectory"])) if raw.get("trajectory") else None,
             topology=Path(str(raw["topology"])) if raw.get("topology") else None,
             completed_capabilities=list(raw.get("completed_capabilities") or []),
-            artifacts=[_artifact_from_json(a) for a in raw.get("artifacts") or []],
-            input_files=[_input_file_from_json(f) for f in raw.get("input_files") or []],
+            artifacts=[artifact_from_json(a) for a in raw.get("artifacts") or []],
+            input_files=[input_file_from_json(f) for f in raw.get("input_files") or []],
             max_recent_messages=max_recent,
             recent_messages=deque(
                 (

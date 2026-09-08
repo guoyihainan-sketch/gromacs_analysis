@@ -8,8 +8,6 @@ the backend directly.
 from __future__ import annotations
 
 import json
-import time
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -17,18 +15,16 @@ from pydantic import Field
 from scipy import ndimage  # type: ignore[import-untyped]
 
 from gmx_agent.core.artifact import (
-    InputFile,
+    Artifact,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
 )
 from gmx_agent.core.errors import InternalError, UserInputError
 from gmx_agent.core.plotting import plot_fel_contour
-from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
-from gmx_agent.skills.params import (
-    TrajectoryInputParams,
-    describe_trajectory_inputs,
-)
+from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext
+from gmx_agent.skills.base import TrajectorySkill
+from gmx_agent.skills.params import TrajectoryInputParams
 from gmx_agent.skills.registry import register
 
 # CODATA 2019 SI-exact molar gas constant expressed in kJ/(mol·K).
@@ -77,7 +73,7 @@ def _nan_to_none(value: Any) -> Any:
 
 
 @register
-class FelSkill(Skill[FelParams]):
+class FelSkill(TrajectorySkill[FelParams]):
     name = "fel"
     description = "Free-energy landscape from PCA projections with basin detection on a 2D grid."
     requires = ("pca",)
@@ -88,16 +84,19 @@ class FelSkill(Skill[FelParams]):
     # workers, so this is serial-only, same as pca/rmsf (ticket 16's support
     # matrix and guard test require every registered skill to declare this).
     supports_frame_parallel = False
+    frame_parallel_unsupported_reason = (
+        "fel does not support frame-level parallel execution: the free-energy grid "
+        "is a single histogram over the whole projection, so this run proceeds serially."
+    )
     # See `Skill.calls_backend`: fel only reads pca's already-computed
     # projection artifact (`requires`) and does its own pure-numpy histogram
     # work -- it never calls `ctx.backend.compute_*`.
     calls_backend = False
+    pbc_check_inputs = Skill.pbc_check_inputs
 
-    def describe_inputs(self, params: FelParams, *, strict_hash: bool = False) -> list[InputFile]:
-        return describe_trajectory_inputs(params, strict_hash=strict_hash)
-
-    def run(self, ctx: SkillContext, params: FelParams) -> SkillResult:
-        start = time.monotonic()
+    def _compute(
+        self, ctx: SkillContext, params: FelParams
+    ) -> tuple[list[Artifact], dict[str, Metric], list[str]]:
         try:
             projection_artifact = ctx.artifacts.get("pca_projection", producer="pca")
         except InternalError as exc:
@@ -131,7 +130,7 @@ class FelSkill(Skill[FelParams]):
             ctx.run_dir,
             kind="free_energy_grid",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "free_energy_grid.json",
+            relative_path=self._artifact_path("free_energy_grid.json"),
             payload={
                 "pc1_bin_edges": pc1_edges.tolist(),
                 "pc2_bin_edges": pc2_edges.tolist(),
@@ -146,7 +145,6 @@ class FelSkill(Skill[FelParams]):
                 "n_frames": n_frames,
             },
         )
-        ctx.artifacts.add(grid_artifact)
         table_rows: list[list[Any]] = []
         pc1_centers = 0.5 * (pc1_edges[:-1] + pc1_edges[1:])
         pc2_centers = 0.5 * (pc2_edges[:-1] + pc2_edges[1:])
@@ -163,7 +161,7 @@ class FelSkill(Skill[FelParams]):
             ctx.run_dir,
             kind="table",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "free_energy_grid.csv",
+            relative_path=self._artifact_path("free_energy_grid.csv"),
             header=["pc1_nm", "pc2_nm", "free_energy_kj_mol"],
             rows=table_rows,
             units="kJ/mol",
@@ -173,30 +171,17 @@ class FelSkill(Skill[FelParams]):
             ctx.run_dir,
             kind="plot",
             producer=self.name,
-            relative_path=Path("artifacts") / self.name / "free_energy_landscape.png",
+            relative_path=self._artifact_path("free_energy_landscape.png"),
             figure=plot_fel_contour(pc1_edges, pc2_edges, energy_kj_mol),
             units="kJ/mol",
             meta={"bins": params.bins, "n_basins": n_basins},
         )
-        ctx.artifacts.add(table_artifact)
-        ctx.artifacts.add(plot_artifact)
-
-        input_files = self.describe_inputs(params, strict_hash=ctx.strict_hash)
         min_energy = float(np.nanmin(energy_kj_mol))
         max_energy = float(np.nanmax(energy_kj_mol))
-
-        return SkillResult(
-            skill=self.name,
-            status=SkillStatus.OK,
-            metrics={
-                "n_basins": Metric(float(n_basins), kind=MetricKind.COUNT),
-                "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
-                "min_free_energy_kj_mol": Metric(min_energy, unit="kJ/mol"),
-                "max_free_energy_kj_mol": Metric(max_energy, unit="kJ/mol"),
-            },
-            duration_s=time.monotonic() - start,
-            backend_used=ctx.backend.name,
-            cache_hit=False,
-            artifacts=[grid_artifact, table_artifact, plot_artifact],
-            input_files=input_files,
-        )
+        metrics = {
+            "n_basins": Metric(float(n_basins), kind=MetricKind.COUNT),
+            "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
+            "min_free_energy_kj_mol": Metric(min_energy, unit="kJ/mol"),
+            "max_free_energy_kj_mol": Metric(max_energy, unit="kJ/mol"),
+        }
+        return [grid_artifact, table_artifact, plot_artifact], metrics, []
