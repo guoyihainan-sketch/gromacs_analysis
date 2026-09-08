@@ -45,7 +45,14 @@ default-groups = ["dev", "test"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
-extend-exclude = [".scratch", ".local-docs", "docs"]
+extend-exclude = [
+    ".scratch",
+    ".local-docs",
+    "docs",
+    # Deliberately syntactically invalid: exercises boundary_guard.py's
+    # syntax-error guard (ticket 03), not something ruff should try to parse.
+    "scripts/tests/fixtures/violating_syntax_error",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "N"]

@@ -172,6 +172,17 @@ def test_flags_web_framework_in_poetry_dependencies() -> None:
     assert "flask" in result.stdout.lower()
 
 
+def test_flags_file_with_syntax_error_instead_of_silently_skipping_it() -> None:
+    """A file that fails to parse must fail the guard and name the file,
+    not be silently skipped -- letting every other rule bypass it too."""
+    fixture = FIXTURES / "violating_syntax_error"
+    result = run_guard(fixture)
+
+    assert result.returncode == 1
+    assert "bad.py" in result.stdout
+    assert "[syntax-error]" in result.stdout
+
+
 def test_scans_nested_directory_that_happens_to_be_named_docs() -> None:
     """A src/gmx_agent/docs/ package (nested, not the repo-root docs/)
     must still be scanned; exclusion is anchored to the top-level

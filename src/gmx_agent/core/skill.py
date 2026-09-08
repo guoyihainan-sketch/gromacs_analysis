@@ -34,6 +34,11 @@ class SkillStatus(StrEnum):
     FAILED = "failed"
     SKIPPED = "skipped"
     BLOCKED = "blocked"
+    # A KeyboardInterrupt/SystemExit hit while this step was running or had
+    # not yet started (ticket 01). Deliberately not in `cli/run.py`'s
+    # `_REUSABLE_STATUSES`: an interrupted step's on-disk artifacts (if any)
+    # are not trustworthy, so `--resume` must re-run it rather than reuse it.
+    INTERRUPTED = "interrupted"
 
 
 class MetricKind(StrEnum):

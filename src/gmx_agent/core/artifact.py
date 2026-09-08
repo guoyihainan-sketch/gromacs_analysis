@@ -205,10 +205,22 @@ def write_json_artifact(
     )
 
 
+def dedupe_input_files(input_files: Sequence[InputFile]) -> list[InputFile]:
+    seen: set[str] = set()
+    deduped: list[InputFile] = []
+    for input_file in input_files:
+        key = str(input_file.path)
+        if key not in seen:
+            seen.add(key)
+            deduped.append(input_file)
+    return deduped
+
+
 __all__ = [
     "Artifact",
     "ArtifactStore",
     "InputFile",
+    "dedupe_input_files",
     "describe_input_file",
     "write_csv_artifact",
     "write_figure_artifact",

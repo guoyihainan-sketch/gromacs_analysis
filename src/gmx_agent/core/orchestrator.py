@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -16,13 +17,32 @@ from gmx_agent.backends.registry import resolve_backend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.dag import ExecutionPlan
-from gmx_agent.core.errors import GmxAgentError, classify
+from gmx_agent.core.errors import BackendError, GmxAgentError, classify
 from gmx_agent.core.fingerprint import fingerprint_for_skill_step
 from gmx_agent.core.logging_setup import get_trace_id, set_trace_id
 from gmx_agent.core.skill import Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.skills.registry import get_skill
 
 ExecutorFactory = Callable[[int], ProcessPoolExecutor]
+
+# `forkserver`'s persistent template process is a fresh, single-threaded
+# interpreter that does NOT inherit this module's already-imported
+# numpy/MDAnalysis/pydantic the way `fork` would. Without preloading, every
+# worker forked from the template must import them itself, and -- unlike a
+# real fork -- there is no free ride from an already-warm parent.
+#
+# multiprocessing's own default preload list is `["__main__"]`, which only
+# helps by accident: it works for the installed `gmxa` console-script (whose
+# `__main__` shim imports this module before any pool runs) but not under
+# pytest (whose `__main__` is the test runner, never imports `gmx_agent`) or
+# any other embedding. Preloading this module by its real dotted name makes
+# the fast path unconditional: imported once into the template, every
+# subsequent pool forks from that already-warm state (verified empirically --
+# passing `__name__` here instead resolves to `"__main__"` under `python
+# script.py` and silently loses the speedup under pytest; the literal dotted
+# path is what actually works).
+if hasattr(multiprocessing, "set_forkserver_preload"):
+    multiprocessing.set_forkserver_preload(["gmx_agent.core.orchestrator"])
 
 
 @dataclass(frozen=True)
@@ -53,6 +73,50 @@ class StepExecution:
     input_files: tuple[InputFile, ...]
     worker_trace_id: str | None = None
     blocked: bool = False
+
+
+@dataclass(frozen=True)
+class PlanExecutionHooks:
+    """Optional callbacks for CLI-side progress and logging (no typer/rich in core)."""
+
+    on_step_cached: Callable[[StepExecution], None] | None = None
+    on_step_start: Callable[[str], None] | None = None
+    on_step_done: Callable[[StepExecution], None] | None = None
+
+
+StepCachePolicy = Callable[[str, str, tuple[InputFile, ...]], StepExecution | None]
+
+
+def _default_mp_context() -> multiprocessing.context.BaseContext:
+    """Explicit start method for the pool, instead of the platform default.
+
+    `forkserver` avoids the classic fork+OpenMP-thread deadlock: the parent
+    has already imported numpy/MDAnalysis (which spin up OpenMP threads)
+    before any pool spawns, and `fork` duplicates only the calling thread,
+    leaving other threads' locks held forever in the child. `spawn` is the
+    fallback if `forkserver` isn't available on this platform -- never
+    `fork`, which is the thing being avoided.
+    """
+    try:
+        return multiprocessing.get_context("forkserver")
+    except ValueError:
+        return multiprocessing.get_context("spawn")
+
+
+def _terminate_timed_out_pool_workers(executor: ProcessPoolExecutor) -> None:
+    """Terminate live pool workers after ``future.result(timeout=...)`` times out.
+
+    CPython's ``ProcessPoolExecutor`` exposes no public future→pid mapping, so
+    terminating every live worker is the portable kill switch. Completed
+    siblings retain their results in the ``Future`` object, so later
+    ``future.result()`` calls still return immediately.
+    """
+    processes = getattr(executor, "_processes", None)
+    if not processes:
+        return
+    for process in list(processes.values()):
+        if process.is_alive():
+            process.terminate()
 
 
 def default_worker_count(*, step_count: int, workers_override: int | None) -> int:
@@ -150,6 +214,7 @@ def execute_plan_layer(
     executor_factory: ExecutorFactory | None = None,
     upstream_artifacts: Sequence[Artifact] = (),
     upstream_fingerprints: Mapping[str, str] | None = None,
+    step_timeout_s: float | None = None,
 ) -> list[StepExecution]:
     if not layer:
         return []
@@ -169,10 +234,55 @@ def execute_plan_layer(
         )
         for name in layer
     ]
-    factory = executor_factory or (lambda workers: ProcessPoolExecutor(max_workers=workers))
+    factory = executor_factory or (
+        lambda workers: ProcessPoolExecutor(max_workers=workers, mp_context=_default_mp_context())
+    )
     workers = min(max_workers, len(layer))
+    layer_start = time.monotonic()
     with factory(workers) as executor:
-        return list(executor.map(_run_skill_worker, payloads))
+        futures = [executor.submit(_run_skill_worker, payload) for payload in payloads]
+        # Collect by future in submission order (== `layer` order), not
+        # completion order: downstream consumers (`execute_execution_plan`)
+        # match outcomes to `layer` positionally.
+        # A future's own worker crash (e.g. OOM-killed -> BrokenProcessPool)
+        # must only fail that one step, not the whole layer -- otherwise
+        # already-completed sibling results in this layer are lost.
+        outcomes: list[StepExecution] = []
+        for name, future in zip(layer, futures, strict=True):
+            try:
+                if step_timeout_s is not None:
+                    outcomes.append(future.result(timeout=step_timeout_s))
+                else:
+                    outcomes.append(future.result())
+            except TimeoutError as exc:
+                _terminate_timed_out_pool_workers(executor)
+                outcomes.append(
+                    StepExecution(
+                        skill=name,
+                        result=None,
+                        error=BackendError(
+                            f"Step '{name}' exceeded the per-step timeout of "
+                            f"{step_timeout_s}s. Increase --step-timeout, reduce "
+                            "input size, or simplify the analysis.",
+                            cause=exc,
+                        ),
+                        duration_s=time.monotonic() - layer_start,
+                        fingerprint="",
+                        input_files=(),
+                    )
+                )
+            except Exception as exc:
+                outcomes.append(
+                    StepExecution(
+                        skill=name,
+                        result=None,
+                        error=classify(exc),
+                        duration_s=time.monotonic() - layer_start,
+                        fingerprint="",
+                        input_files=(),
+                    )
+                )
+        return outcomes
 
 
 def run_skill_in_process(
@@ -184,7 +294,13 @@ def run_skill_in_process(
     frame_parallel: bool = False,
     upstream_fingerprints: Mapping[str, str] | None = None,
 ) -> StepExecution:
-    """In-process single-skill execution (no process pool)."""
+    """In-process single-skill execution (no process pool).
+
+    Per-step timeouts (--step-timeout) cannot be enforced here: a running
+    ``skill.run()`` call is plain Python and cannot be interrupted cleanly.
+    Callers that set ``step_timeout_s`` route through ``execute_plan_layer``
+    instead, even for a single skill.
+    """
     effective_ctx = SkillContext(
         backend=skill_ctx.backend,
         settings=skill_ctx.settings,
@@ -243,72 +359,153 @@ def execute_execution_plan(
     max_workers: int,
     frame_parallel: bool = False,
     executor_factory: ExecutorFactory | None = None,
+    step_timeout_s: float | None = None,
+    step_cache_policy: StepCachePolicy | None = None,
+    hooks: PlanExecutionHooks | None = None,
+    use_process_pool: bool = False,
+    force_process_pool: bool = False,
+    all_input_files: list[InputFile] | None = None,
+    outcomes: list[StepExecution] | None = None,
 ) -> list[StepExecution]:
     """Run all layers; block downstream steps when a dependency failed.
 
-    Ticket 32 item 1: mirrors `cli/run.py::_execute_plan`'s cross-layer
-    accumulation (added by ticket 15 for `fel` consuming `pca`'s artifact) --
-    every completed step's `Artifact`s and fingerprint must be handed to
-    later layers via `execute_plan_layer(upstream_artifacts=,
-    upstream_fingerprints=)`, or any skill with a non-empty `requires` fails
-    here (this function backs `gmxa benchmark`, which is why 12/13/08/27 --
-    all mutually independent skills -- never tripped this).
+    Single scheduler for both ``gmxa run`` and ``gmxa benchmark``. Cross-layer
+    ``Artifact``/fingerprint accumulation, blocked propagation, optional
+    resume cache via ``step_cache_policy``, and CLI hooks are all handled here.
     """
-    outcomes: list[StepExecution] = []
+    sink = outcomes if outcomes is not None else []
     failed: set[str] = set()
     requires_by_skill = {step.skill: set(step.requires) for step in plan.steps}
     accumulated_artifacts: list[Artifact] = []
-    accumulated_fingerprints: dict[str, str] = {}
+    artifact_store = ArtifactStore()
+    computed_fingerprints: dict[str, str] = {}
 
     for layer in plan.layers:
-        runnable: list[str] = []
+        to_run: list[str] = []
         for name in layer:
             deps = requires_by_skill.get(name, set())
             if deps & failed:
-                outcomes.append(
-                    StepExecution(
-                        skill=name,
-                        result=None,
-                        error=None,
-                        duration_s=0.0,
-                        fingerprint="",
-                        input_files=(),
-                        blocked=True,
-                    )
+                blocked = StepExecution(
+                    skill=name,
+                    result=None,
+                    error=None,
+                    duration_s=0.0,
+                    fingerprint="",
+                    input_files=(),
+                    blocked=True,
                 )
+                sink.append(blocked)
+                if hooks is not None and hooks.on_step_done is not None:
+                    hooks.on_step_done(blocked)
                 continue
-            runnable.append(name)
 
-        if not runnable:
+            skill_cls = get_skill(name)
+            params = params_by_skill[name]
+            upstream_fingerprints = {
+                dep: computed_fingerprints[dep] for dep in deps if dep in computed_fingerprints
+            }
+            fingerprint, input_files_list = fingerprint_for_skill_step(
+                skill_cls,
+                params,
+                backend_name=backend_name,
+                strict_hash=strict_hash,
+                upstream_fingerprints=upstream_fingerprints,
+            )
+            input_files = tuple(input_files_list)
+            computed_fingerprints[name] = fingerprint
+
+            cached: StepExecution | None = None
+            if step_cache_policy is not None:
+                cached = step_cache_policy(name, fingerprint, input_files)
+            if cached is not None:
+                if hooks is not None and hooks.on_step_cached is not None:
+                    hooks.on_step_cached(cached)
+                sink.append(cached)
+                if all_input_files is not None:
+                    all_input_files.extend(input_files)
+                if cached.result is not None:
+                    for artifact in cached.result.artifacts:
+                        artifact_store.add(artifact)
+                if hooks is not None and hooks.on_step_done is not None:
+                    hooks.on_step_done(cached)
+                continue
+
+            to_run.append(name)
+
+        if not to_run:
             continue
 
-        layer_outcomes = execute_plan_layer(
-            runnable,
-            params_by_skill=params_by_skill,
-            trace_id=trace_id,
-            run_dir=run_dir,
-            backend_name=backend_name,
-            settings=settings,
-            strict_hash=strict_hash,
-            max_workers=max_workers,
-            frame_parallel=frame_parallel,
-            executor_factory=executor_factory,
-            upstream_artifacts=tuple(accumulated_artifacts),
-            upstream_fingerprints=accumulated_fingerprints,
-        )
-        for outcome in layer_outcomes:
-            outcomes.append(outcome)
-            if outcome.error is not None or (
-                outcome.result is not None and outcome.result.status == SkillStatus.FAILED
+        def _absorb_step_outcome(step_outcome: StepExecution) -> None:
+            sink.append(step_outcome)
+            if all_input_files is not None and step_outcome.input_files:
+                all_input_files.extend(step_outcome.input_files)
+            if step_outcome.blocked:
+                return
+            if step_outcome.error is not None or (
+                step_outcome.result is not None and step_outcome.result.status == SkillStatus.FAILED
             ):
-                failed.add(outcome.skill)
-            elif outcome.result is not None:
-                accumulated_fingerprints[outcome.skill] = outcome.fingerprint
-                accumulated_artifacts.extend(outcome.result.artifacts)
-    return outcomes
+                failed.add(step_outcome.skill)
+            if step_outcome.result is not None:
+                accumulated_artifacts.extend(step_outcome.result.artifacts)
+            if hooks is not None and hooks.on_step_done is not None:
+                hooks.on_step_done(step_outcome)
+
+        use_pool = (
+            force_process_pool
+            or (use_process_pool and len(to_run) > 1)
+            or (step_timeout_s is not None and len(to_run) >= 1)
+        )
+        if use_pool:
+            for skill_name in to_run:
+                if hooks is not None and hooks.on_step_start is not None:
+                    hooks.on_step_start(skill_name)
+            layer_outcomes = execute_plan_layer(
+                to_run,
+                params_by_skill=params_by_skill,
+                trace_id=trace_id,
+                run_dir=run_dir,
+                backend_name=backend_name,
+                settings=settings,
+                strict_hash=strict_hash,
+                max_workers=max_workers,
+                frame_parallel=frame_parallel,
+                executor_factory=executor_factory,
+                upstream_artifacts=tuple(accumulated_artifacts),
+                upstream_fingerprints=computed_fingerprints,
+                step_timeout_s=step_timeout_s,
+            )
+            for step_outcome in layer_outcomes:
+                _absorb_step_outcome(step_outcome)
+        else:
+            skill_ctx = SkillContext(
+                backend=resolve_backend(backend_name),
+                settings=settings,
+                trace_id=trace_id,
+                run_dir=run_dir,
+                artifacts=artifact_store,
+                strict_hash=strict_hash,
+                frame_parallel=frame_parallel,
+            )
+            for skill_name in to_run:
+                if hooks is not None and hooks.on_step_start is not None:
+                    hooks.on_step_start(skill_name)
+                skill_cls = get_skill(skill_name)
+                step_outcome = run_skill_in_process(
+                    skill_cls,
+                    params_by_skill[skill_name],
+                    skill_ctx=skill_ctx,
+                    strict_hash=strict_hash,
+                    frame_parallel=frame_parallel,
+                    upstream_fingerprints=computed_fingerprints,
+                )
+                _absorb_step_outcome(step_outcome)
+
+    return sink
 
 
 __all__ = [
+    "PlanExecutionHooks",
+    "StepCachePolicy",
     "StepExecution",
     "WorkerPayload",
     "default_worker_count",

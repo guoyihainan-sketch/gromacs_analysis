@@ -63,7 +63,7 @@ def generate_report_interpretation(
     Raises whatever `generate` raises (an `LLMError` for the default
     transport) on failure or timeout -- the caller decides how to fold that
     into the report (a warning, not a missing report; see
-    `cli/run.py::_build_report_interpretation`).
+    `core.run_directory.build_report_interpretation`).
     """
     prompt = build_interpretation_prompt(steps)
     text = generate(prompt, settings=settings, timeout_s=timeout_s)

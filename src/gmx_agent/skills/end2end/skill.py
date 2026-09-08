@@ -13,54 +13,37 @@ import statistics
 import time
 from pathlib import Path
 
-import matplotlib
 import MDAnalysis as mda  # noqa: N813
-
-matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.figure import Figure
-from MDAnalysis.exceptions import SelectionError
-from pydantic import BaseModel, Field
+from MDAnalysis.lib import distances
+from pydantic import Field
 
+from gmx_agent.backends.mdanalysis_backend import _select_atoms_or_raise
 from gmx_agent.core.artifact import (
     InputFile,
-    describe_input_file,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
 )
-from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
+from gmx_agent.core.plotting import plot_end2end_timeseries
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.core.units import angstrom_to_nm
+from gmx_agent.skills.params import (
+    TrajectorySelectionParams,
+    describe_trajectory_inputs,
+    pbc_check_trajectory_inputs,
+)
 from gmx_agent.skills.registry import register
 
+_NO_BOX_WARNING = (
+    "end2end distance uses raw Cartesian separation because this trajectory "
+    "carries no periodic box dimensions; cross-box atom pairs may be incorrect "
+    "until the trajectory is processed with PBC-aware coordinates."
+)
 
-class End2EndParams(BaseModel):
-    trajectory: Path | None = Field(
-        default=None,
-        description=(
-            "Path to the trajectory file (e.g. .dcd/.xtc). Required unless --demo is "
-            "set. Default: None, since there is no sensible trajectory to guess."
-        ),
-    )
-    topology: Path | None = Field(
-        default=None,
-        description=(
-            "Path to the topology file (e.g. .psf/.gro/.pdb) describing the same "
-            "system as --trajectory. Required unless --demo is set. Default: None."
-        ),
-    )
-    demo: bool = Field(
-        default=False,
-        description=(
-            "Run against the bundled MDAnalysis AdK test trajectory (from the "
-            "optional MDAnalysisTests package) instead of --trajectory/--topology. "
-            "Default: False, so real data is used whenever it is supplied."
-        ),
-    )
+
+class End2EndParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
         description=(
@@ -71,30 +54,27 @@ class End2EndParams(BaseModel):
     )
 
 
-def _select_atoms_or_raise(universe: mda.Universe, selection: str) -> mda.AtomGroup:
-    try:
-        atomgroup = universe.select_atoms(selection)
-    except SelectionError as exc:
-        raise UserInputError(
-            f"Invalid --selection {selection!r}: {exc}. Check the atom selection "
-            "syntax (see MDAnalysis's selection-string documentation)."
-        ) from exc
-    if len(atomgroup) < 2:
-        raise UserInputError(
-            f"--selection {selection!r} matched fewer than two atoms in this system."
-        )
-    return atomgroup
+def _frame_parallel_warning() -> str:
+    return (
+        "end2end does not support frame-level parallel execution: each frame's "
+        "endpoint distance depends on the full atom positions at that timestep, "
+        "so this run proceeds serially."
+    )
 
 
-def _plot_end2end_timeseries(distance_nm: list[float]) -> Figure:
-    frame_index = list(range(len(distance_nm)))
-    figure, axis = plt.subplots(figsize=(8, 4))
-    axis.plot(frame_index, distance_nm, color="steelblue", linewidth=1.0)
-    axis.set_xlabel("frame_index")
-    axis.set_ylabel("distance (nm)")
-    axis.set_title("End-to-end distance time series")
-    figure.tight_layout()
-    return figure
+def _endpoint_distance_angstrom(
+    first_position: np.ndarray, last_position: np.ndarray, dimensions: np.ndarray | None
+) -> float:
+    if dimensions is None:
+        delta = first_position - last_position
+        return float(np.linalg.norm(delta))
+    return float(
+        distances.distance_array(
+            first_position.reshape(1, 3),
+            last_position.reshape(1, 3),
+            box=dimensions,
+        )[0, 0]
+    )
 
 
 @register
@@ -109,26 +89,32 @@ class End2EndSkill(Skill[End2EndParams]):
     def describe_inputs(
         self, params: End2EndParams, *, strict_hash: bool = False
     ) -> list[InputFile]:
-        topology, trajectory = _resolve_input_paths(params)
-        return [
-            describe_input_file(topology, strict_hash=strict_hash),
-            describe_input_file(trajectory, strict_hash=strict_hash),
-        ]
+        return describe_trajectory_inputs(params, strict_hash=strict_hash)
 
     def pbc_check_inputs(self, params: End2EndParams) -> tuple[Path, Path]:
-        return _resolve_input_paths(params)
+        return pbc_check_trajectory_inputs(params)
 
     def run(self, ctx: SkillContext, params: End2EndParams) -> SkillResult:
         start = time.monotonic()
         topology, trajectory = _resolve_input_paths(params)
+        warnings: list[str] = []
+        if ctx.frame_parallel and not self.supports_frame_parallel:
+            warnings.append(_frame_parallel_warning())
+
         universe = mda.Universe(str(topology), str(trajectory))
-        atoms = _select_atoms_or_raise(universe, params.selection)
+        atoms = _select_atoms_or_raise(universe, params.selection, min_atoms=2)
         first, last = atoms[0], atoms[-1]
 
+        no_box_warning_added = False
         distances_nm: list[float] = []
-        for _ts in universe.trajectory:
-            delta = first.position - last.position
-            distances_nm.append(angstrom_to_nm(float(np.linalg.norm(delta))))
+        for ts in universe.trajectory:
+            if ts.dimensions is None and not no_box_warning_added:
+                warnings.append(_NO_BOX_WARNING)
+                no_box_warning_added = True
+            distance_angstrom = _endpoint_distance_angstrom(
+                first.position, last.position, ts.dimensions
+            )
+            distances_nm.append(angstrom_to_nm(distance_angstrom))
 
         n_frames = len(distances_nm)
         artifact = write_json_artifact(
@@ -155,7 +141,7 @@ class End2EndSkill(Skill[End2EndParams]):
             kind="plot",
             producer=self.name,
             relative_path=Path("artifacts") / self.name / "end2end_timeseries.png",
-            figure=_plot_end2end_timeseries(distances_nm),
+            figure=plot_end2end_timeseries(distances_nm),
             meta={"n_frames": n_frames, "selection": params.selection},
         )
         ctx.artifacts.add(artifact)
@@ -175,7 +161,7 @@ class End2EndSkill(Skill[End2EndParams]):
             skill=self.name,
             status=SkillStatus.OK,
             metrics=metrics,
-            warnings=[],
+            warnings=warnings,
             duration_s=time.monotonic() - start,
             backend_used=ctx.backend.name,
             cache_hit=False,

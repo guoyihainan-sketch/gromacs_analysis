@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
 from typer.testing import CliRunner
 
 from gmx_agent.cli.main import app
+from gmx_agent.skills.discovery import FailedEntrypointSkill
 
 runner = CliRunner()
 
@@ -34,3 +36,21 @@ def test_skills_show_unknown_name_is_actionable_user_error() -> None:
 
     assert result.exit_code != 0
     assert "rmsd" in result.output  # lists known skills
+
+
+def test_skills_list_warns_about_failed_third_party_entry_points(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A broken third-party plugin must not fail `gmxa skills list` -- it
+    shows up as a warning alongside the skills that did load."""
+    monkeypatch.setattr(
+        "gmx_agent.cli.skills.failed_entrypoint_skills",
+        lambda: [FailedEntrypointSkill(name="broken-plugin", reason="boom: cannot import")],
+    )
+
+    result = runner.invoke(app, ["skills", "list"])
+
+    assert result.exit_code == 0
+    assert "rmsd" in result.stdout  # built-in skills still listed
+    assert "broken-plugin" in result.stdout
+    assert "boom: cannot import" in result.stdout

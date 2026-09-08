@@ -14,6 +14,10 @@ from gmx_agent.skills.registry import all_skills
 # external specification; adjust if the registry grows materially.
 SKILL_CATALOG_TOKEN_BUDGET = 2000
 
+REACT_JSON_BOOLEAN_HINT = (
+    'Use JSON boolean literals true and false for "done" — not strings like "false".'
+)
+
 
 def estimate_token_count(text: str) -> int:
     """Rough token estimate without external tokenizer dependencies."""
@@ -166,6 +170,7 @@ def build_chat_prompt(
 
 
 __all__ = [
+    "REACT_JSON_BOOLEAN_HINT",
     "SKILL_CATALOG_TOKEN_BUDGET",
     "build_chat_prompt",
     "build_planning_prompt",

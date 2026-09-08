@@ -38,6 +38,22 @@ rmsd (mdanalysis backend, 0.171s)
 run directory: runs/20260903T062435Z-0ebe7e6d
 ```
 
+Machine-readable output for scripting:
+
+```bash
+uv run gmxa run rmsd --demo --output json
+```
+
+Stdout is a single JSON object aligned with `trace.json` (`trace_id`, `run_dir`, `status`, `steps`). Rich progress and warnings go to stderr.
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Success |
+| `1` | Failure (user input, backend, or internal error) |
+| `130` | Interrupted (Ctrl-C / SIGINT) |
+
 Explore from there:
 
 ```bash

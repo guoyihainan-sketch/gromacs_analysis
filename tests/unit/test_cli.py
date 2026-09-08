@@ -33,7 +33,7 @@ def test_benchmark_help_documents_its_options() -> None:
         assert flag in result.output
 
 
-def test_chat_without_llm_service_exits_zero_with_install_hint(
+def test_chat_without_llm_service_exits_one_with_install_hint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -43,6 +43,6 @@ def test_chat_without_llm_service_exits_zero_with_install_hint(
 
     result = runner.invoke(app, ["chat"])
 
-    assert result.exit_code == 0
+    assert result.exit_code == 1
     assert "setup_ollama.sh" in result.stdout
     assert "not implemented yet" not in result.output

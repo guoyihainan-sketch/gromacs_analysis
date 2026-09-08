@@ -6,6 +6,7 @@ OpenMP thread count is forwarded via ``-ntomp`` (FR-PAR-4).
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -17,13 +18,25 @@ from gmx_agent.backends.base import (
     RmsdBackendResult,
     RmsfBackendResult,
 )
-from gmx_agent.backends.gmx_selection import rmsd_group_names, rmsf_group_name
+from gmx_agent.backends.gmx_selection import (
+    approximate_selection_warning,
+    rmsd_group_names,
+    rmsf_group_name,
+)
 from gmx_agent.backends.gmx_subprocess import run_gmx_command
 from gmx_agent.backends.index_groups import load_index_groups, resolve_group_index
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.backends.xvg import parse_xvg_file
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.errors import BackendError
+
+_logger = logging.getLogger(__name__)
+
+
+def _warn_approximate_selection(selection: str) -> None:
+    message = approximate_selection_warning(selection)
+    if message is not None:
+        _logger.warning(message)
 
 
 def _openmp_threads(*, frame_parallel: bool, n_workers: int | None) -> int:
@@ -45,6 +58,7 @@ class GmxBackend(Backend):
         frame_parallel: bool = False,
         n_workers: int | None = None,
     ) -> RmsdBackendResult:
+        _warn_approximate_selection(selection)
         fit_name, rmsd_name = rmsd_group_names(selection)
         groups = load_index_groups(topology)
         fit_index = resolve_group_index(fit_name, groups)
@@ -79,6 +93,7 @@ class GmxBackend(Backend):
             return RmsdBackendResult(rmsd_nm=list(series.primary_y))
 
     def compute_rmsf(self, topology: Path, trajectory: Path, selection: str) -> RmsfBackendResult:
+        _warn_approximate_selection(selection)
         group_name = rmsf_group_name(selection)
         groups = load_index_groups(topology)
         group_index = resolve_group_index(group_name, groups)

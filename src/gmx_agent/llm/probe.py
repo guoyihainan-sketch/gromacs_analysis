@@ -61,7 +61,10 @@ def fetch_ollama_tags(
     if status < 200 or status >= 300:
         raise LLMError(f"Ollama API returned HTTP {status}")
 
-    payload: Any = json.loads(body.decode())
+    try:
+        payload: Any = json.loads(body.decode())
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise LLMError(f"Ollama API tags response is not valid JSON: {exc}") from exc
     models = payload.get("models")
     if not isinstance(models, list):
         raise LLMError("Ollama API tags response missing models list")

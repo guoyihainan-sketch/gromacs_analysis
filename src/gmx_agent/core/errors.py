@@ -8,6 +8,7 @@ across call sites.
 
 from __future__ import annotations
 
+from concurrent.futures.process import BrokenProcessPool
 from enum import StrEnum
 from typing import ClassVar
 
@@ -62,6 +63,18 @@ def classify(exc: BaseException) -> GmxAgentError:
     """Map a raw exception to the error taxonomy. The sole source of truth for that mapping."""
     if isinstance(exc, GmxAgentError):
         return exc
+    # BrokenProcessPool subclasses RuntimeError, not OSError, so without this
+    # branch it falls through to InternalError ("framework bug"). The near-universal
+    # real cause is the OOM killer terminating a worker -- retriable and
+    # user-actionable, not a framework invariant violation.
+    if isinstance(exc, BrokenProcessPool):
+        return BackendError(
+            "A worker process exited abnormally without returning a result "
+            "(most commonly the OOM killer terminating it due to insufficient "
+            "memory). Retry with --workers 1, or reduce the trajectory size to "
+            "lower per-worker memory usage.",
+            cause=exc,
+        )
     if isinstance(exc, (FileNotFoundError, IsADirectoryError, NotADirectoryError, ValueError)):
         return UserInputError(str(exc), cause=exc)
     if isinstance(exc, OSError):

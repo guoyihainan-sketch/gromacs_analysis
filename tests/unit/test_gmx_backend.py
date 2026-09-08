@@ -24,7 +24,7 @@ def test_compute_rmsd_builds_argv_with_ntomp_and_group_stdin(monkeypatch, tmp_pa
 
     captured: dict[str, object] = {}
 
-    def fake_run(args, *, stdin, timeout_s=3600, cwd=None):
+    def fake_run(args, *, stdin, timeout_s=None, capture_max_bytes=None, cwd=None):
         captured["args"] = args
         captured["stdin"] = stdin
         out_xvg = Path(args[args.index("-o") + 1])
@@ -75,7 +75,7 @@ def test_compute_rmsf_parses_residue_column(monkeypatch, tmp_path: Path) -> None
     traj = tmp_path / "traj.xtc"
     traj.write_text("stub")
 
-    def fake_run(args, *, stdin, timeout_s=3600, cwd=None):
+    def fake_run(args, *, stdin, timeout_s=None, capture_max_bytes=None, cwd=None):
         out_xvg = Path(args[args.index("-o") + 1])
         out_xvg.write_text("1 0.11\n2 0.22\n")
         return GmxCommandResult(returncode=0, stdout="", stderr="")

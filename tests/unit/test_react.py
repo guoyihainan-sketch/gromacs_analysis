@@ -231,6 +231,54 @@ def test_react_result_to_json_round_trips_shape() -> None:
     assert len(payload["steps"]) == 1
 
 
+def test_react_loop_does_not_stop_when_done_is_string_false(tmp_path: Path) -> None:
+    """Regression: {"done": "false"} must not terminate — only JSON true does."""
+    string_false = json.dumps({"done": "false", "summary": "premature"})
+    responses = [string_false, _done_action()]
+    calls: list[str] = []
+
+    def generate(prompt: str) -> str:
+        calls.append(prompt)
+        return responses[len(calls) - 1]
+
+    result = run_react_loop(
+        "analyze",
+        generate=generate,
+        skill_ctx=_skill_ctx(tmp_path),
+    )
+
+    assert len(calls) == 2
+    assert result.stopped_reason == "declared_done"
+    assert result.steps[0].status == "rejected"
+    assert result.steps[0].action == "invalid_action"
+    assert result.steps[1].action == "finish"
+
+
+def test_react_loop_stops_on_time_limit_with_warning(tmp_path: Path) -> None:
+    clock = {"t": 0.0}
+
+    def monotonic() -> float:
+        return clock["t"]
+
+    def never_done(_prompt: str) -> str:
+        clock["t"] += 1.0
+        return _run_rmsd_action()
+
+    result = run_react_loop(
+        "keep checking forever",
+        generate=never_done,
+        skill_ctx=_skill_ctx(tmp_path),
+        max_steps=100,
+        max_duration_s=5.0,
+        monotonic=monotonic,
+    )
+
+    assert result.stopped_reason == "time_limit"
+    assert result.warning is not None
+    assert "time" in result.warning.lower() or "duration" in result.warning.lower()
+    assert len(result.steps) < 100
+
+
 def test_write_react_trace_persists_to_disk(tmp_path: Path) -> None:
     result = run_react_loop(
         "analyze",

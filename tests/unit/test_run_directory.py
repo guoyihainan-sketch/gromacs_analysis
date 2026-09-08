@@ -13,10 +13,15 @@ import pytest
 
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, InputFile
+from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.run_directory import (
+    MANIFEST_FILENAME,
+    TRACE_FILENAME,
     ReportInterpretation,
     TraceStep,
     create_run_directory,
+    read_manifest,
+    read_trace,
     write_manifest,
     write_plan,
     write_report,
@@ -125,6 +130,20 @@ def test_write_plan_includes_generation_metadata_when_provided(tmp_path: Path) -
         "degraded": True,
         "attempt_count": 4,
     }
+
+
+def test_write_manifest_leaves_no_leftover_tmp_file(tmp_path: Path) -> None:
+    write_manifest(
+        tmp_path,
+        trace_id="abc123",
+        tool_version="0.1.0",
+        settings=Settings(),
+        input_files=[],
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+
+    assert not (tmp_path / (MANIFEST_FILENAME + ".tmp")).exists()
+    assert (tmp_path / MANIFEST_FILENAME).is_file()
 
 
 def test_write_trace_records_step_fingerprint_and_resumed_from(tmp_path: Path) -> None:
@@ -272,6 +291,27 @@ def _sample_step(
         fingerprint="fp",
         metrics=metrics,
     )
+
+
+def test_read_trace_on_truncated_json_raises_user_input_error(tmp_path: Path) -> None:
+    (tmp_path / TRACE_FILENAME).write_text('{"trace_id": "abc", "steps": [')
+
+    with pytest.raises(UserInputError, match=TRACE_FILENAME):
+        read_trace(tmp_path)
+
+
+def test_read_trace_on_missing_required_key_raises_user_input_error(tmp_path: Path) -> None:
+    (tmp_path / TRACE_FILENAME).write_text(json.dumps({"steps": []}))
+
+    with pytest.raises(UserInputError, match="not complete enough"):
+        read_trace(tmp_path)
+
+
+def test_read_manifest_on_truncated_json_raises_user_input_error(tmp_path: Path) -> None:
+    (tmp_path / MANIFEST_FILENAME).write_text('{"trace_id": "abc"')
+
+    with pytest.raises(UserInputError, match=MANIFEST_FILENAME):
+        read_manifest(tmp_path)
 
 
 def test_write_report_returns_markdown_named_report(tmp_path: Path) -> None:

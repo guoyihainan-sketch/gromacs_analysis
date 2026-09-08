@@ -80,6 +80,17 @@ def plot_gyrate_timeseries_and_histogram(gyrate_nm: list[float]) -> Figure:
     return figure
 
 
+def plot_end2end_timeseries(distance_nm: list[float]) -> Figure:
+    frame_index = list(range(len(distance_nm)))
+    figure, axis = plt.subplots(figsize=(8, 4))
+    axis.plot(frame_index, distance_nm, color="steelblue", linewidth=1.0)
+    axis.set_xlabel("frame_index")
+    axis.set_ylabel("distance (nm)")
+    axis.set_title("End-to-end distance time series")
+    figure.tight_layout()
+    return figure
+
+
 def plot_pca_scree_and_projection(
     variance_fraction: list[float],
     pc1_nm: list[float],
@@ -122,6 +133,7 @@ def plot_fel_contour(
 
 
 __all__ = [
+    "plot_end2end_timeseries",
     "plot_fel_contour",
     "plot_gyrate_timeseries_and_histogram",
     "plot_hbond_timeseries",

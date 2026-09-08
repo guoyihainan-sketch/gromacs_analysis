@@ -1,5 +1,7 @@
 """classify() seam: raw exceptions in, GmxAgentError subclass with a retry policy out."""
 
+from concurrent.futures.process import BrokenProcessPool
+
 import pytest
 
 from gmx_agent.core.errors import (
@@ -33,6 +35,21 @@ def test_os_error_classifies_as_retriable_backend_error() -> None:
 
     assert isinstance(error, BackendError)
     assert error.retry_policy == RetryPolicy.RETRIABLE
+
+
+def test_broken_process_pool_classifies_as_retriable_backend_error_with_actionable_message() -> (
+    None
+):
+    """`BrokenProcessPool` subclasses `RuntimeError`, not `OSError` -- without this
+    branch it falls through to `InternalError` ("framework bug") when the real
+    cause is almost always the OOM killer, which is user-actionable.
+    """
+    error = classify(BrokenProcessPool("A process in the process pool was terminated"))
+
+    assert isinstance(error, BackendError)
+    assert error.retry_policy == RetryPolicy.RETRIABLE
+    assert "--workers 1" in str(error)
+    assert "OOM" in str(error) or "memory" in str(error).lower()
 
 
 def test_unrecognized_exception_classifies_as_non_retriable_internal_error() -> None:

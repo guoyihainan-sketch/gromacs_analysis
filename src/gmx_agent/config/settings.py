@@ -73,6 +73,19 @@ class Settings(BaseSettings):
         default_factory=_default_log_file,
         description="Path to the JSON-lines log file. Default: ~/.gmx-agent/gmx-agent.log.",
     )
+    log_file_max_bytes: int = Field(
+        default=10_000_000,
+        gt=0,
+        description=(
+            "Log file size in bytes that triggers rotation. Default: 10_000_000 (~10 MB), "
+            "a reasonable cap for a JSON-lines log nobody configures by hand."
+        ),
+    )
+    log_file_backup_count: int = Field(
+        default=5,
+        ge=0,
+        description=("Number of rotated log files to keep alongside the active one. Default: 5."),
+    )
     default_backend: str = Field(
         default="mdanalysis",
         description=(
@@ -108,6 +121,63 @@ class Settings(BaseSettings):
             "service as absent. Default: 2.0."
         ),
     )
+    llm_generate_timeout_s: float = Field(
+        default=60.0,
+        gt=0,
+        description=(
+            "Seconds to wait for a single Ollama /api/generate request. Default: 60.0. "
+            "Worst-case generate wall time is roughly (llm_generate_retry_count + 1) times "
+            "this value plus retry backoff."
+        ),
+    )
+    llm_generate_retry_count: int = Field(
+        default=2,
+        ge=0,
+        description=(
+            "Number of retries after the first failed generate attempt for transient "
+            "errors (connection failure, timeout, HTTP 5xx). HTTP 4xx is never retried. "
+            "Default: 2."
+        ),
+    )
+    llm_generate_retry_base_s: float = Field(
+        default=0.5,
+        gt=0,
+        description=(
+            "Base interval in seconds for generate retry exponential backoff. Default: 0.5."
+        ),
+    )
+    llm_probe_cache_ttl_s: float = Field(
+        default=30.0,
+        ge=0,
+        description=(
+            "Seconds to cache the result of an Ollama availability probe before "
+            "re-probing. Default: 30.0. Set to 0 to disable caching."
+        ),
+    )
+    llm_probe_circuit_failure_threshold: int = Field(
+        default=3,
+        gt=0,
+        description=(
+            "Consecutive probe failures before the availability circuit opens and "
+            "short-circuits further probes. Default: 3."
+        ),
+    )
+    llm_probe_circuit_open_s: float = Field(
+        default=60.0,
+        gt=0,
+        description=(
+            "Seconds to keep the availability circuit open after the failure threshold "
+            "is reached. Default: 60.0."
+        ),
+    )
+    react_max_duration_s: float = Field(
+        default=900.0,
+        gt=0,
+        description=(
+            "Maximum wall-clock seconds for a ReAct loop before forced stop. "
+            "Default: 900.0 (15 minutes)."
+        ),
+    )
     llm_tags_path: str = Field(
         default="api/tags",
         description=(
@@ -129,6 +199,31 @@ class Settings(BaseSettings):
             "When backend selection is 'auto', prefer the GROMACS (gmx) backend when it "
             "is installed and implements the requested capabilities. Default: False, "
             "keeping MDAnalysis as the default compute path."
+        ),
+    )
+    gmx_timeout_s: int = Field(
+        default=600,
+        gt=0,
+        description=(
+            "Seconds before a GROMACS subprocess invocation is terminated. Default: 600. "
+            "Narrower than orchestrator step timeout (--step-timeout); set step timeout "
+            "wider than this value so gmx failures surface here first."
+        ),
+    )
+    gmx_capture_max_bytes: int = Field(
+        default=1_048_576,
+        gt=0,
+        description=(
+            "Maximum UTF-8 bytes retained from each gmx stdout/stderr stream; excess "
+            "output is truncated while preserving head and tail. Default: 1_048_576 (1 MiB)."
+        ),
+    )
+    step_timeout_s: float | None = Field(
+        default=None,
+        description=(
+            "Maximum seconds each skill step may run in the process pool before "
+            "termination. None (default) means no per-step limit. Overridden by "
+            "the --step-timeout CLI flag when set."
         ),
     )
     real_system_dir: Path | None = Field(

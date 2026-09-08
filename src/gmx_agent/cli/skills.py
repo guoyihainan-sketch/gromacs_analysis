@@ -14,6 +14,7 @@ from pydantic_core import PydanticUndefined
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.state import AppState
 from gmx_agent.core.manifest import load_manifest_for_skill
+from gmx_agent.skills.discovery import failed_entrypoint_skills
 from gmx_agent.skills.registry import all_skills, get_skill
 
 skills_app = typer.Typer(
@@ -30,6 +31,10 @@ def list_skills(ctx: typer.Context) -> None:
         for name, skill_cls in sorted(all_skills().items()):
             manifest = load_manifest_for_skill(skill_cls)
             typer.echo(f"{name}\t{manifest.summary}\t[{manifest.validation}]")
+        for failure in failed_entrypoint_skills():
+            typer.echo(
+                f"WARNING: third-party skill '{failure.name}' failed to load: {failure.reason}"
+            )
     except Exception as exc:
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
 

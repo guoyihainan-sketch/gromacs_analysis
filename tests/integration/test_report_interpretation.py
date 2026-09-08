@@ -2,7 +2,7 @@
 section (ticket 26, FR-RPT-4).
 
 Follows the injectable-LLM convention already used by `cli/plan.py`'s tests
-(`gmx_agent.cli.run.is_llm_available` / `gmx_agent.cli.run.generate`
+(`gmx_agent.llm.availability.is_llm_available` / `gmx_agent.llm.client.generate`
 monkeypatched directly, no real Ollama server).
 """
 
@@ -36,13 +36,13 @@ def _single_run_directory(run_root: Path) -> Path:
 def test_report_includes_marked_interpretation_section_when_llm_available(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr("gmx_agent.cli.run.is_llm_available", lambda _settings: True)
+    monkeypatch.setattr("gmx_agent.llm.availability.is_llm_available", lambda _settings: True)
 
     def fake_generate(prompt: str, *, settings: object, timeout_s: float | None = None) -> str:
         assert "rmsd_mean" in prompt
         return "RMSD converges after 20 ns; the system is broadly stable."
 
-    monkeypatch.setattr("gmx_agent.cli.run.generate", fake_generate)
+    monkeypatch.setattr("gmx_agent.llm.client.generate", fake_generate)
 
     result = runner.invoke(app, ["run", "rmsd", "--demo"])
     assert result.exit_code == 0, result.output
@@ -60,12 +60,12 @@ def test_report_includes_marked_interpretation_section_when_llm_available(
 def test_report_has_no_interpretation_section_when_llm_unavailable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr("gmx_agent.cli.run.is_llm_available", lambda _settings: False)
+    monkeypatch.setattr("gmx_agent.llm.availability.is_llm_available", lambda _settings: False)
 
     def _fail_if_called(prompt: str, **_kwargs: object) -> str:
         raise AssertionError("generate() must not be called when the LLM is unavailable")
 
-    monkeypatch.setattr("gmx_agent.cli.run.generate", _fail_if_called)
+    monkeypatch.setattr("gmx_agent.llm.client.generate", _fail_if_called)
 
     result = runner.invoke(app, ["run", "rmsd", "--demo"])
     assert result.exit_code == 0, result.output
@@ -80,12 +80,12 @@ def test_report_has_no_interpretation_section_when_llm_unavailable(
 def test_report_still_generates_with_a_warning_when_the_model_call_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr("gmx_agent.cli.run.is_llm_available", lambda _settings: True)
+    monkeypatch.setattr("gmx_agent.llm.availability.is_llm_available", lambda _settings: True)
 
     def failing_generate(prompt: str, **_kwargs: object) -> str:
         raise LLMError("Cannot reach Ollama at http://127.0.0.1:11434")
 
-    monkeypatch.setattr("gmx_agent.cli.run.generate", failing_generate)
+    monkeypatch.setattr("gmx_agent.llm.client.generate", failing_generate)
 
     result = runner.invoke(app, ["run", "rmsd", "--demo"])
     assert result.exit_code == 0, result.output
@@ -111,15 +111,15 @@ def test_report_metric_values_unchanged_by_interpretation_presence(
     """Cross-assertion: the four deterministic sections carry identical
     metric values whether or not the model successfully added a fifth."""
     monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs_without"))
-    monkeypatch.setattr("gmx_agent.cli.run.is_llm_available", lambda _settings: False)
+    monkeypatch.setattr("gmx_agent.llm.availability.is_llm_available", lambda _settings: False)
     result_without = runner.invoke(app, ["run", "rmsd", "--demo"])
     assert result_without.exit_code == 0
     report_without = (_single_run_directory(tmp_path / "runs_without") / "report.md").read_text()
 
     monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs_with"))
-    monkeypatch.setattr("gmx_agent.cli.run.is_llm_available", lambda _settings: True)
+    monkeypatch.setattr("gmx_agent.llm.availability.is_llm_available", lambda _settings: True)
     monkeypatch.setattr(
-        "gmx_agent.cli.run.generate",
+        "gmx_agent.llm.client.generate",
         lambda prompt, **_kwargs: "Narrative text.",
     )
     result_with = runner.invoke(app, ["run", "rmsd", "--demo"])

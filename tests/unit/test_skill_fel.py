@@ -35,6 +35,16 @@ def test_missing_pca_projection_raises_user_input_error(ctx: SkillContext) -> No
         FelSkill().run(ctx, FelParams(demo=True))
 
 
+def test_pca_with_one_component_raises_user_input_error_not_key_error(ctx: SkillContext) -> None:
+    """pca --n-components 1 only writes a 'pc1' projection key (skills/pca/skill.py);
+    fel needs a 2D projection. This must surface as UserInputError, not the
+    bare KeyError that classify() would otherwise route to InternalError."""
+    PcaSkill().run(ctx, PcaParams(demo=True, n_components=1))
+
+    with pytest.raises(UserInputError, match="two-dimensional|2D|n-components"):
+        FelSkill().run(ctx, FelParams(demo=True))
+
+
 def test_bimodal_synthetic_data_yields_two_basins() -> None:
     """Two well-separated Gaussian clusters at (-3,-3) and (3,3) with tight spread
     produce two low-energy basins separated by a higher saddle when binned at 40."""

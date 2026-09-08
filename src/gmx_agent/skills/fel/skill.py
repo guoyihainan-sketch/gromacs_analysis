@@ -13,57 +13,29 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import Field
 from scipy import ndimage  # type: ignore[import-untyped]
 
 from gmx_agent.core.artifact import (
     InputFile,
-    describe_input_file,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
 )
 from gmx_agent.core.errors import InternalError, UserInputError
-from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_fel_contour
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.skills.params import (
+    TrajectoryInputParams,
+    describe_trajectory_inputs,
+)
 from gmx_agent.skills.registry import register
 
 # CODATA 2019 SI-exact molar gas constant expressed in kJ/(mol·K).
 MOLAR_GAS_CONSTANT_KJ = 8.314462618e-3
 
 
-class FelParams(BaseModel):
-    trajectory: Path | None = Field(
-        default=None,
-        description=(
-            "Path to the trajectory file (e.g. .dcd/.xtc). Required unless --demo is "
-            "set. Default: None, since there is no sensible trajectory to guess."
-        ),
-    )
-    topology: Path | None = Field(
-        default=None,
-        description=(
-            "Path to the topology file (e.g. .psf/.gro/.pdb) describing the same "
-            "system as --trajectory. Required unless --demo is set. Default: None."
-        ),
-    )
-    demo: bool = Field(
-        default=False,
-        description=(
-            "Run against the bundled MDAnalysis AdK test trajectory (from the "
-            "optional MDAnalysisTests package) instead of --trajectory/--topology. "
-            "Default: False, so real data is used whenever it is supplied."
-        ),
-    )
-    selection: str = Field(
-        default="protein and name CA",
-        description=(
-            "MDAnalysis atom selection string used to fit PCA and project coordinates. "
-            "Default: 'protein and name CA', matching the rmsd/rmsf alpha-carbon "
-            "convention on the bundled demo trajectory."
-        ),
-    )
+class FelParams(TrajectoryInputParams):
     bins: int = Field(
         default=100,
         ge=2,
@@ -122,11 +94,7 @@ class FelSkill(Skill[FelParams]):
     calls_backend = False
 
     def describe_inputs(self, params: FelParams, *, strict_hash: bool = False) -> list[InputFile]:
-        topology, trajectory = _resolve_input_paths(params)
-        return [
-            describe_input_file(topology, strict_hash=strict_hash),
-            describe_input_file(trajectory, strict_hash=strict_hash),
-        ]
+        return describe_trajectory_inputs(params, strict_hash=strict_hash)
 
     def run(self, ctx: SkillContext, params: FelParams) -> SkillResult:
         start = time.monotonic()
@@ -140,8 +108,14 @@ class FelSkill(Skill[FelParams]):
             ) from exc
 
         payload = json.loads((ctx.run_dir / projection_artifact.path).read_text())
-        pc1 = payload["projection_nm"]["pc1"]
-        pc2 = payload["projection_nm"]["pc2"]
+        projection_nm = payload["projection_nm"]
+        if "pc2" not in projection_nm:
+            raise UserInputError(
+                "fel requires a two-dimensional PCA projection, but the 'pca_projection' "
+                "artifact only has one component. Re-run pca with --n-components >= 2."
+            )
+        pc1 = projection_nm["pc1"]
+        pc2 = projection_nm["pc2"]
         n_frames = len(pc1)
 
         counts, pc1_edges, pc2_edges = np.histogram2d(pc1, pc2, bins=params.bins)

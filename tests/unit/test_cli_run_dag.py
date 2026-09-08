@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 from pathlib import Path
 from typing import Any
 
@@ -87,8 +88,23 @@ def _single_run_directory(run_root: Path) -> Path:
 
 
 def test_multi_stub_partial_failure_continues(
-    stub_registry: dict[str, type[Skill[Any]]], tmp_path: Path
+    stub_registry: dict[str, type[Skill[Any]]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # `stub_fail`/`stub_ok` only exist in this test process's in-memory
+    # registry (`stub_registry` monkeypatches it at test run time). The
+    # production default process-pool context is `forkserver`, whose
+    # persistent template process is snapshotted once, possibly by an
+    # earlier test, and never sees this test's registry mutation. `fork`
+    # here is test-only, to reach a child process that still has these
+    # dynamically-registered classes; ticket 02's fault-domain/classification
+    # behavior is covered by the dedicated orchestrator tests using the real
+    # default factory.
+    monkeypatch.setattr(
+        "gmx_agent.core.orchestrator._default_mp_context",
+        lambda: multiprocessing.get_context("fork"),
+    )
     result = runner.invoke(app, ["run", "stub_fail", "stub_ok"])
     assert result.exit_code != 0
     assert "stub failure" in result.output

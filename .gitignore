@@ -1,5 +1,6 @@
 # Local-only docs, never committed
 .local-docs/
+.scratch/
 
 # Python
 __pycache__/

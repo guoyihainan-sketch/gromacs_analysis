@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.pbc import (
     COM_JUMP_THRESHOLD_FRACTION,
     MOLECULE_SPAN_THRESHOLD_FRACTION,
@@ -117,3 +118,64 @@ def test_mdanalysis_backend_check_pbc_on_synthetic_jump(tmp_path: Path) -> None:
 
     assert len(warnings) >= 1
     assert any("gmx trjconv" in warning for warning in warnings)
+
+
+def _write_synthetic_universe(tmp_path: Path) -> tuple[Path, Path]:
+    import MDAnalysis as mda  # noqa: N813
+    from MDAnalysis.coordinates.DCD import DCDWriter
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    n_atoms = 4
+    topology = tmp_path / "sel.pdb"
+    trajectory = tmp_path / "sel.dcd"
+
+    frame = np.array(
+        [
+            [1.0, 1.0, 1.0],
+            [2.0, 1.0, 1.0],
+            [1.0, 2.0, 1.0],
+            [1.0, 1.0, 2.0],
+        ],
+        dtype=np.float32,
+    )
+
+    u = mda.Universe.empty(n_atoms=n_atoms, n_residues=1, atom_resindex=[0] * n_atoms)
+    u.add_TopologyAttr("name", ["CA1", "CA2", "CA3", "CA4"])
+    u.load_new(np.stack([frame, frame]), format=MemoryReader)
+    u.trajectory.ts.dimensions = [50.0, 50.0, 50.0, 90.0, 90.0, 90.0]
+    u.atoms.write(topology)
+
+    with DCDWriter(str(trajectory), n_atoms) as writer:
+        for _ts in u.trajectory:
+            u.trajectory.ts.dimensions = [50.0, 50.0, 50.0, 90.0, 90.0, 90.0]
+            writer.write(u)
+
+    return topology, trajectory
+
+
+def test_check_pbc_raises_user_input_error_on_invalid_selection_syntax(tmp_path: Path) -> None:
+    """check_pbc must translate MDAnalysis's SelectionError the same way
+    compute_rmsd/compute_rmsf/compute_gyrate do (_select_atoms_or_raise),
+    not let it escape as a bare SelectionError -> InternalError."""
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = _write_synthetic_universe(tmp_path)
+    backend = MDAnalysisBackend()
+
+    with pytest.raises(UserInputError, match="Invalid --selection"):
+        backend.check_pbc(
+            topology=topology, trajectory=trajectory, selection="this is not )( valid"
+        )
+
+
+def test_check_pbc_raises_user_input_error_on_selection_matching_no_atoms(tmp_path: Path) -> None:
+    """Aligning check_pbc to the compute paths: an empty match is a user
+    error (bad --selection), not a silent no-op that hides the same problem
+    _select_atoms_or_raise flags everywhere else."""
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = _write_synthetic_universe(tmp_path)
+    backend = MDAnalysisBackend()
+
+    with pytest.raises(UserInputError, match="matched no atoms"):
+        backend.check_pbc(topology=topology, trajectory=trajectory, selection="resname NOPE")

@@ -77,3 +77,23 @@ def test_fetch_tags_raises_llm_error_on_non_success_status_code() -> None:
 
     with pytest.raises(LLMError, match="502"):
         fetch_ollama_tags(settings, http_get=bad_status_get)
+
+
+def test_fetch_tags_raises_llm_error_on_truncated_non_json_body() -> None:
+    settings = Settings()
+
+    def truncated_get(url: str, timeout: float) -> tuple[int, bytes]:
+        return 200, b"<html>not json</html>"
+
+    with pytest.raises(LLMError):
+        fetch_ollama_tags(settings, http_get=truncated_get)
+
+
+def test_fetch_tags_raises_llm_error_on_non_utf8_body() -> None:
+    settings = Settings()
+
+    def bad_encoding_get(url: str, timeout: float) -> tuple[int, bytes]:
+        return 200, b"\xff\xfe not utf-8"
+
+    with pytest.raises(LLMError):
+        fetch_ollama_tags(settings, http_get=bad_encoding_get)

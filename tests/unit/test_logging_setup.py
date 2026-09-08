@@ -10,6 +10,7 @@ asserts the coloured path is real, not dead code.
 from __future__ import annotations
 
 import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import pytest
@@ -46,3 +47,33 @@ def test_error_record_is_excluded_from_console_but_still_reaches_the_log_file(
     captured = capsys.readouterr()
     assert "boom" not in captured.err
     assert "boom" in log_file.read_text()
+
+
+def test_file_handler_is_rotating_with_settings_driven_limits(tmp_path: Path) -> None:
+    """The log file must never grow unbounded (P2-4): configure_logging()
+    must install a RotatingFileHandler sized from Settings, not a bare
+    FileHandler."""
+    settings = Settings(
+        log_file=tmp_path / "gmx-agent.log",
+        log_file_max_bytes=12_345,
+        log_file_backup_count=3,
+    )
+    configure_logging(settings)
+
+    logger = logging.getLogger(_LOGGER_NAME)
+    file_handlers = [h for h in logger.handlers if isinstance(h, RotatingFileHandler)]
+    assert len(file_handlers) == 1
+    assert file_handlers[0].maxBytes == 12_345
+    assert file_handlers[0].backupCount == 3
+
+
+def test_log_file_actually_rotates_once_max_bytes_is_exceeded(tmp_path: Path) -> None:
+    log_file = tmp_path / "gmx-agent.log"
+    settings = Settings(log_file=log_file, log_file_max_bytes=200, log_file_backup_count=2)
+    configure_logging(settings)
+
+    logger = logging.getLogger(_LOGGER_NAME)
+    for _ in range(50):
+        logger.info("a moderately long log line to fill up the rotation threshold quickly")
+
+    assert log_file.with_name(log_file.name + ".1").exists()

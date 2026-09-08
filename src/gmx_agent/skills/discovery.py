@@ -22,7 +22,9 @@ that happens to touch that skill.
 from __future__ import annotations
 
 import importlib
+import logging
 import pkgutil
+from dataclasses import dataclass
 from importlib.metadata import entry_points
 
 from gmx_agent.core.errors import InternalError
@@ -32,6 +34,22 @@ from gmx_agent.skills.registry import all_skills, register
 
 BUILTIN_PACKAGE = "gmx_agent.skills"
 ENTRY_POINT_GROUP = "gmx_agent.skills"
+
+_logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class FailedEntrypointSkill:
+    """One third-party entry point that could not be turned into a usable
+    skill, and why. Surfaced by `gmxa skills list` so a broken plugin is
+    visible instead of silently absent.
+    """
+
+    name: str
+    reason: str
+
+
+_failed_entrypoints: list[FailedEntrypointSkill] = []
 
 
 def discover_builtin_skills(package_name: str = BUILTIN_PACKAGE) -> None:
@@ -46,24 +64,56 @@ def discover_builtin_skills(package_name: str = BUILTIN_PACKAGE) -> None:
         importlib.import_module(f"{package_name}.{module_info.name}.skill")
 
 
+def _register_one_entrypoint_skill(entry_point: object, *, group: str) -> None:
+    """Do the actual load-and-register work for one entry point, raising
+    on any problem. Isolation (catch + record + continue) is the caller's
+    job (`discover_entrypoint_skills`), so this stays a plain, fail-fast
+    helper that is easy to reason about on its own.
+    """
+    loaded = entry_point.load()  # type: ignore[attr-defined]
+    if not (isinstance(loaded, type) and issubclass(loaded, Skill)):
+        raise InternalError(
+            f"entry point '{entry_point.name}' in group '{group}' does not resolve to a "  # type: ignore[attr-defined]
+            "Skill subclass"
+        )
+    already_registered = all_skills().get(loaded.name)
+    if already_registered is loaded:
+        return
+    register(loaded)
+
+
 def discover_entrypoint_skills(group: str = ENTRY_POINT_GROUP) -> None:
     """Register every `Skill` subclass advertised under `group` in installed
     package metadata. An entry point may point directly at a class that is
     *not* already `@register`-decorated (the common third-party shape); it
     may also point at one that already self-registered on import (e.g. by
     also living in this repo) -- that case is a no-op, not a duplicate.
+
+    A third-party plugin is external input, not this project's own contract
+    (contrast `discover_builtin_skills`/`validate_all_manifests`, which stay
+    fail-fast): a bad import, a malformed class, or a colliding name in one
+    plugin must only make that one plugin unavailable, recorded in
+    `failed_entrypoint_skills()`, not break discovery for every other plugin
+    or abort CLI startup (`skills/__init__.py` calls this at import time).
     """
+    _failed_entrypoints.clear()
     for entry_point in entry_points(group=group):
-        loaded = entry_point.load()
-        if not (isinstance(loaded, type) and issubclass(loaded, Skill)):
-            raise InternalError(
-                f"entry point '{entry_point.name}' in group '{group}' does not resolve to a "
-                "Skill subclass"
+        try:
+            _register_one_entrypoint_skill(entry_point, group=group)
+        except Exception as exc:  # noqa: BLE001 -- third-party input, isolate by design
+            _logger.warning(
+                "third-party skill entry point '%s' failed to load: %s", entry_point.name, exc
             )
-        already_registered = all_skills().get(loaded.name)
-        if already_registered is loaded:
-            continue
-        register(loaded)
+            _failed_entrypoints.append(
+                FailedEntrypointSkill(name=entry_point.name, reason=str(exc))
+            )
+
+
+def failed_entrypoint_skills() -> list[FailedEntrypointSkill]:
+    """Third-party entry points that failed during the most recent
+    `discover_entrypoint_skills()` call, for `gmxa skills list` to surface.
+    """
+    return list(_failed_entrypoints)
 
 
 def validate_all_manifests() -> None:
@@ -84,8 +134,10 @@ def discover_skills() -> None:
 __all__ = [
     "BUILTIN_PACKAGE",
     "ENTRY_POINT_GROUP",
+    "FailedEntrypointSkill",
     "discover_builtin_skills",
     "discover_entrypoint_skills",
     "discover_skills",
+    "failed_entrypoint_skills",
     "validate_all_manifests",
 ]

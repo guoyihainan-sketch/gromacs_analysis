@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 from gmx_agent.core.errors import BackendError
 
-DEFAULT_GMX_TIMEOUT_S = 3600
+DEFAULT_GMX_TIMEOUT_S = 600
+DEFAULT_GMX_CAPTURE_MAX_BYTES = 1_048_576
 
 
 @dataclass(frozen=True)
@@ -26,10 +27,38 @@ def gmx_executable() -> str | None:
         try:
             resolved = shutil.which(candidate)
         except OSError:
-            return None
+            continue  # this candidate's lookup failed; the next one may still resolve
         if resolved:
             return resolved
     return None
+
+
+def truncate_captured_output(text: str, *, max_bytes: int) -> str:
+    """Keep head and tail when ``text`` exceeds ``max_bytes`` UTF-8 bytes."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    keep_each = max_bytes // 2
+    head = encoded[:keep_each].decode("utf-8", errors="replace")
+    tail = encoded[-keep_each:].decode("utf-8", errors="replace")
+    omitted = len(encoded) - max_bytes
+    return f"{head}\n... [{omitted} bytes truncated] ...\n{tail}"
+
+
+def _resolve_timeout_s(timeout_s: int | None) -> int:
+    if timeout_s is not None:
+        return timeout_s
+    from gmx_agent.config.settings import load_settings
+
+    return load_settings().gmx_timeout_s
+
+
+def _resolve_capture_max_bytes(capture_max_bytes: int | None) -> int:
+    if capture_max_bytes is not None:
+        return capture_max_bytes
+    from gmx_agent.config.settings import load_settings
+
+    return load_settings().gmx_capture_max_bytes
 
 
 def probe_gmx_available() -> bool:
@@ -45,8 +74,9 @@ def probe_gmx_available() -> bool:
             [executable, "--version"],
             check=False,
             capture_output=True,
-            text=True,
             timeout=5,
+            encoding="utf-8",
+            errors="replace",
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -57,12 +87,16 @@ def run_gmx_command(
     args: list[str],
     *,
     stdin: str | None = None,
-    timeout_s: int = DEFAULT_GMX_TIMEOUT_S,
+    timeout_s: int | None = None,
+    capture_max_bytes: int | None = None,
     cwd: str | None = None,
 ) -> GmxCommandResult:
     executable = gmx_executable()
     if executable is None:
         raise BackendError("GROMACS (gmx) is not installed or not on PATH")
+
+    resolved_timeout_s = _resolve_timeout_s(timeout_s)
+    resolved_capture_max_bytes = _resolve_capture_max_bytes(capture_max_bytes)
 
     try:
         completed = subprocess.run(
@@ -70,17 +104,24 @@ def run_gmx_command(
             input=stdin,
             check=False,
             capture_output=True,
-            text=True,
-            timeout=timeout_s,
+            timeout=resolved_timeout_s,
             cwd=cwd,
+            encoding="utf-8",
+            errors="replace",
         )
     except subprocess.TimeoutExpired as exc:
-        raise BackendError(f"gmx {' '.join(args)} timed out after {timeout_s}s") from exc
+        raise BackendError(f"gmx {' '.join(args)} timed out after {resolved_timeout_s}s") from exc
     except OSError as exc:
         raise BackendError(f"failed to launch gmx {' '.join(args)}: {exc}") from exc
 
     return GmxCommandResult(
         returncode=completed.returncode,
-        stdout=completed.stdout,
-        stderr=completed.stderr,
+        stdout=truncate_captured_output(
+            completed.stdout,
+            max_bytes=resolved_capture_max_bytes,
+        ),
+        stderr=truncate_captured_output(
+            completed.stderr,
+            max_bytes=resolved_capture_max_bytes,
+        ),
     )

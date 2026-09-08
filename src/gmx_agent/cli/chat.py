@@ -19,7 +19,7 @@ expansion or skill execution.
 from __future__ import annotations
 
 import readline  # noqa: F401 -- import side effect: gives input() history + line editing (Unix)
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -34,7 +34,7 @@ from gmx_agent.cli.run import (
 )
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
-from gmx_agent.core.artifact import ArtifactStore, InputFile
+from gmx_agent.core.artifact import ArtifactStore, dedupe_input_files
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import UserInputError, classify
 from gmx_agent.core.orchestrator import run_skill_in_process
@@ -56,8 +56,9 @@ from gmx_agent.core.run_directory import (
     write_report,
     write_trace,
 )
+from gmx_agent.core.run_serialization import metrics_to_json
 from gmx_agent.core.session import SESSION_FILENAME, ChatSession
-from gmx_agent.core.skill import Metric, SkillContext, SkillStatus
+from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.core.version import tool_version
 from gmx_agent.llm.availability import LLM_UNAVAILABLE_HINT, is_llm_available
 from gmx_agent.llm.client import generate
@@ -80,24 +81,6 @@ _WELCOME_TEXT = (
 
 class ChatTurnError(UserInputError):
     """One chat turn's request could not be parsed, validated, or executed."""
-
-
-def _metrics_to_json(metrics: dict[str, Metric]) -> dict[str, dict[str, object]]:
-    return {
-        name: {"value": metric.value, "unit": metric.unit, "kind": metric.kind.value}
-        for name, metric in metrics.items()
-    }
-
-
-def _dedupe_input_files(input_files: Sequence[InputFile]) -> list[InputFile]:
-    seen: set[str] = set()
-    deduped: list[InputFile] = []
-    for input_file in input_files:
-        key = str(input_file.path)
-        if key not in seen:
-            seen.add(key)
-            deduped.append(input_file)
-    return deduped
 
 
 def _read_previous_trace_steps(run_dir: Path) -> list[TraceStep]:
@@ -151,7 +134,7 @@ def _persist_turn(
         trace_id=trace_id,
         tool_version=tool_version(),
         settings=settings,
-        input_files=_dedupe_input_files(session.input_files),
+        input_files=dedupe_input_files(session.input_files),
         created_at=session.created_at or datetime.now(UTC).isoformat(),
     )
     write_plan(
@@ -250,7 +233,7 @@ def execute_turn(
                 warnings=result.warnings,
                 artifacts=result.artifacts,
                 fingerprint=execution.fingerprint,
-                metrics=_metrics_to_json(result.metrics),
+                metrics=metrics_to_json(result.metrics),
             )
         )
 
@@ -360,7 +343,7 @@ def chat_command(ctx: typer.Context) -> None:
     state: AppState = ctx.obj
     if not is_llm_available(state.settings):
         typer.echo(LLM_UNAVAILABLE_HINT)
-        raise typer.Exit(code=0)
+        raise typer.Exit(code=1)
     try:
         run_chat_loop(ctx)
     except Exception as exc:  # pragma: no cover -- defensive; turn errors are caught in-loop

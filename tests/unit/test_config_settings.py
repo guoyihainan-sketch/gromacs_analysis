@@ -47,6 +47,13 @@ def test_defaults_apply_when_no_environment_variables_are_set() -> None:
     assert settings.llm_model == "llama3.2"
     assert settings.llm_probe_timeout_s == 2.0
     assert settings.llm_tags_path == "api/tags"
+    assert settings.llm_generate_timeout_s == 60.0
+    assert settings.llm_generate_retry_count == 2
+    assert settings.llm_generate_retry_base_s == 0.5
+    assert settings.llm_probe_cache_ttl_s == 30.0
+    assert settings.llm_probe_circuit_failure_threshold == 3
+    assert settings.llm_probe_circuit_open_s == 60.0
+    assert settings.react_max_duration_s == 900.0
 
 
 def test_run_root_environment_variable_overrides_the_code_default(

@@ -17,49 +17,30 @@ from pathlib import Path
 
 import MDAnalysis as mda  # noqa: N813
 from MDAnalysis.analysis.pca import PCA
-from MDAnalysis.exceptions import SelectionError
-from pydantic import BaseModel, Field
+from pydantic import Field
 
+from gmx_agent.backends.mdanalysis_backend import _select_atoms_or_raise
 from gmx_agent.core.artifact import (
     InputFile,
-    describe_input_file,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
 )
-from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_pca_scree_and_projection
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.core.units import angstrom_to_nm_series
+from gmx_agent.skills.params import (
+    TrajectorySelectionParams,
+    describe_trajectory_inputs,
+    pbc_check_trajectory_inputs,
+)
 from gmx_agent.skills.registry import register
 
 _PROJECTION_COMPONENTS = 2
 
 
-class PcaParams(BaseModel):
-    trajectory: Path | None = Field(
-        default=None,
-        description=(
-            "Path to the trajectory file (e.g. .dcd/.xtc). Required unless --demo is "
-            "set. Default: None, since there is no sensible trajectory to guess."
-        ),
-    )
-    topology: Path | None = Field(
-        default=None,
-        description=(
-            "Path to the topology file (e.g. .psf/.gro/.pdb) describing the same "
-            "system as --trajectory. Required unless --demo is set. Default: None."
-        ),
-    )
-    demo: bool = Field(
-        default=False,
-        description=(
-            "Run against the bundled MDAnalysis AdK test trajectory (from the "
-            "optional MDAnalysisTests package) instead of --trajectory/--topology. "
-            "Default: False, so real data is used whenever it is supplied."
-        ),
-    )
+class PcaParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
         description=(
@@ -77,19 +58,6 @@ class PcaParams(BaseModel):
             "components when available."
         ),
     )
-
-
-def _select_atoms_or_raise(universe: mda.Universe, selection: str) -> mda.AtomGroup:
-    try:
-        atomgroup = universe.select_atoms(selection)
-    except SelectionError as exc:
-        raise UserInputError(
-            f"Invalid --selection {selection!r}: {exc}. Check the atom selection "
-            "syntax (see MDAnalysis's selection-string documentation)."
-        ) from exc
-    if len(atomgroup) == 0:
-        raise UserInputError(f"--selection {selection!r} matched no atoms in this system.")
-    return atomgroup
 
 
 def _variance_fractions(cumulated_variance: list[float]) -> list[float]:
@@ -135,14 +103,10 @@ class PcaSkill(Skill[PcaParams]):
     calls_backend = False
 
     def describe_inputs(self, params: PcaParams, *, strict_hash: bool = False) -> list[InputFile]:
-        topology, trajectory = _resolve_input_paths(params)
-        return [
-            describe_input_file(topology, strict_hash=strict_hash),
-            describe_input_file(trajectory, strict_hash=strict_hash),
-        ]
+        return describe_trajectory_inputs(params, strict_hash=strict_hash)
 
     def pbc_check_inputs(self, params: PcaParams) -> tuple[Path, Path]:
-        return _resolve_input_paths(params)
+        return pbc_check_trajectory_inputs(params)
 
     def run(self, ctx: SkillContext, params: PcaParams) -> SkillResult:
         start = time.monotonic()

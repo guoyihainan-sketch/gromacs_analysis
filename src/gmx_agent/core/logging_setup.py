@@ -14,6 +14,7 @@ import contextvars
 import json
 import logging
 import sys
+from logging.handlers import RotatingFileHandler
 
 from gmx_agent.config.settings import Settings
 
@@ -92,7 +93,12 @@ def configure_logging(settings: Settings) -> None:
     trace_filter = _TraceIdFilter()
 
     settings.log_file.parent.mkdir(parents=True, exist_ok=True)
-    file_handler = logging.FileHandler(settings.log_file, encoding="utf-8")
+    file_handler = RotatingFileHandler(
+        settings.log_file,
+        maxBytes=settings.log_file_max_bytes,
+        backupCount=settings.log_file_backup_count,
+        encoding="utf-8",
+    )
     file_handler.setFormatter(_JsonLinesFormatter())
     file_handler.addFilter(trace_filter)
     logger.addHandler(file_handler)

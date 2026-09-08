@@ -35,7 +35,22 @@ def test_run_rmsd_rmsf_demo_parallel_faster_than_serial() -> None:
     skills take run one after another -- so it could not actually tell
     "ran in parallel" apart from "ran serially but happened to finish under
     3 seconds".
+
+    Ticket 02: the process pool now uses an explicit `forkserver` context
+    (see `core/orchestrator.py`) instead of the platform-default `fork`.
+    `forkserver`'s one-time cost of spawning its persistent template
+    process (a fresh interpreter, not a copy-on-write fork of an
+    already-warm parent) is much higher than `fork`'s -- and single-skill
+    layers never go through the process pool at all (`cli/run.py`'s
+    `run_skill_in_process` in-process path), so that one-time cost would
+    otherwise land entirely on this test's first pool-using call. A
+    real long-lived process pays it once and amortizes it forever; an
+    untimed warm-up run reproduces that steady state instead of measuring
+    process-bootstrap noise.
     """
+    warmup = runner.invoke(app, ["run", "rmsd", "rmsf", "--demo"])
+    assert warmup.exit_code == 0
+
     serial_start = time.monotonic()
     serial_rmsd = runner.invoke(app, ["run", "rmsd", "--demo"])
     serial_rmsf = runner.invoke(app, ["run", "rmsf", "--demo"])

@@ -46,7 +46,9 @@ def _analysis_run_kwargs(*, frame_parallel: bool, n_workers: int | None) -> dict
     return run_kwargs
 
 
-def _select_atoms_or_raise(universe: mda.Universe, selection: str) -> mda.AtomGroup:
+def _select_atoms_or_raise(
+    universe: mda.Universe, selection: str, *, min_atoms: int = 1
+) -> mda.AtomGroup:
     # MDAnalysis raises SelectionError for a syntactically or semantically bad
     # selection string; that is user input, not a framework fault. classify()
     # stays free of MDAnalysis-specific knowledge -- the translation happens
@@ -58,8 +60,12 @@ def _select_atoms_or_raise(universe: mda.Universe, selection: str) -> mda.AtomGr
             f"Invalid --selection {selection!r}: {exc}. Check the atom selection "
             "syntax (see MDAnalysis's selection-string documentation)."
         ) from exc
-    if len(atomgroup) == 0:
-        raise UserInputError(f"--selection {selection!r} matched no atoms in this system.")
+    if len(atomgroup) < min_atoms:
+        if min_atoms <= 1:
+            raise UserInputError(f"--selection {selection!r} matched no atoms in this system.")
+        raise UserInputError(
+            f"--selection {selection!r} matched fewer than {min_atoms} atoms in this system."
+        )
     return atomgroup
 
 
@@ -204,16 +210,16 @@ class MDAnalysisBackend(Backend):
 
     def check_pbc(self, topology: Path, trajectory: Path, selection: str = "all") -> list[str]:
         universe = mda.Universe(str(topology), str(trajectory))
-        return _mdanalysis_pbc_warnings(universe, topology, trajectory, selection)
+        # Same translation as compute_rmsd/compute_rmsf/compute_gyrate: an
+        # invalid or empty selection is a user error here too, not a silent
+        # no-op that would hide the exact problem this check exists to catch.
+        atoms = _select_atoms_or_raise(universe, selection)
+        return _mdanalysis_pbc_warnings(universe, atoms, topology, trajectory)
 
 
 def _mdanalysis_pbc_warnings(
-    universe: mda.Universe, topology: Path, trajectory: Path, selection: str
+    universe: mda.Universe, atoms: mda.AtomGroup, topology: Path, trajectory: Path
 ) -> list[str]:
-    atoms = universe.select_atoms(selection)
-    if len(atoms) == 0:
-        return []
-
     com_positions = np.empty((universe.trajectory.n_frames, 3), dtype=np.float64)
     molecule_spans_nm = np.empty(universe.trajectory.n_frames, dtype=np.float64)
     box_lengths = np.empty((universe.trajectory.n_frames, 3), dtype=np.float64)

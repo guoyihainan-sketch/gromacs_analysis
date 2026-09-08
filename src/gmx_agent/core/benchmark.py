@@ -254,6 +254,7 @@ def _measure_cross_task_samples(
                 settings=settings,
                 strict_hash=False,
                 max_workers=workers,
+                force_process_pool=True,
             )
             samples.append(time.perf_counter() - start)
     return samples

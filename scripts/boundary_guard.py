@@ -107,6 +107,31 @@ def _safe_parse(file: Path) -> ast.Module | None:
         return None
 
 
+def check_syntax_errors(files: list[Path]) -> list[Violation]:
+    """Flag any file that fails to parse. A file too broken to parse cannot
+    be checked by any of the other rules either -- silently skipping it (the
+    old behaviour of every `_safe_parse(file) is None: continue` call site)
+    would let it bypass all four architectural checks at once. Reported
+    separately from the per-rule checks below because it is the one failure
+    mode that means "this file couldn't be analyzed" rather than "this file
+    was analyzed and found to violate rule X".
+    """
+    violations = []
+    for file in files:
+        try:
+            ast.parse(file.read_text(), filename=str(file))
+        except SyntaxError as exc:
+            violations.append(
+                Violation(
+                    file,
+                    exc.lineno or 1,
+                    "syntax-error",
+                    f"file could not be parsed and was not checked against any rule: {exc.msg}",
+                )
+            )
+    return violations
+
+
 # --- import-alias resolution -------------------------------------------------
 #
 # A module can be reached under any name a contributor chooses: `import os`,
@@ -445,6 +470,7 @@ def run_checks(paths: list[Path]) -> list[Violation]:
     files = _iter_python_files(paths)
     toml_files = _iter_toml_files(paths)
     violations: list[Violation] = []
+    violations.extend(check_syntax_errors(files))
     violations.extend(check_shell_true(files))
     violations.extend(check_env_var_reads(files))
     violations.extend(check_absolute_path_literals(files))

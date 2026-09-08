@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from gmx_agent.config.settings import Settings
 from gmx_agent.llm.probe import probe_ollama_available
@@ -12,9 +14,50 @@ LLM_UNAVAILABLE_HINT = (
 )
 
 
+@dataclass
+class _ProbeCacheState:
+    cached_result: bool | None = None
+    cached_at: float = 0.0
+    consecutive_failures: int = 0
+    circuit_open_until: float = 0.0
+
+
+_probe_cache = _ProbeCacheState()
+
+
+def reset_probe_cache() -> None:
+    """Clear TTL cache and circuit-breaker state (for tests)."""
+    global _probe_cache
+    _probe_cache = _ProbeCacheState()
+
+
 def is_llm_available(
     settings: Settings,
     *,
     probe: Callable[[Settings], bool] = probe_ollama_available,
 ) -> bool:
-    return probe(settings)
+    now = time.monotonic()
+
+    if now < _probe_cache.circuit_open_until:
+        return False
+
+    ttl = settings.llm_probe_cache_ttl_s
+    if _probe_cache.cached_result is not None and ttl > 0 and (now - _probe_cache.cached_at) < ttl:
+        return _probe_cache.cached_result
+
+    result = probe(settings)
+
+    _probe_cache.cached_result = result
+    _probe_cache.cached_at = now
+
+    if result:
+        _probe_cache.consecutive_failures = 0
+    else:
+        _probe_cache.consecutive_failures += 1
+        if _probe_cache.consecutive_failures >= settings.llm_probe_circuit_failure_threshold:
+            _probe_cache.circuit_open_until = now + settings.llm_probe_circuit_open_s
+
+    return result
+
+
+__all__ = ["LLM_UNAVAILABLE_HINT", "is_llm_available", "reset_probe_cache"]

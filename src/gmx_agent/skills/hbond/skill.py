@@ -12,12 +12,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import ClassVar
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from gmx_agent.backends.base import HbondPairRanking
 from gmx_agent.core.artifact import (
     InputFile,
-    describe_input_file,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
@@ -26,32 +25,15 @@ from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_hbond_timeseries
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.skills.params import (
+    TrajectoryInputParams,
+    describe_trajectory_inputs,
+    pbc_check_trajectory_inputs,
+)
 from gmx_agent.skills.registry import register
 
 
-class HbondParams(BaseModel):
-    trajectory: Path | None = Field(
-        default=None,
-        description=(
-            "Path to the trajectory file (e.g. .dcd/.xtc). Required unless --demo is "
-            "set. Default: None, since there is no sensible trajectory to guess."
-        ),
-    )
-    topology: Path | None = Field(
-        default=None,
-        description=(
-            "Path to the topology file (e.g. .psf/.gro/.pdb) describing the same "
-            "system as --trajectory. Required unless --demo is set. Default: None."
-        ),
-    )
-    demo: bool = Field(
-        default=False,
-        description=(
-            "Run against the bundled MDAnalysis AdK test trajectory (from the "
-            "optional MDAnalysisTests package) instead of --trajectory/--topology. "
-            "Default: False, so real data is used whenever it is supplied."
-        ),
-    )
+class HbondParams(TrajectoryInputParams):
     distance_cutoff_nm: float = Field(
         default=0.3,
         description=(
@@ -104,14 +86,10 @@ class HbondSkill(Skill[HbondParams]):
     supports_frame_parallel: ClassVar[bool] = True
 
     def describe_inputs(self, params: HbondParams, *, strict_hash: bool = False) -> list[InputFile]:
-        topology, trajectory = _resolve_input_paths(params)
-        return [
-            describe_input_file(topology, strict_hash=strict_hash),
-            describe_input_file(trajectory, strict_hash=strict_hash),
-        ]
+        return describe_trajectory_inputs(params, strict_hash=strict_hash)
 
     def pbc_check_inputs(self, params: HbondParams) -> tuple[Path, Path]:
-        return _resolve_input_paths(params)
+        return pbc_check_trajectory_inputs(params)
 
     def run(self, ctx: SkillContext, params: HbondParams) -> SkillResult:
         start = time.monotonic()
@@ -189,8 +167,8 @@ class HbondSkill(Skill[HbondParams]):
 
         metrics = {
             "hbond_mean": Metric(statistics.fmean(hbond_count)),
-            "hbond_max": Metric(float(max(hbond_count))),
-            "hbond_min": Metric(float(min(hbond_count))),
+            "hbond_max": Metric(float(max(hbond_count)), kind=MetricKind.COUNT),
+            "hbond_min": Metric(float(min(hbond_count)), kind=MetricKind.COUNT),
             "hbond_std": Metric(statistics.pstdev(hbond_count) if n_frames > 1 else 0.0),
             "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
             "top_pairs": Metric(_format_top_pairs(top_pairs), kind=MetricKind.TEXT),

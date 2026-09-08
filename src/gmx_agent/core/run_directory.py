@@ -22,7 +22,7 @@ about to run.** A failure during parameter validation, backend resolution,
 or capability checking happens before `create_run_directory()` is called and
 therefore creates nothing on disk. A failure *after* the directory exists
 (inside the skill itself) does not delete it or leave it half-written --
-the caller (`cli/run.py`) still writes all four metadata files, recording
+the caller (`core/run_lifecycle.py` / `cli/run.py`) still writes all four metadata files, recording
 the failure in `trace.json`'s step `status`/`error` fields rather than
 erasing the evidence that a run was attempted. This matters for ticket 06's
 `--resume`: a directory must never be ambiguous between "the skill failed"
@@ -32,6 +32,7 @@ and "the process was interrupted before it could write anything".
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -41,6 +42,7 @@ from typing import Any
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, InputFile
 from gmx_agent.core.errors import UserInputError
+from gmx_agent.core.orchestrator import StepExecution
 
 _TIMESTAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 _TRACE_ID_SHORT_CODE_LENGTH = 8
@@ -71,6 +73,21 @@ def create_run_directory(root: Path, trace_id: str) -> tuple[Path, str]:
     return run_dir, now.isoformat()
 
 
+def _write_atomic_text(path: Path, content: str) -> None:
+    """Write-then-rename so a reader (notably `--resume`'s `read_trace`/
+    `read_manifest`) never observes a half-written file if the process
+    dies mid-write. The tmp file is created in `path`'s own directory,
+    not `/tmp`: `os.replace()` is only atomic within a single filesystem.
+    """
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(content)
+    os.replace(tmp, path)
+
+
+def _write_json_atomic(path: Path, payload: object) -> None:
+    _write_atomic_text(path, json.dumps(payload, indent=2))
+
+
 def _input_file_to_json(input_file: InputFile) -> dict[str, object]:
     payload: dict[str, object] = {
         "path": str(input_file.path),
@@ -99,7 +116,7 @@ def write_manifest(
         "inputs": [_input_file_to_json(f) for f in input_files],
     }
     path = run_dir / MANIFEST_FILENAME
-    path.write_text(json.dumps(payload, indent=2))
+    _write_json_atomic(path, payload)
     return path
 
 
@@ -142,7 +159,7 @@ def write_plan(
     if generation is not None:
         payload["generation"] = generation
     path = run_dir / PLAN_FILENAME
-    path.write_text(json.dumps(payload, indent=2))
+    _write_json_atomic(path, payload)
     return path
 
 
@@ -206,7 +223,7 @@ def write_trace(
         "steps": [_trace_step_to_json(step) for step in steps],
     }
     path = run_dir / TRACE_FILENAME
-    path.write_text(json.dumps(payload, indent=2))
+    _write_json_atomic(path, payload)
     return path
 
 
@@ -246,6 +263,14 @@ class TraceRecord:
     resumed_from: str | None = None
 
 
+def _corrupt_metadata_error(filename: str, run_dir: Path, cause: Exception) -> UserInputError:
+    return UserInputError(
+        f"{filename} in {run_dir} is corrupt or incomplete ({cause}); "
+        "this run directory is not complete enough to use with --resume.",
+        cause=cause,
+    )
+
+
 def read_trace(run_dir: Path) -> TraceRecord:
     path = run_dir / TRACE_FILENAME
     if not path.is_file():
@@ -253,13 +278,16 @@ def read_trace(run_dir: Path) -> TraceRecord:
             f"--resume directory has no {TRACE_FILENAME}: {run_dir}. "
             "Pass a run directory produced by a previous `gmxa run`."
         )
-    data = json.loads(path.read_text())
-    resumed_from = data.get("resumed_from")
-    return TraceRecord(
-        trace_id=str(data["trace_id"]),
-        steps=[_trace_step_from_json(step) for step in data.get("steps") or []],
-        resumed_from=str(resumed_from) if resumed_from is not None else None,
-    )
+    try:
+        data = json.loads(path.read_text())
+        resumed_from = data.get("resumed_from")
+        return TraceRecord(
+            trace_id=str(data["trace_id"]),
+            steps=[_trace_step_from_json(step) for step in data.get("steps") or []],
+            resumed_from=str(resumed_from) if resumed_from is not None else None,
+        )
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise _corrupt_metadata_error(TRACE_FILENAME, run_dir, exc) from exc
 
 
 @dataclass(frozen=True)
@@ -275,8 +303,11 @@ def read_manifest(run_dir: Path) -> ManifestRecord:
             f"--resume directory has no {MANIFEST_FILENAME}: {run_dir}. "
             "Pass a run directory produced by a previous `gmxa run`."
         )
-    data = json.loads(path.read_text())
-    return ManifestRecord(trace_id=str(data["trace_id"]), created_at=str(data["created_at"]))
+    try:
+        data = json.loads(path.read_text())
+        return ManifestRecord(trace_id=str(data["trace_id"]), created_at=str(data["created_at"]))
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise _corrupt_metadata_error(MANIFEST_FILENAME, run_dir, exc) from exc
 
 
 def resolve_resume_directory(resume: Path) -> Path:
@@ -299,7 +330,7 @@ def _escape_md_cell(text: str) -> str:
 def _render_metric_value(value: object, kind: str) -> str:
     """Mirror `core.skill.Metric.render()` without importing it: at report
     time we only have the JSON-serialized `{value, unit, kind}` dict written
-    into `TraceStep.metrics` (see `cli/run.py::_metrics_to_json`), not the
+    into `TraceStep.metrics` (see `core.run_serialization.metrics_to_json`), not the
     original `Metric` instance.
     """
     if kind == "text":
@@ -431,7 +462,7 @@ def write_report(
     `Artifact` records already written to `trace.json` -- this function
     formats them, it does not recompute or reinterpret them, so report
     values and `trace.json` values can never disagree, and this module
-    itself never calls an LLM (see `cli/run.py::_build_report_interpretation`
+    itself never calls an LLM (see `core.run_directory.build_report_interpretation`
     for the one call site, gated on `is_llm_available()`).
 
     `interpretation` (ticket 26, optional, additive) is a fifth
@@ -460,8 +491,47 @@ def write_report(
         lines += _interpretation_section_lines(interpretation.text)
     content = "\n".join(lines) + "\n"
     path = run_dir / REPORT_FILENAME
-    path.write_text(content)
+    _write_atomic_text(path, content)
     return path
+
+
+def build_report_interpretation(
+    executions: Sequence[StepExecution],
+    *,
+    settings: Settings,
+) -> ReportInterpretation | None:
+    """The optional fifth report section (ticket 26, FR-RPT-4).
+
+    Only already-computed `SkillResult.metrics`/`.warnings` are handed to
+    the model (`StepMetricsSummary`) -- never a trajectory/topology path,
+    and this function never touches `execution.result.artifacts` or any
+    other raw-data reference. `None` here means "no reasoning service", in
+    which case `write_report` adds neither a section nor a warning.
+    """
+    from gmx_agent.core.errors import LLMError
+    from gmx_agent.llm.availability import is_llm_available
+    from gmx_agent.llm.client import generate
+    from gmx_agent.llm.interpretation import StepMetricsSummary, generate_report_interpretation
+
+    if not is_llm_available(settings):
+        return None
+    summaries = [
+        StepMetricsSummary(
+            skill=execution.result.skill,
+            metrics=execution.result.metrics,
+            warnings=execution.result.warnings,
+        )
+        for execution in executions
+        if execution.result is not None
+    ]
+    if not summaries:
+        return None
+
+    try:
+        text = generate_report_interpretation(summaries, settings=settings, generate=generate)
+    except LLMError as exc:
+        return ReportInterpretation(warning=f"AI interpretation unavailable: {exc}")
+    return ReportInterpretation(text=text)
 
 
 __all__ = [
@@ -474,6 +544,7 @@ __all__ = [
     "ReportInterpretation",
     "TraceRecord",
     "TraceStep",
+    "build_report_interpretation",
     "create_run_directory",
     "read_manifest",
     "read_trace",

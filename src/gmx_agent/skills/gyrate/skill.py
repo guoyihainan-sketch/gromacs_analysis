@@ -12,11 +12,10 @@ import statistics
 import time
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from gmx_agent.core.artifact import (
     InputFile,
-    describe_input_file,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
@@ -25,32 +24,15 @@ from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_gyrate_timeseries_and_histogram
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.skills.params import (
+    TrajectorySelectionParams,
+    describe_trajectory_inputs,
+    pbc_check_trajectory_inputs,
+)
 from gmx_agent.skills.registry import register
 
 
-class GyrateParams(BaseModel):
-    trajectory: Path | None = Field(
-        default=None,
-        description=(
-            "Path to the trajectory file (e.g. .dcd/.xtc). Required unless --demo is "
-            "set. Default: None, since there is no sensible trajectory to guess."
-        ),
-    )
-    topology: Path | None = Field(
-        default=None,
-        description=(
-            "Path to the topology file (e.g. .psf/.gro/.pdb) describing the same "
-            "system as --trajectory. Required unless --demo is set. Default: None."
-        ),
-    )
-    demo: bool = Field(
-        default=False,
-        description=(
-            "Run against the bundled MDAnalysis AdK test trajectory (from the "
-            "optional MDAnalysisTests package) instead of --trajectory/--topology. "
-            "Default: False, so real data is used whenever it is supplied."
-        ),
-    )
+class GyrateParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
         description=(
@@ -72,14 +54,10 @@ class GyrateSkill(Skill[GyrateParams]):
     def describe_inputs(
         self, params: GyrateParams, *, strict_hash: bool = False
     ) -> list[InputFile]:
-        topology, trajectory = _resolve_input_paths(params)
-        return [
-            describe_input_file(topology, strict_hash=strict_hash),
-            describe_input_file(trajectory, strict_hash=strict_hash),
-        ]
+        return describe_trajectory_inputs(params, strict_hash=strict_hash)
 
     def pbc_check_inputs(self, params: GyrateParams) -> tuple[Path, Path]:
-        return _resolve_input_paths(params)
+        return pbc_check_trajectory_inputs(params)
 
     def run(self, ctx: SkillContext, params: GyrateParams) -> SkillResult:
         start = time.monotonic()

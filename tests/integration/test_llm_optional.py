@@ -61,9 +61,9 @@ def test_config_show_exits_zero_without_llm_service() -> None:
     assert "llm_tags_path=" in result.stdout
 
 
-def test_chat_exits_zero_with_install_hint_when_llm_unavailable() -> None:
+def test_chat_exits_one_with_install_hint_when_llm_unavailable() -> None:
     result = runner.invoke(app, ["chat"])
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output
     assert LLM_UNAVAILABLE_HINT.strip() in result.stdout.strip()
     assert "Traceback" not in result.output

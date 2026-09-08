@@ -33,7 +33,7 @@ def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs"))
 
 
-def test_chat_exits_zero_with_install_hint_when_llm_unavailable(
+def test_chat_exits_one_with_install_hint_when_llm_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -43,7 +43,7 @@ def test_chat_exits_zero_with_install_hint_when_llm_unavailable(
 
     result = runner.invoke(app, ["chat"])
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output
     assert LLM_UNAVAILABLE_HINT.strip() in result.stdout.strip()
     assert "Traceback" not in result.output
     assert "not implemented" not in result.output

@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import pytest
 
-from gmx_agent.cli.run import _trace_step_from_execution
 from gmx_agent.core.errors import InternalError
 from gmx_agent.core.orchestrator import StepExecution
+from gmx_agent.core.run_serialization import trace_step_from_execution
 
 
 def test_execution_with_neither_result_nor_error_nor_blocked_raises_internal_error() -> None:
@@ -26,4 +26,4 @@ def test_execution_with_neither_result_nor_error_nor_blocked_raises_internal_err
     )
 
     with pytest.raises(InternalError):
-        _trace_step_from_execution(execution, backend_name="mdanalysis")
+        trace_step_from_execution(execution, backend_name="mdanalysis")

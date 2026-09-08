@@ -22,6 +22,7 @@ autonomous tool-calling loop and an unbounded one -- see the README's
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,10 +34,13 @@ from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.orchestrator import StepExecution, run_skill_in_process
 from gmx_agent.core.plan import extract_json_from_model_text
 from gmx_agent.core.skill import SkillContext
-from gmx_agent.llm.prompting import build_skill_catalog_text
+from gmx_agent.llm.prompting import REACT_JSON_BOOLEAN_HINT, build_skill_catalog_text
 from gmx_agent.skills.registry import get_skill
 
 DEFAULT_MAX_STEPS = 15
+DEFAULT_MAX_DURATION_S = 900.0
+
+Monotonic = Callable[[], float]
 
 # A sibling of `manifest.json`/`plan.json`/`trace.json` (see
 # `core/run_directory.py`), not a fifth field bolted onto one of those.
@@ -91,12 +95,16 @@ class ReactResult:
     request: str
     steps: list[ReactStepRecord]
     max_steps: int
-    stopped_reason: str  # "declared_done" | "step_limit"
+    stopped_reason: str  # "declared_done" | "step_limit" | "time_limit"
     warning: str | None
 
     @property
     def step_limit_hit(self) -> bool:
         return self.stopped_reason == "step_limit"
+
+    @property
+    def time_limit_hit(self) -> bool:
+        return self.stopped_reason == "time_limit"
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -106,6 +114,7 @@ class ReactResult:
             "step_count": len(self.steps),
             "stopped_reason": self.stopped_reason,
             "step_limit_hit": self.step_limit_hit,
+            "time_limit_hit": self.time_limit_hit,
             "warning": self.warning,
             "steps": [step.to_json() for step in self.steps],
         }
@@ -120,6 +129,16 @@ def step_limit_warning(max_steps: int) -> str:
     return (
         f"react mode was forcibly stopped after reaching the step limit "
         f"({max_steps} steps) without the model ever declaring the task "
+        "complete. This is NOT a genuine completion -- it is a budget "
+        "cutoff. Returning whatever results were produced before the cutoff."
+    )
+
+
+def time_limit_warning(max_duration_s: float) -> str:
+    """Message shown when the wall-clock cap, not the model, ended the loop."""
+    return (
+        f"react mode was forcibly stopped after reaching the time limit "
+        f"({max_duration_s:g}s) without the model ever declaring the task "
         "complete. This is NOT a genuine completion -- it is a budget "
         "cutoff. Returning whatever results were produced before the cutoff."
     )
@@ -160,6 +179,8 @@ def build_react_prompt(
         '  "done": true,',
         '  "summary": "what was accomplished and why the request is satisfied"',
         "}",
+        "",
+        REACT_JSON_BOOLEAN_HINT,
         "",
         f"This is step {step_number} of at most {max_steps}. If you have not "
         "yet gathered enough information to satisfy the request, do not "
@@ -220,7 +241,9 @@ def run_react_loop(
     generate: GenerateText,
     skill_ctx: SkillContext,
     max_steps: int = DEFAULT_MAX_STEPS,
+    max_duration_s: float | None = None,
     skill_catalog: str | None = None,
+    monotonic: Monotonic = time.monotonic,
 ) -> ReactResult:
     """Run the autonomous choose-one-skill-per-turn loop.
 
@@ -239,8 +262,21 @@ def run_react_loop(
     """
     catalog = skill_catalog if skill_catalog is not None else build_skill_catalog_text()
     history: list[ReactStepRecord] = []
+    duration_budget = (
+        max_duration_s if max_duration_s is not None else skill_ctx.settings.react_max_duration_s
+    )
+    started_at = monotonic()
 
     for step_number in range(1, max_steps + 1):
+        if monotonic() - started_at >= duration_budget:
+            return ReactResult(
+                request=request,
+                steps=history,
+                max_steps=max_steps,
+                stopped_reason="time_limit",
+                warning=time_limit_warning(duration_budget),
+            )
+
         prompt = build_react_prompt(
             request,
             skill_catalog=catalog,
@@ -266,7 +302,7 @@ def run_react_loop(
             )
             continue
 
-        if action.get("done"):
+        if action.get("done") is True:
             summary = str(action.get("summary") or "")
             history.append(
                 ReactStepRecord(
@@ -398,6 +434,7 @@ def write_react_trace(run_dir: Path, result: ReactResult) -> Path:
 
 
 __all__ = [
+    "DEFAULT_MAX_DURATION_S",
     "DEFAULT_MAX_STEPS",
     "REACT_TRACE_FILENAME",
     "ReactResult",
@@ -405,5 +442,6 @@ __all__ = [
     "build_react_prompt",
     "run_react_loop",
     "step_limit_warning",
+    "time_limit_warning",
     "write_react_trace",
 ]

@@ -182,6 +182,10 @@ Per-method typing catches missing capabilities at compile time and keeps unit te
 
 Pure **gmx** requires a local GROMACS install — CI and first-time contributors cannot run tests. Pure **MDAnalysis** loses alignment with GROMACS-native workflows and index-group semantics. Default MDAnalysis + optional gmx matches “works everywhere” and “faithful to GROMACS when available”. *(ADR Q2)*
 
+**Selection semantics (known limitation):** The gmx backend maps MDAnalysis-style selection strings to preset GROMACS index groups (`Protein`, `Backbone`, `C-alpha`, …). This is an approximate mapping, not a full MDAnalysis selection translator. Selections with boolean operators (`and`, `or`, `not`) or atom-name filters such as `name CA` may resolve to preset groups whose atom sets differ from MDAnalysis — for example, `"protein and name CA"` maps to the `C-alpha` group, which typically includes **all** CA atoms in the index file, not only protein CA atoms. In protein+ligand or protein+DNA systems the gmx and MDAnalysis backends may both succeed yet compute different atom sets. Runtime warnings are emitted for selections likely to mismatch; cross-backend parity checks (ticket 17) must account for this gap.
+
+**Interactive GROMACS prompts (known limitation):** `gmx rms`, `gmx rmsf`, and `gmx make_ndx` are driven with fixed stdin responses that assume the default GROMACS prompt order. A GROMACS version that adds or reorders prompts will hang until the subprocess timeout (`gmx_timeout_s`, default 600 s) fires. This is separate from orchestrator step timeout (`--step-timeout`), which should be set wider than `gmx_timeout_s` so gmx-level failures classify first.
+
 ### Why internal nm, converting at MDAnalysis export?
 
 GROMACS and MDAnalysis habits differ (Å vs nm). Converting at backend boundaries via `core/units.py` keeps skill code and metrics homogeneous; duplicating unit fields on every artifact would push conversion burden to every consumer. *(ADR Q16)*
