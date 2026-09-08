@@ -7,7 +7,7 @@ Read this in [中文](README.zh.md) / English
 CLI-first GROMACS molecular-dynamics trajectory analysis agent framework.
 
 `gmx-agent` turns a handful of standard MD analyses (RMSD, RMSF, hydrogen bonds,
-radius of gyration, PCA, free-energy landscapes) into declarative, self-describing
+radius of gyration, PCA, free-energy landscapes, end-to-end distance) into declarative, self-describing
 **skills** that a dependency-aware orchestrator can run standalone, chain together,
 or drive from a natural-language plan — all without requiring GROMACS, a GPU, or a
 running LLM.
@@ -73,7 +73,7 @@ bash scripts/setup_ollama.sh   # optional, never run automatically
 See `docs/architecture-principles.md` for the optionality boundary. `AGENTS.md`
 has agent-facing conventions for this repo.
 
-Default `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.run] branch = true`). The last measured figure is **92.61%**; CI fails under 91 (`fail_under` is the measured percentage minus one point). That is not statement coverage.
+Default `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.run] branch = true`). The last measured figure is **92.88%**; CI fails under 91 (`fail_under` is the measured percentage minus one point). That is not statement coverage.
 
 ## Documentation
 
@@ -89,8 +89,8 @@ Default `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.ru
 graph TD
     CLI["CLI (Typer)<br/>gmxa run / plan / chat / skills / benchmark / config"]
     DAG["DAG orchestration<br/>core/dag.py, core/orchestrator.py<br/>topological sort · auto-dependency completion · process-pool parallelism"]
-    Skill["Skill<br/>skills/{rmsd,rmsf,hbond,gyrate,pca,fel}/skill.py<br/>declares requires / produces / Params"]
-    Backend["Backend<br/>backends/base.py, backends/mdanalysis_backend.py<br/>PBC check · unit conversion · frame-level parallelism"]
+    Skill["Skill<br/>skills/{rmsd,rmsf,hbond,gyrate,pca,fel,end2end}/skill.py<br/>declares requires / produces / Params"]
+    Backend["Backend<br/>backends/base.py · mdanalysis_backend.py · gmx_backend.py<br/>PBC check · unit conversion · frame-level parallelism"]
     Artifact["Artifact + Report<br/>core/artifact.py, core/run_directory.py<br/>runs/&lt;id&gt;/{manifest,plan,trace}.json + artifacts/&lt;skill&gt;/ + report.md"]
     LLM["llm/ (optional)<br/>probe · client · prompting · interpretation"]
 
@@ -112,10 +112,12 @@ graph TD
   unchanged on `--resume`.
 - **Skill**: one directory per analysis (`skill.py` + `SKILL.md`); adding a new one
   needs no changes to any existing framework file.
-- **Backend**: the compute layer a skill calls into. `MDAnalysisBackend` is the only
-  backend today (no external binaries) and is where PBC checks, unit conversion
-  (Å → nm), and frame-level parallelism (`analysis.run(backend="multiprocessing")`)
-  live.
+- **Backend**: the compute layer a skill calls into. Two backends ship:
+  `MDAnalysisBackend` (default; no external binaries) and `GmxBackend` (`--backend
+  gmx`). PBC checks, unit conversion (Å → nm), and frame-level parallelism
+  (`analysis.run(backend="multiprocessing")`) live on the MDAnalysis path. The
+  gmx backend is real subprocess code; it has **not** earned
+  `verified-against-gmx`.
 - **Artifact / Report**: every skill writes its data, plots, and metadata under a
   timestamped run directory; `report.md` aggregates all of it into one page a
   reviewer can open without touching the CLI.
@@ -168,12 +170,14 @@ Three tiers, applied honestly rather than aspirationally:
 | `gyrate` | `integration-tested` | Same as above; regression-anchored (`mean=1.812329 nm`, three principal-axis components `0.781858/0.971337/1.312757 nm`, `--demo`). |
 | `pca` | `integration-tested` | Same as above; regression-anchored (`cumulated_variance` first three components `0.904496/0.953431/0.966961`, `--demo`). |
 | `fel` | `integration-tested` | Same as above; regression-anchored (`n_basins=3`, `min=0.0`/`max=1.728944 kJ/mol`, `--demo`). Requires `pca` (auto-run). |
+| `end2end` | `integration-tested` | Same as above; regression-anchored (`distance_mean=0.979602 nm`, 98 frames, `--demo`). Direct MDAnalysis inside the skill (`calls_backend = False`). |
 | `--react` mode (`gmxa plan ... --react`) | `experimental` | Autonomous, no-upfront-plan orchestration; unstable on the local 7B-class models this project targets — see [Experimental: ReAct mode](#experimental-react-mode-gmxa-plan---react) below. Off by default. |
 
-No skill currently holds `verified-against-gmx`: comparing against real GROMACS
-output needs a real MD system plus `gmx`-computed benchmark `.xvg` files, both of
-which are blocked on external data delivery (see the project ledger's ticket 17).
-The MDAnalysis backend is the only backend this project ships against today.
+No skill currently holds `verified-against-gmx`. The **gmx backend is shipped**
+(`GmxBackend`, `--backend gmx` / `auto` + `prefer_gmx`) but has not earned that
+tier: comparing against real GROMACS output needs a real MD system plus
+`gmx`-computed benchmark `.xvg` files, both blocked on external data delivery
+(see the project ledger's ticket 17). Default compute remains MDAnalysis.
 
 ## Frame-level parallel execution support matrix
 
@@ -191,9 +195,17 @@ Use `--frame-parallel` / `--no-frame-parallel` on any `gmxa run` command (single
 | `fel` | serial only | pure numpy histogram, already fast; `--frame-parallel` warns and is ignored |
 | `end2end` | serial only | per-frame endpoint distance; `--frame-parallel` warns and is ignored |
 
-This table is enforced, not just documented: `tests/unit/test_frame_parallel_support_matrix.py`
-walks every registered skill and fails if any skill lacks an explicit
-`supports_frame_parallel` declaration, so this list cannot silently drift from the code.
+This table is enforced, not just documented: `Skill.supports_frame_parallel`
+defaults to a sentinel, `register()` rejects a skill that never declares
+`True` or `False`, and `tests/unit/test_frame_parallel_support_matrix.py`
+walks every registered skill and fails if the attribute is inherited rather
+than set on the class. A missing declaration is a hard error, not a silent
+`True`.
+
+`lang` (`GMXA_LANG`, `gmxa.toml`, or `gmxa --set lang=zh`) localises **`gmxa
+run` only**. `plan`, `chat`, `skills`, `benchmark`, and `config` stay in
+English. `--set` is a root-callback flag and is the highest of the five
+config layers; it applies to every command, not only `config show`.
 
 ## Measuring parallel speedup
 

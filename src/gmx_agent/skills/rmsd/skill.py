@@ -15,6 +15,7 @@ with no GROMACS, no Ollama, and no user-supplied data.
 from __future__ import annotations
 
 import statistics
+from typing import ClassVar
 
 from pydantic import Field
 
@@ -72,6 +73,7 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
     produces = ("timeseries", "table", "plot")
     Params = RmsdParams
     required_capabilities = frozenset({Capability.RMSD})
+    supports_frame_parallel: ClassVar[bool] = True
 
     def _compute(
         self, ctx: SkillContext, params: RmsdParams

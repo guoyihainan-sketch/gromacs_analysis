@@ -293,7 +293,7 @@ def test_particles_that_cannot_be_bonded_are_not_read_as_missing_connectivity(
     warnings = MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory)
 
     assert any("molecule maximum span" in warning for warning in warnings), warnings
-    assert not any("identify individual molecules" in warning for warning in warnings), warnings
+    assert not any("Limited periodic boundary" in warning for warning in warnings), warnings
 
 
 def test_ligand_broken_between_two_residues_reports_a_limited_check(
@@ -413,7 +413,7 @@ def test_whole_system_selection_says_the_span_criterion_was_skipped(
 
     warnings = MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory)
 
-    assert any("identify individual molecules" in warning for warning in warnings), warnings
+    assert any("Limited periodic boundary" in warning for warning in warnings), warnings
 
 
 def test_check_pbc_raises_user_input_error_on_invalid_selection_syntax(tmp_path: Path) -> None:

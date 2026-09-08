@@ -30,6 +30,7 @@ def _make_toy_skill(name: str) -> type[Skill[Any]]:
     _Toy.produces = ()
     _Toy.Params = _Params
     _Toy.required_capabilities = frozenset()
+    _Toy.supports_frame_parallel = True
 
     def run(self: Any, ctx: SkillContext, params: _Params) -> SkillResult:
         raise NotImplementedError
@@ -46,6 +47,16 @@ def _restore_registry() -> Iterator[None]:
     finally:
         registry_module._REGISTRY.clear()
         registry_module._REGISTRY.update(before)
+
+
+def test_register_rejects_skill_that_does_not_declare_supports_frame_parallel(
+    _restore_registry: None,
+) -> None:
+    toy = _make_toy_skill("undeclared-frame-parallel")
+    delattr(toy, "supports_frame_parallel")
+
+    with pytest.raises(InternalError, match="supports_frame_parallel"):
+        register(toy)
 
 
 def test_register_makes_a_skill_visible_via_all_skills(_restore_registry: None) -> None:

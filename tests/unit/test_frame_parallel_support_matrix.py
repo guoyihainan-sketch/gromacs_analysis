@@ -30,6 +30,18 @@ def test_every_registered_skill_has_matrix_entry() -> None:
     )
 
 
+def test_every_registered_skill_declares_supports_frame_parallel_on_the_class() -> None:
+    undeclared = [
+        name
+        for name, skill_cls in all_skills().items()
+        if "supports_frame_parallel" not in skill_cls.__dict__
+    ]
+    assert undeclared == [], (
+        "registered skill(s) inherit supports_frame_parallel instead of declaring it: "
+        + ", ".join(sorted(undeclared))
+    )
+
+
 def test_skill_supports_frame_parallel_matches_matrix() -> None:
     for name, expected in FRAME_PARALLEL_SUPPORT_MATRIX.items():
         if name not in all_skills():

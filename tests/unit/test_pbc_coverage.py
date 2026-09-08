@@ -210,7 +210,7 @@ def test_no_skill_silently_passes_a_broken_solute_on_a_topology_without_usable_b
         selection=check_inputs.selection,
     )
     expected = (
-        "identify individual molecules"
+        "Limited periodic boundary"
         if check_inputs.selection == WHOLE_SYSTEM_SELECTION
         else "molecule maximum span"
     )

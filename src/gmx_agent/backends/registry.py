@@ -1,8 +1,8 @@
 """Backend name -> instance lookup.
 
-One backend exists today; this still earns its place because the CLI and
-config both refer to backends by name string, and that string must resolve
-consistently in one place.
+Two backends are registered (`mdanalysis`, `gmx`). Name strings from the CLI
+and config resolve here. The gmx backend is shipped; it has not earned
+`verified-against-gmx`.
 """
 
 from __future__ import annotations

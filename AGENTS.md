@@ -14,4 +14,6 @@ Five canonical roles mapped 1:1 to label strings. See `docs/agents/triage-labels
 
 ### Domain docs
 
-Single-context: `CONTEXT.md` + `docs/adr/` at repo root. See `docs/agents/domain.md`.
+Decision log: [docs/PRD.md § Appendix A](docs/PRD.md#appendix-a-decision-record).
+This repo has no `CONTEXT.md` and no `docs/adr/`. See `docs/agents/domain.md`
+for the generic skill template those paths come from.

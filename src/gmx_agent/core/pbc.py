@@ -46,12 +46,14 @@ def is_whole_system_selection(selection: str) -> bool:
 def format_unidentified_molecules_warning(topology: Path) -> str:
     return (
         "Limited periodic boundary condition (PBC) molecule-span check: "
-        f"{topology.name} does not carry enough bond information to identify "
-        "individual molecules, and the whole system spans the box by "
-        "definition, so only single residues were checked -- a molecule broken "
-        "across more than one residue would not be reported. Supply a topology "
-        "with complete connectivity (.tpr, .psf, or a .pdb with CONECT records "
-        "for every molecule) to check whole molecules."
+        f"{topology.name} does not name every connectable atom as part of a "
+        "molecule. A whole-system selection has no bounding-box fallback, so a "
+        "molecule that is unbonded and also split across more than one residue "
+        "can go unseen even when most of the system does identify as molecules "
+        "(a protein+water box plus one unbonded ligand still scores ~0.988). "
+        "Supply a topology with complete connectivity (.tpr, .psf, or a .pdb "
+        "with CONECT records for every molecule), or name a selection other "
+        "than the whole system."
     )
 
 

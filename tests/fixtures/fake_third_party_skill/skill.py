@@ -22,6 +22,7 @@ class FakeThirdPartySkill(Skill[FakeThirdPartyParams]):
     produces: ClassVar[tuple[str, ...]] = ("timeseries",)
     Params = FakeThirdPartyParams
     required_capabilities: ClassVar[frozenset[Capability]] = frozenset()
+    supports_frame_parallel: ClassVar[bool] = False
 
     def run(self, ctx: SkillContext, params: FakeThirdPartyParams) -> SkillResult:
         return SkillResult(skill=self.name, status=SkillStatus.OK, metrics={})

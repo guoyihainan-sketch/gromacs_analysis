@@ -24,7 +24,7 @@ def format_config_show(resolved: ResolvedSettings) -> str:
     return "\n".join(lines)
 
 
-def _parse_set_options(items: list[str]) -> dict[str, str]:
+def parse_set_options(items: list[str]) -> dict[str, str]:
     overrides: dict[str, str] = {}
     for item in items:
         if "=" not in item:
@@ -52,7 +52,9 @@ def config_show(
     """Print each setting's effective value and which layer supplied it."""
     state: AppState = ctx.obj
     try:
-        resolved = resolve_settings(cli_overrides=_parse_set_options(set_values or []))
+        overrides = dict(state.cli_overrides)
+        overrides.update(parse_set_options(set_values or []))
+        resolved = resolve_settings(cli_overrides=overrides)
     except typer.Exit:
         raise
     except Exception as exc:

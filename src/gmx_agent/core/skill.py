@@ -29,6 +29,17 @@ from gmx_agent.backends.base import Backend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.capability import Capability
+from gmx_agent.core.errors import InternalError
+
+
+class _SupportsFrameParallelUndeclared:
+    """Sentinel: a missing `supports_frame_parallel` declaration is a hard error."""
+
+    def __bool__(self) -> bool:
+        raise InternalError("supports_frame_parallel must be declared True or False")
+
+
+SUPPORTS_FRAME_PARALLEL_UNDECLARED = _SupportsFrameParallelUndeclared()
 
 
 class SkillStatus(StrEnum):
@@ -164,10 +175,10 @@ class Skill(ABC, Generic[ParamsT]):
     Params: ClassVar[type[BaseModel]]
     version: ClassVar[str] = "1"
     required_capabilities: ClassVar[frozenset[Capability]] = frozenset()
-    # Frame-level parallel execution (ticket 08/16) is opt-out per skill.
-    # Undeclared skills keep the default True so existing capabilities are
-    # unchanged when the orchestrator learns to request parallel runs.
-    supports_frame_parallel: ClassVar[bool] = True
+    # Frame-level parallel execution is opt-in per skill declaration.
+    # The sentinel default is rejected at `register()` so a missing
+    # `supports_frame_parallel = True|False` cannot silently inherit.
+    supports_frame_parallel: ClassVar[bool] = SUPPORTS_FRAME_PARALLEL_UNDECLARED  # type: ignore[assignment]
     # Ticket 32 item 2: whether this skill's `run()` actually calls a
     # `Backend.compute_*` method. `SkillResult.backend_used` always reports
     # `ctx.backend.name` -- the run's *configured* default backend -- even

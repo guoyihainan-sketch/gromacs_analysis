@@ -29,7 +29,7 @@ The rewrite replaces a script-style codebase with explicit modules for skills, b
 |---|---|---|
 | **G1** | Pure CLI tool | No web framework imports in `src/` or runtime dependencies |
 | **G2** | Pluggable skill architecture | New analyses added as skill directories; dependency edges declared, not hard-coded in CLI |
-| **G3** | Core MD analysis coverage | Six skills (`rmsd`, `rmsf`, `hbond`, `gyrate`, `pca`, `fel`) with integration tests |
+| **G3** | Core MD analysis coverage | Seven skills (`rmsd`, `rmsf`, `hbond`, `gyrate`, `pca`, `fel`, `end2end`) with integration tests |
 | **G4** | Local-first | Unit + integration tests pass offline; no cloud LLM SDK in default deps |
 | **G5** | Clean install + demo | `uv sync && uv run gmxa run rmsd --demo` works without GROMACS or Ollama |
 | **G6** | Open-source quality bar | CI green; coverage ≥80%; lint + typecheck clean; bilingual README + architecture docs |
@@ -49,7 +49,7 @@ Verification tiers for each skill (`verified-against-gmx`, `integration-tested`,
 | Orchestration | DAG build, cycle detection, dependency auto-completion, process-pool parallelism |
 | Artifacts | Run directory layout, content + step fingerprints, `--resume` |
 | Backends | MDAnalysis default; GROMACS backend optional (when installed) |
-| Analyses | Six shipped skills (see README capability table) |
+| Analyses | Seven shipped skills (see README capability table) |
 | Parallelism | Cross-task (L1) and frame-level (L2) where supported; benchmark command |
 | LLM (optional) | Plan from natural language, chat, report interpretation — never required for compute |
 | CLI | `run`, `plan`, `chat`, `skills`, `benchmark`, `config` |
@@ -120,6 +120,7 @@ Numbering follows the internal FR prefixes used during development. Acceptance t
 | `gyrate` | — | Custom parallel `AnalysisBase` implementation |
 | `pca` | — | Variance + PC1/PC2 projection artifacts |
 | `fel` | `pca` | 2D free-energy grid from PCA projection |
+| `end2end` | — | Per-frame first-to-last-atom distance (in-skill MDAnalysis) |
 
 ### 4.7 Parallelism (`FR-PAR-*`)
 
@@ -152,7 +153,7 @@ Numbering follows the internal FR prefixes used during development. Acceptance t
 | Phase | Focus |
 |---|---|
 | M1 — Skeleton | Installable package, config, logging, first demo skill |
-| M2 — Capabilities | Six skills, backends, DAG, artifacts, parallel matrix |
+| M2 — Capabilities | Seven skills, backends, DAG, artifacts, parallel matrix |
 | M3 — Intelligence | Optional LLM plan/chat, session, ReAct experiment |
 | M4 — Polish | Docs, benchmark curves, bilingual README, license |
 
@@ -184,7 +185,7 @@ Twenty-five design decisions from the planning phase. **「主要否决理由」
 | Q20 | LLM role | Optional orchestration only | Execution must not depend on inference |
 | Q21 | Session memory | Structured SessionContext + recent K turns | Full chat history wastes small-model context |
 | Q22 | Configuration | Five-layer precedence + `config show` provenance | Env-only blocks versioned project defaults |
-| Q23 | CI | Unit + integration in CI; coverage badge ≥80% | Missing badge hurts first-impression signal |
+| Q23 | CI | Unit + integration in CI; **branch** coverage published as a number in README (no live badge) | A shields.io / codecov badge needs a hosted coverage upload this repo does not run; a stale static badge would be another lie. README states the last measured branch figure and `fail_under` is that figure minus one point. |
 | Q24 | Repository | New directory + fresh git history | Rewriting old repo with large binaries is costly |
 | Q25 | Delivery | Four milestones | Big-bang delivery hides risk late |
 

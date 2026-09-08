@@ -22,11 +22,18 @@ No GROMACS or Ollama is required for default tests; `--demo` skills use the `MDA
 
 ## How to add a new analysis skill (three steps)
 
-The walkthrough below adds **`end2end`**: per-frame distance between the first and last atom in an MDAnalysis selection (a minimal “end-to-end distance” metric). It uses **MDAnalysis directly inside the skill** (same pattern as `pca`), so you do not need a new `Backend.compute_*` method — and you should not edit any existing framework file.
+**Do not recreate `end2end`.** It is a shipped skill (`src/gmx_agent/skills/end2end/`,
+registered, in `gmxa skills list`). Treat the published `end2end` as a **reference
+implementation** and copy the pattern into a **new** directory whose name is not
+already taken.
 
-### Step 1 — Create the skill directory and manifest
+`end2end` is the smallest in-skill MDAnalysis example: per-frame distance between
+the first and last atom in a selection. It does not add a `Backend.compute_*`
+method. Prefer that shape unless you need a new backend capability.
 
-Create **one new directory** under `src/gmx_agent/skills/` with **three files**:
+### Step 1 — Read the published `end2end`, then create *your* directory
+
+Read these three files as they exist in the repo — do not overwrite them:
 
 ```
 src/gmx_agent/skills/end2end/
@@ -35,166 +42,23 @@ src/gmx_agent/skills/end2end/
 └── SKILL.md
 ```
 
-**`src/gmx_agent/skills/end2end/__init__.py`**
+Create **one new directory** under `src/gmx_agent/skills/<your_skill>/` with the
+same three filenames. YAML frontmatter in `SKILL.md` **must** match the Python
+class attributes exactly (validated at every CLI startup).
 
-```python
-from gmx_agent.skills.end2end.skill import End2EndParams, End2EndSkill
+**Discovery is automatic.** `skills/discovery.py` imports every subpackage's
+`skill.py` at startup — you do not edit `registry.py`, `discovery.py`, or
+`cli/main.py`.
 
-__all__ = ["End2EndParams", "End2EndSkill"]
-```
+### Step 2 — Implement `Params`, hooks, and `run()` (or `_compute`)
 
-**`src/gmx_agent/skills/end2end/SKILL.md`** — YAML frontmatter **must** match the Python class attributes exactly (validated at every CLI startup):
+Copy the contract from `end2end/skill.py` (or from `TrajectorySkill` in
+`skills/base.py`, which `end2end` already uses). Required class attributes:
 
-```markdown
----
-name: end2end
-summary: End-to-end distance between first and last atom in the selection
-requires: []
-produces: [timeseries]
-validation: integration-tested
----
-
-# end2end
-
-Computes the distance between the first and last atom in an MDAnalysis
-selection for every frame (default: alpha carbons).
-```
-
-**Discovery is automatic.** `skills/discovery.py` imports every subpackage's `skill.py` at startup — you do not edit `registry.py`, `discovery.py`, or `cli/main.py`.
-
-### Step 2 — Implement `Params`, hooks, and `run()`
-
-**`src/gmx_agent/skills/end2end/skill.py`** — minimal contract:
-
-```python
-from __future__ import annotations
-
-import statistics
-import time
-from pathlib import Path
-from typing import ClassVar
-
-import MDAnalysis as mda  # noqa: N813
-import numpy as np
-from pydantic import BaseModel, Field
-
-from gmx_agent.core.artifact import InputFile, describe_input_file, write_json_artifact
-from gmx_agent.core.errors import UserInputError
-from gmx_agent.core.skill import (
-    Metric,
-    MetricKind,
-    PbcCheckInputs,
-    Skill,
-    SkillContext,
-    SkillResult,
-    SkillStatus,
-)
-from gmx_agent.core.units import angstrom_to_nm
-from gmx_agent.skills.registry import register
-
-
-class End2EndParams(BaseModel):
-    trajectory: Path | None = Field(
-        default=None,
-        description="Trajectory path (e.g. .dcd). Required unless --demo is set.",
-    )
-    topology: Path | None = Field(
-        default=None,
-        description="Topology path (e.g. .psf). Required unless --demo is set.",
-    )
-    demo: bool = Field(
-        default=False,
-        description="Run against the bundled MDAnalysis AdK test trajectory.",
-    )
-    selection: str = Field(
-        default="protein and name CA",
-        description="MDAnalysis selection; first and last atom are the endpoints.",
-    )
-
-
-def _resolve_demo_files() -> tuple[Path, Path]:
-    try:
-        from MDAnalysis.tests.datafiles import DCD, PSF
-    except ImportError as exc:
-        raise UserInputError(
-            "The --demo dataset requires MDAnalysisTests. Run "
-            "`uv sync --all-extras`, or pass --trajectory and --topology."
-        ) from exc
-    return Path(PSF), Path(DCD)
-
-
-def _resolve_input_paths(params: End2EndParams) -> tuple[Path, Path]:
-    if params.demo:
-        return _resolve_demo_files()
-    if params.trajectory is None or params.topology is None:
-        raise UserInputError("Both --trajectory and --topology are required unless --demo is set.")
-    for label, path in (("topology", params.topology), ("trajectory", params.trajectory)):
-        if not path.exists():
-            raise UserInputError(f"{label} file not found: {path}")
-    return params.topology, params.trajectory
-
-
-@register
-class End2EndSkill(Skill[End2EndParams]):
-    name = "end2end"
-    description = "End-to-end distance between first and last selected atom."
-    requires: ClassVar[tuple[str, ...]] = ()
-    produces = ("timeseries",)
-    Params = End2EndParams
-    required_capabilities = frozenset()
-    calls_backend: ClassVar[bool] = False  # uses MDAnalysis directly, like pca
-    supports_frame_parallel: ClassVar[bool] = False
-
-    def describe_inputs(
-        self, params: End2EndParams, *, strict_hash: bool = False
-    ) -> list[InputFile]:
-        topology, trajectory = _resolve_input_paths(params)
-        return [
-            describe_input_file(topology, strict_hash=strict_hash),
-            describe_input_file(trajectory, strict_hash=strict_hash),
-        ]
-
-    def pbc_check_inputs(self, params: End2EndParams) -> PbcCheckInputs:
-        topology, trajectory = _resolve_input_paths(params)
-        return PbcCheckInputs(topology=topology, trajectory=trajectory, selection=params.selection)
-
-    def run(self, ctx: SkillContext, params: End2EndParams) -> SkillResult:
-        start = time.monotonic()
-        topology, trajectory = _resolve_input_paths(params)
-        universe = mda.Universe(str(topology), str(trajectory))
-        atoms = universe.select_atoms(params.selection)
-        if len(atoms) < 2:
-            raise UserInputError(f"Selection '{params.selection}' matched fewer than two atoms.")
-        first, last = atoms[0], atoms[-1]
-        distances_nm: list[float] = []
-        for _ts in universe.trajectory:
-            delta = first.position - last.position
-            distances_nm.append(angstrom_to_nm(float(np.linalg.norm(delta))))
-
-        artifact = write_json_artifact(
-            ctx.run_dir,
-            kind="timeseries",
-            producer=self.name,
-            relative_path=Path("artifacts") / self.name / "end2end_timeseries.json",
-            payload={"distance_nm": distances_nm},
-            units="nm",
-        )
-        ctx.artifacts.add(artifact)
-        return SkillResult(
-            skill=self.name,
-            status=SkillStatus.OK,
-            metrics={
-                "distance_mean": Metric(statistics.fmean(distances_nm), unit="nm"),
-                "distance_max": Metric(max(distances_nm), unit="nm"),
-                "distance_min": Metric(min(distances_nm), unit="nm"),
-                "n_frames": Metric(float(len(distances_nm)), kind=MetricKind.COUNT),
-            },
-            duration_s=time.monotonic() - start,
-            backend_used=ctx.backend.name,
-            artifacts=[artifact],
-            input_files=self.describe_inputs(params, strict_hash=ctx.strict_hash),
-        )
-```
+- `name`, `description`, `produces`, `Params`
+- `supports_frame_parallel = True` or `False` — **required**. The `Skill` base
+  default is a sentinel; `register()` raises `InternalError` if you omit it.
+- `calls_backend = False` if `run()` does not call `ctx.backend.compute_*`
 
 #### When to override which hooks
 
@@ -202,8 +66,8 @@ class End2EndSkill(Skill[End2EndParams]):
 |---|---|
 | `describe_inputs()` | Your skill reads trajectory/topology files — needed for step fingerprints and `--resume`. |
 | `pbc_check_inputs()` | Return `PbcCheckInputs(topology, trajectory, selection)` if **you** load trajectory data — `selection` being the group you actually analyse, so the centre-of-mass heuristic follows the same atoms and the span heuristic can fall back to their bounding box on a topology without usable bonds. Analysing the whole system is fine: pass `WHOLE_SYSTEM_SELECTION` and the span check groups atoms per molecule — but a whole-system selection has no bounding-box fallback, and whenever coverage is **< 1.0** the check is reported as limited (not only when molecules fail the identification gate). Give your `Params` a `selection` field and pass it if your skill can name one; a whole-system skill cannot, and its users have no way to ask for the fuller check short of supplying a `.tpr`. Return default `None` only when the skill **never** loads a trajectory and exclusively consumes upstream artifacts (then `requires` must be non-empty). |
-| `calls_backend = False` | Your `run()` does not call `ctx.backend.compute_*` (direct MDAnalysis / NumPy, like `pca` and `fel`). |
-| `supports_frame_parallel = False` | MDAnalysis cannot safely split your analysis across frames (`rmsf`, `pca`, `fel`). |
+| `calls_backend = False` | Your `run()` does not call `ctx.backend.compute_*` (direct MDAnalysis / NumPy, like `pca`, `fel`, and `end2end`). |
+| `supports_frame_parallel = False` | MDAnalysis cannot safely split your analysis across frames (`rmsf`, `pca`, `fel`, `end2end`). |
 
 **Do not** call `ctx.backend.check_pbc()` inside `run()` — the orchestrator calls it once before every `run()` via `pbc_check_inputs()`.
 
@@ -214,46 +78,38 @@ If your analysis needs a **new backend capability**, you must extend `backends/b
 Reference implementations:
 
 - Backend-backed: `src/gmx_agent/skills/rmsf/`
-- Direct MDAnalysis: `src/gmx_agent/skills/pca/`
+- Direct MDAnalysis (smallest): `src/gmx_agent/skills/end2end/`
+- Direct MDAnalysis (PCA): `src/gmx_agent/skills/pca/`
 - Upstream-artifact consumer: `src/gmx_agent/skills/fel/`
 
-### Step 3 — Add tests and run locally
+### Step 3 — Add tests and confirm *your* skill appears
 
-Add **two test modules** (mirror existing skills):
+Add **two test modules** (mirror `tests/unit/test_skill_end2end.py` and
+`tests/unit/test_cli_run_end2end.py`):
 
-**`tests/unit/test_skill_end2end.py`** — call `End2EndSkill().run()` with a constructed `SkillContext` (copy the `ctx` fixture from `tests/unit/test_skill_rmsf.py`). Assert `SkillStatus.OK`, metric units, artifact kind, and at least one hand-checked literal from an independent MDAnalysis script (not copied from this module).
-
-**`tests/unit/test_cli_run_end2end.py`**
-
-```python
-from typer.testing import CliRunner
-
-from gmx_agent.cli.main import app
-
-runner = CliRunner()
-
-
-def test_run_end2end_demo_exits_zero() -> None:
-    result = runner.invoke(app, ["run", "end2end", "--demo"])
-    assert result.exit_code == 0
-    assert "distance_mean" in result.stdout
-    assert "Traceback" not in result.output
-```
+- Unit: call `YourSkill().run()` with a constructed `SkillContext` (copy the
+  `ctx` fixture from `tests/unit/test_skill_rmsf.py`). Assert `SkillStatus.OK`,
+  metric units, artifact kind, and at least one hand-checked literal from an
+  independent MDAnalysis script (not copied from the skill module).
+- CLI: `CliRunner` invoke `["run", "<your_skill>", "--demo"]` (or your flags),
+  `exit_code == 0`, a metric name you own, no `Traceback`.
 
 Iterate on targeted tests:
 
 ```bash
-uv run pytest tests/unit/test_skill_end2end.py tests/unit/test_cli_run_end2end.py -q --no-cov
+uv run pytest tests/unit/test_skill_<your_skill>.py tests/unit/test_cli_run_<your_skill>.py -q --no-cov
 ```
 
-Confirm CLI integration:
+Confirm CLI integration for **the skill you added**, not `end2end` (that name
+is already registered before you write a line):
 
 ```bash
-uv run gmxa skills list | grep end2end
-uv run gmxa run end2end --demo
+uv run gmxa skills list | grep <your_skill>
+uv run gmxa run <your_skill> --demo
 ```
 
-Expected demo output shape (values are regression anchors on the AdK fixture):
+`end2end` on the AdK demo fixture currently reports (regression anchors, not
+a template to copy into your assertions):
 
 ```
 end2end (mdanalysis backend, …)
@@ -279,7 +135,7 @@ Optional: third-party pip packages register via the `gmx_agent.skills` entry poi
 
 **Markers:** `@pytest.mark.requires_data` needs files under `tests/data/` and is **deselected by default** in `pyproject.toml` `addopts`.
 
-**Coverage:** `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.run] branch = true`). The gate is `fail_under = 91` (measured 92.61% minus one point).
+**Coverage:** `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.run] branch = true`). The gate is `fail_under = 91` (measured 92.88% minus one point).
 
 ---
 

@@ -18,6 +18,14 @@ def _run_root_under_tmp_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs"))
 
 
+def test_root_set_lang_zh_localises_run_output() -> None:
+    result = runner.invoke(app, ["--set", "lang=zh", "run", "rmsd", "--demo"])
+
+    assert result.exit_code == 0, result.output
+    assert "运行目录：" in result.stdout
+    assert "run directory:" not in result.stdout
+
+
 def test_run_rmsd_demo_reports_requested_and_resolved_backend() -> None:
     result = runner.invoke(app, ["run", "rmsd", "--demo", "--backend", "mdanalysis"])
 

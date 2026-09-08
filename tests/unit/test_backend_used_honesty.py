@@ -1,4 +1,8 @@
-"""Guard: `Skill.calls_backend` must match whether `run()` calls `compute_*`."""
+"""Guard: `Skill.calls_backend` must match whether `run()` calls `compute_*`.
+
+`pca`, `fel`, and `end2end` declare `calls_backend = False`; the others call
+a backend `compute_*` method. This is not a dict-vs-dict check.
+"""
 
 from __future__ import annotations
 

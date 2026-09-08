@@ -197,9 +197,11 @@ class Settings(BaseSettings):
     lang: str = Field(
         default="auto",
         description=(
-            "UI language for user-facing CLI strings: 'en', 'zh', or 'auto' (follow the "
+            "UI language for `gmxa run` strings only: 'en', 'zh', or 'auto' (follow the "
             "system locale, falling back to English if it cannot be determined). "
-            "Default: 'auto'. Override via GMXA_LANG or the 'lang' key in gmxa.toml."
+            "Other commands (`plan`, `chat`, `skills`, `benchmark`, `config`) stay in "
+            "English. Default: 'auto'. Override via GMXA_LANG, the 'lang' key in "
+            "gmxa.toml, or `gmxa --set lang=...`."
         ),
     )
     prefer_gmx: bool = Field(

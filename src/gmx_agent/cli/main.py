@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
 import typer
 
 import gmx_agent.skills  # noqa: F401  -- import side effect: registers built-in skills
 from gmx_agent.cli.benchmark import benchmark_command
 from gmx_agent.cli.chat import chat_command
-from gmx_agent.cli.config import config_app
+from gmx_agent.cli.config import config_app, parse_set_options
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.plan import plan_command
 from gmx_agent.cli.run import register_skill_commands, run_app
@@ -48,6 +49,13 @@ def main(
         "--verbose",
         help="On error, print the full traceback instead of a one-line summary.",
     ),
+    set_values: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--set",
+            help="Override a setting for this invocation as KEY=VALUE (repeatable). Highest layer.",
+        ),
+    ] = None,
 ) -> None:
     """gmx-agent: CLI-first GROMACS trajectory analysis agent."""
     # Generate the trace id first so a failing load_settings() still has one
@@ -57,17 +65,25 @@ def main(
     # directory -- and none of it may be reported via the logger, since the
     # logger may not exist yet or may be exactly what is broken.
     # report_and_exit() below is called with no logger for that reason.
+    # `--set` is parsed here so every command (not only `config show`) sees
+    # the CLI layer of the five-layer precedence.
     trace_id = uuid.uuid4().hex[:12]
     set_trace_id(trace_id)
     try:
-        settings = load_settings()
+        cli_overrides = parse_set_options(set_values or [])
+        settings = load_settings(cli_overrides=cli_overrides)
         configure_logging(settings)
     except typer.Exit:
         raise
     except Exception as exc:
         report_and_exit(exc, trace_id=trace_id, verbose=verbose)
         return
-    ctx.obj = AppState(settings=settings, trace_id=trace_id, verbose=verbose)
+    ctx.obj = AppState(
+        settings=settings,
+        trace_id=trace_id,
+        verbose=verbose,
+        cli_overrides=cli_overrides,
+    )
 
 
 app.command(name="plan")(plan_command)

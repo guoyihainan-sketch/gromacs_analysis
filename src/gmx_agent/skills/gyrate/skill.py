@@ -9,6 +9,7 @@ other analysis skills.
 from __future__ import annotations
 
 import statistics
+from typing import ClassVar
 
 from pydantic import Field
 
@@ -45,6 +46,7 @@ class GyrateSkill(TrajectorySkill[GyrateParams]):
     produces = ("timeseries", "table", "plot")
     Params = GyrateParams
     required_capabilities = frozenset({Capability.GYRATE})
+    supports_frame_parallel: ClassVar[bool] = True
 
     def _compute(
         self, ctx: SkillContext, params: GyrateParams

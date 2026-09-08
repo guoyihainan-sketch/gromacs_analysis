@@ -6,7 +6,7 @@ Read this in 中文 / [English](README.md)
 
 CLI 优先的 GROMACS 分子动力学轨迹分析智能体框架。
 
-`gmx-agent` 把一批标准 MD 分析（RMSD、RMSF、氢键、回转半径、PCA、自由能景观）封装成声明式、自描述的**技能（skill）**，交给一个感知依赖关系的编排器独立运行、串联执行，或由自然语言计划驱动——全程不需要 GROMACS、GPU，也不需要真的跑起一个 LLM。
+`gmx-agent` 把一批标准 MD 分析（RMSD、RMSF、氢键、回转半径、PCA、自由能景观、端到端距离）封装成声明式、自描述的**技能（skill）**，交给一个感知依赖关系的编排器独立运行、串联执行，或由自然语言计划驱动——全程不需要 GROMACS、GPU，也不需要真的跑起一个 LLM。
 
 ## 快速开始
 
@@ -64,8 +64,8 @@ bash scripts/setup_ollama.sh   # 可选，绝不会被自动执行
 graph TD
     CLI["CLI (Typer)<br/>gmxa run / plan / chat / skills / benchmark / config"]
     DAG["DAG 编排<br/>core/dag.py, core/orchestrator.py<br/>拓扑排序 · 依赖自动补全 · 进程池并行"]
-    Skill["Skill<br/>skills/{rmsd,rmsf,hbond,gyrate,pca,fel}/skill.py<br/>声明 requires / produces / Params"]
-    Backend["Backend<br/>backends/base.py, backends/mdanalysis_backend.py<br/>PBC 检查 · 单位换算 · 帧级并行"]
+    Skill["Skill<br/>skills/{rmsd,rmsf,hbond,gyrate,pca,fel,end2end}/skill.py<br/>声明 requires / produces / Params"]
+    Backend["Backend<br/>backends/base.py · mdanalysis_backend.py · gmx_backend.py<br/>PBC 检查 · 单位换算 · 帧级并行"]
     Artifact["Artifact / Report<br/>core/artifact.py, core/run_directory.py<br/>runs/&lt;id&gt;/{manifest,plan,trace}.json + artifacts/&lt;skill&gt;/ + report.md"]
     LLM["llm/（可选）<br/>probe · client · prompting · interpretation"]
 
@@ -80,7 +80,7 @@ graph TD
 - **CLI**：解析参数（自动从每个技能的 `Params` 模型映射而来，从不手写重复定义）并派发给编排器。默认完全确定性；LLM 只在 `gmxa chat` 与自然语言 `gmxa plan` 中被咨询，且永远不参与数值本身的计算。
 - **DAG 编排**：把请求的技能集合展开成依赖已解析的执行图（`fel` 声明 `requires=("pca",)` 会自动补上一个 `pca` 步骤），把互不依赖的技能分派到进程池并行执行，并在 `--resume` 时跳过指纹未变化的步骤。
 - **Skill**：每个分析能力一个目录（`skill.py` + `SKILL.md`）；新增一个技能不需要改动任何既有框架文件。
-- **Backend**：技能调用的计算层。`MDAnalysisBackend` 是目前唯一的后端（无需外部二进制），PBC 检查、单位换算（Å → nm）、帧级并行（`analysis.run(backend="multiprocessing")`）都在这里。
+- **Backend**：技能调用的计算层。仓库里交付了两个后端：`MDAnalysisBackend`（默认，无需外部二进制）和 `GmxBackend`（`--backend gmx`）。PBC 检查、单位换算（Å → nm）、帧级并行（`analysis.run(backend="multiprocessing")`）在 MDAnalysis 路径上。gmx 后端是真实的子进程代码，但**尚未**获得 `verified-against-gmx`。
 - **Artifact / Report**：每个技能把数据、图表、元数据写进一个带时间戳的 run 目录；`report.md` 把这些聚合成一页，评审者不用碰 CLI 就能看完。
 
 上面提到的目录名是 `src/gmx_agent/` 下真实存在的名字（`core/`、`cli/`、`backends/`、`skills/`、`llm/`）——不是早期设计草稿里出现过、但从未真正以那些名字落地的 `orchestration/`/`artifacts/`。
@@ -125,9 +125,10 @@ graph TD
 | `gyrate` | `integration-tested` | 同上；已钉死回归锚点（`mean=1.812329 nm`，三主轴分量 `0.781858/0.971337/1.312757 nm`，`--demo`）。 |
 | `pca` | `integration-tested` | 同上；已钉死回归锚点（前三个主成分的 `cumulated_variance` 为 `0.904496/0.953431/0.966961`，`--demo`）。 |
 | `fel` | `integration-tested` | 同上；已钉死回归锚点（`n_basins=3`，`min=0.0`/`max=1.728944 kJ/mol`，`--demo`）。依赖 `pca`（自动跑）。 |
+| `end2end` | `integration-tested` | 同上；已钉死回归锚点（`distance_mean=0.979602 nm`，98 帧，`--demo`）。技能内直接调用 MDAnalysis（`calls_backend = False`）。 |
 | `--react` 模式（`gmxa plan ... --react`） | `experimental` | 自主选择、不预先出计划的编排方式；在本项目面向的本地 7B 级模型上不稳定——见下方[实验特性：ReAct 模式](#实验特性react-模式gmxa-plan---react)。默认关闭。 |
 
-目前没有任何技能达到 `verified-against-gmx` 这一档：与真实 GROMACS 输出比对需要一个真实 MD 体系以及 `gmx` 算出的基准 `.xvg` 文件，两者都卡在外部数据交付上（见项目账本的 17 号票）。MDAnalysis 后端是本项目目前唯一实际交付的后端。
+目前没有任何技能达到 `verified-against-gmx`。**gmx 后端已经交付**（`GmxBackend`，`--backend gmx` / `auto` + `prefer_gmx`），但还没拿到这一档：与真实 GROMACS 输出比对需要一个真实 MD 体系以及 `gmx` 算出的基准 `.xvg` 文件，两者都卡在外部数据交付上（见项目账本的 17 号票）。默认计算路径仍是 MDAnalysis。
 
 ## 帧级并行支持矩阵
 
@@ -145,7 +146,9 @@ graph TD
 | `fel` | 仅串行 | 纯 numpy 直方图，本身已经很快；`--frame-parallel` 会警告并忽略 |
 | `end2end` | 仅串行 | 逐帧端点距离；`--frame-parallel` 会警告并忽略 |
 
-这张表是被强制守护的，不只是写在文档里：`tests/unit/test_frame_parallel_support_matrix.py` 会遍历每一个已注册的技能，任何一个缺少显式 `supports_frame_parallel` 声明就会报错，因此这份清单不会悄悄和代码脱节。
+这张表是被强制守护的，不只是写在文档里：`Skill.supports_frame_parallel` 的默认值是一个哨兵，`register()` 会拒绝从未声明 `True` 或 `False` 的技能，`tests/unit/test_frame_parallel_support_matrix.py` 会遍历每一个已注册的技能，属性若只是从基类继承而不是写在该类上就会失败。缺声明是硬错误，不会悄悄当成 `True`。
+
+`lang`（`GMXA_LANG`、`gmxa.toml`，或 `gmxa --set lang=zh`）**只本地化 `gmxa run`**。`plan`、`chat`、`skills`、`benchmark`、`config` 仍是英文。`--set` 挂在根 callback 上，是五层配置里最高的一层，对所有命令生效，不只是 `config show`。
 
 ## 实测并行加速比
 

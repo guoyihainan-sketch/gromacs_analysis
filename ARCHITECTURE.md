@@ -4,9 +4,9 @@ Design reference for **gmx-agent**: how modules fit together, how a skill runs f
 
 For a quick tour and copy-paste commands, see [README.md](README.md). For product goals and a full decision log, see [docs/PRD.md](docs/PRD.md). For adding a new analysis capability, see [CONTRIBUTING.md](CONTRIBUTING.md). For the LLM optionality boundary in one page, see [docs/architecture-principles.md](docs/architecture-principles.md).
 
-![Architecture overview — same diagram as README](docs/images/fel_contour_header.png)
+![Free-energy landscape from `gmxa run fel --demo` (project header image, not a module diagram)](docs/images/fel_contour_header.png)
 
-The diagram above is the project header image (FEL from `gmxa run fel --demo`); the structural diagram lives in [README.md § Architecture](README.md#architecture) as Mermaid source you can edit in git.
+The module graph is Mermaid source in [README.md § Architecture](README.md#architecture).
 
 ---
 
@@ -31,7 +31,7 @@ Source lives under `src/gmx_agent/`. Names below are the shipped layout (not the
 | `cli/` | Typer entry (`gmxa`), argument mapping from each skill's `Params` model, run/plan/chat/skills/benchmark/config commands, terminal rendering (Rich + i18n). |
 | `core/` | Domain types: `Skill`, `SkillResult`, `Artifact`, DAG (`dag.py`), process-pool orchestration (`orchestrator.py`), fingerprints, run-directory writers, errors, units, PBC helpers, plotting, benchmark timing. |
 | `skills/` | One subpackage per analysis (`rmsd/`, `rmsf/`, …). Each contains `skill.py` + `SKILL.md`. Discovery is automatic — see `skills/discovery.py`. |
-| `backends/` | Compute engines implementing `Backend` (`compute_rmsd`, `compute_rmsf`, …). `MDAnalysisBackend` is the default; a GROMACS subprocess backend is planned separately. |
+| `backends/` | Compute engines implementing `Backend` (`compute_rmsd`, `compute_rmsf`, …). `MDAnalysisBackend` is the default. `GmxBackend` is shipped (`--backend gmx`) but has not earned `verified-against-gmx`. |
 | `config/` | `Settings` via pydantic-settings; **only** place allowed to read environment variables (enforced by `scripts/boundary_guard.py`). |
 | `llm/` | Optional natural-language planning, chat, report interpretation. **Not imported** from skill or backend code. |
 
@@ -53,7 +53,7 @@ Every analysis implements `Skill[ParamsT]` in `core/skill.py`:
 | `requires` | Upstream skill names for DAG auto-completion (e.g. `fel` → `("pca",)`). |
 | `produces` | **Artifact kinds** (`timeseries`, `per_residue`, `pca_projection`, …), not metric names. |
 | `required_capabilities` | Backend features the skill needs (`Capability.RMSF`, …). |
-| `supports_frame_parallel` | Opt-out for analyses MDAnalysis cannot split across frames. |
+| `supports_frame_parallel` | Required `True`/`False` per skill. The base default is a sentinel; `register()` rejects an undeclared subclass. |
 | `calls_backend` | Whether `run()` actually invokes `Backend.compute_*` (false for `pca`, `fel`, `end2end`). |
 
 Each skill also ships **`SKILL.md`** with YAML frontmatter (`name`, `requires`, `produces`, `validation`, …). At startup, `core/manifest.py` validates frontmatter against the class — a mismatch fails the entire CLI immediately.
@@ -195,7 +195,7 @@ Some skills bypass backend compute methods by design:
 - **`fel`** consumes upstream `pca_projection` artifacts only.
 - **`end2end`** computes distances with MDAnalysis inside the skill.
 
-These set `calls_backend = False`. `core/run_serialization.py` then writes `backend` / `backend_used` as JSON `null`, and `report.md` renders that as `n/a — computed in-skill`, so `gmxa run pca --backend gmx` cannot claim the numbers came from GROMACS.
+These set `calls_backend = False`. `core/run_serialization.py` then writes `backend` / `backend_used` as JSON `null`, and `report.md` renders that as `n/a — computed in-skill`. **CLI stdout is less honest:** `_print_result` still prints `SkillResult.backend_used`, which is `ctx.backend.name` (the configured backend), so `gmxa run pca --backend gmx` can still show `pca (gmx backend, …)` even though the numbers are in-skill MDAnalysis. Trust `trace.json` / `report.md` for attribution, not the result line.
 
 ### Why not a single `compute(kind, **kwargs)` dispatch?
 
@@ -208,6 +208,8 @@ Pure **gmx** requires a local GROMACS install — CI and first-time contributors
 **Selection semantics (known limitation):** The gmx backend maps MDAnalysis-style selection strings to preset GROMACS index groups (`Protein`, `Backbone`, `C-alpha`, …). This is an approximate mapping, not a full MDAnalysis selection translator. Selections with boolean operators (`and`, `or`, `not`) or atom-name filters such as `name CA` may resolve to preset groups whose atom sets differ from MDAnalysis — for example, `"protein and name CA"` maps to the `C-alpha` group, which typically includes **all** CA atoms in the index file, not only protein CA atoms. In protein+ligand or protein+DNA systems the gmx and MDAnalysis backends may both succeed yet compute different atom sets. Runtime warnings are emitted for selections likely to mismatch; cross-backend parity checks (ticket 17) must account for this gap.
 
 **RMSD reference and weighting (cross-backend contract):** `gmx rms` mass-weights by default (`-mw yes`), so the MDAnalysis backend passes `weights="mass"` rather than the gmx argv passing `-mw no` — GROMACS keeps its own convention and MDAnalysis follows it. The **reference structure still differs and is not reconcilable from here**: `MDAnalysis.analysis.rms.RMSD` fits against frame 0 of the trajectory, `gmx rms` against the structure given to `-s`. The two agree only when the topology is the trajectory's first frame. Each backend's half of the weighting contract is pinned separately: `tests/unit/test_backend_rmsd_weighting.py` asserts the MDAnalysis path returns the mass-weighted value on a hand-worked fixture, and `tests/unit/test_gmx_backend.py` asserts `-mw` never appears in the `gmx rms` argv, leaving GROMACS on its own default. Nothing compares the two backends against each other at runtime — that needs a GROMACS install and is gated behind `requires_data`.
+
+**RMSF fit reference (cross-backend contract):** both backends remove rigid-body motion before measuring fluctuation (MDAnalysis `AlignTraj`; `gmx rmsf -fit`). The **reference still differs**: `AlignTraj(universe, universe, …)` superposes onto **frame 0 of the trajectory**, while `gmx rmsf -fit` superposes onto the structure given to `-s`. Same caveat as RMSD: the two agree only when that topology is the trajectory's first frame. Frame-level parallelism is unsupported on both paths (`rms.RMSF` is not split-apply-combine-safe; the gmx argv ignores `--frame-parallel`).
 
 **Interactive GROMACS prompts (known limitation):** `gmx rms`, `gmx rmsf`, and `gmx make_ndx` are driven with fixed stdin responses that assume the default GROMACS prompt order. A GROMACS version that adds or reorders prompts will hang until the subprocess timeout (`gmx_timeout_s`, default 600 s) fires. This is separate from orchestrator step timeout (`--step-timeout`), which should be set wider than `gmx_timeout_s` so gmx-level failures classify first.
 
@@ -242,7 +244,7 @@ Full three-domain, three-strategy fault models excel in long-running services bu
 
 `config/settings.py` merges five layers (highest wins):
 
-1. CLI flags (where wired)
+1. CLI `--set KEY=VALUE` on the root `gmxa` callback (highest; every command)
 2. Environment (`GMXA_*`)
 3. Project file `./gmxa.toml`
 4. User file `~/.gmx-agent/gmxa.toml`
@@ -250,7 +252,7 @@ Full three-domain, three-strategy fault models excel in long-running services bu
 
 Business code reads **`load_settings()`** only — direct `os.environ` access outside `gmx_agent/config/` fails CI boundary guard.
 
-Notable defaults: `default_backend=mdanalysis`, logs under `~/.gmx-agent/gmx-agent.log`, `run_root=runs` (relative to cwd).
+Notable defaults: `default_backend=mdanalysis`, logs under `~/.gmx-agent/gmx-agent.log`, `run_root=runs` (relative to cwd). `lang` localises **`gmxa run` only**; other commands stay in English.
 
 ### Why not environment-only configuration?
 
@@ -266,7 +268,7 @@ Language models **never** execute analyses. They may:
 - Drive experimental multi-step `--react` mode.
 - Add narrative paragraphs to reports (clearly separated from computed metrics). A hung or crashing model call is capped by `llm_interpretation_timeout_s` and recorded as a warning; the run still exits 0.
 
-Core commands (`run`, `skills`, `benchmark`, `config`, `plan --from-file`) must succeed with **no** inference service. `is_llm_available` requires the tags endpoint **and** that `settings.llm_model` appears in the model list (Ollama up with the model not pulled is unavailable). Planning and chat prompts drop oldest `recent_messages` / previous-output text until `estimate_token_count` is within `SKILL_CATALOG_TOKEN_BUDGET`. See [docs/architecture-principles.md](docs/architecture-principles.md).
+Core commands (`run`, `skills`, `benchmark`, `config`, `plan --from-file`) must succeed with **no** inference service. `is_llm_available` requires the tags endpoint **and** that `settings.llm_model` appears in the model list (Ollama up with the model not pulled is unavailable). Planning and chat prompts drop oldest `recent_messages` / previous-output text when *those optional blocks* are what push `estimate_token_count` over `SKILL_CATALOG_TOKEN_BUDGET`. If the required catalog text is already at or slightly over ~2000 tokens, the assembled prompt may sit over the budget; the catalog is not truncated to chase the ceiling. See [docs/architecture-principles.md](docs/architecture-principles.md).
 
 ### Why not cloud LLM SDKs or mandatory Ollama?
 
@@ -274,7 +276,7 @@ Local-first reproducibility for reviewers and CI; no API keys in the default pat
 
 ### Why not RAG over GROMACS docs?
 
-At six skills, deterministic `SKILL.md` summaries beat vector retrieval latency and the old project's mismatched Chinese embedding model vs English documentation. *(ADR Q6/Q8)*
+At seven skills, deterministic `SKILL.md` summaries beat vector retrieval latency and the old project's mismatched Chinese embedding model vs English documentation. *(ADR Q6/Q8)*
 
 ---
 

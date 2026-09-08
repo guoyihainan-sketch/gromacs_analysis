@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from gmx_agent.config.settings import Settings
 
@@ -12,3 +12,4 @@ class AppState:
     settings: Settings
     trace_id: str
     verbose: bool
+    cli_overrides: dict[str, str] = field(default_factory=dict)
