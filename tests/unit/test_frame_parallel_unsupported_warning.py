@@ -14,8 +14,6 @@ from gmx_agent.skills.fel.skill import FelParams, FelSkill
 from gmx_agent.skills.pca import PcaParams, PcaSkill
 from gmx_agent.skills.registry import all_skills, get_skill
 
-pytest.importorskip("MDAnalysisTests")
-
 
 def _ctx(tmp_path: Path, *, frame_parallel: bool) -> SkillContext:
     return SkillContext(

@@ -33,6 +33,9 @@ def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
         "GMXA_LLM_MODEL",
         "GMXA_LLM_PROBE_TIMEOUT_S",
         "GMXA_LLM_TAGS_PATH",
+        "GMXA_PREFER_GMX",
+        "GMXA_LANG",
+        "GMXA_LLM_MODEL",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -131,6 +134,29 @@ def test_highest_layer_wins_when_all_five_set_the_same_key_then_fallbacks_unwind
     assert resolved.settings.default_backend == "mdanalysis"
     assert resolved.sources["default_backend"].layer == "defaults"
     assert load_settings().default_backend == "mdanalysis"
+
+
+def test_five_layers_contribute_distinct_fields_in_one_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_file = Path.home() / ".gmx-agent" / "gmxa.toml"
+    project_file = Path.cwd() / "gmxa.toml"
+    _write_toml(user_file, 'lang = "zh"\n')
+    _write_toml(project_file, 'default_backend = "gmx"\n')
+    monkeypatch.setenv("GMXA_PREFER_GMX", "true")
+
+    resolved = resolve_settings(cli_overrides={"llm_model": "cli-model"})
+
+    assert resolved.settings.llm_model == "cli-model"
+    assert resolved.sources["llm_model"].layer == "cli"
+    assert resolved.settings.prefer_gmx is True
+    assert resolved.sources["prefer_gmx"].layer == "environment"
+    assert resolved.settings.default_backend == "gmx"
+    assert resolved.sources["default_backend"].layer == "project"
+    assert resolved.settings.lang == "zh"
+    assert resolved.sources["lang"].layer == "user"
+    assert resolved.settings.log_level == LogLevel.INFO
+    assert resolved.sources["log_level"].layer == "defaults"
 
 
 def test_malformed_project_file_names_the_file_and_key() -> None:

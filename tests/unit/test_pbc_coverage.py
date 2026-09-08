@@ -42,8 +42,6 @@ from gmx_agent.core.skill import Skill
 from gmx_agent.skills.discovery import discover_builtin_skills
 from gmx_agent.skills.registry import all_skills, get_skill
 
-pytest.importorskip("MDAnalysisTests")
-
 # Not any skill's default, so a `PbcCheckInputs` carrying it can only have got
 # it by being threaded through from the params the skill will actually run on.
 PLUMBING_PROBE_SELECTION = "backbone and resid 1-10"

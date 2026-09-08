@@ -25,7 +25,7 @@ from gmx_agent.core.errors import BackendError
     ),
 )
 def test_auto_and_gmx_selection_matrix(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
     gmx_installed: bool,
     prefer_gmx: bool,
     requested: str,
@@ -60,6 +60,46 @@ def test_auto_and_gmx_selection_matrix(
     assert isinstance(resolution.backend, GmxBackend)
 
 
+def test_gmx_selected_when_probe_reports_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Positive half: probe is True, not patched to False.
+
+    An always-fallback bug would pass the existing False-only CLI test.
+    """
+
+    class AvailableGmx(GmxBackend):
+        pass
+
+    fake = AvailableGmx()
+    monkeypatch.setattr("gmx_agent.backends.resolution.probe_gmx_available", lambda: True)
+    monkeypatch.setattr(
+        "gmx_agent.backends.resolution.resolve_backend",
+        lambda name: fake if name == GmxBackend.name else MDAnalysisBackend(),
+    )
+
+    resolution = resolve_run_backend(
+        "gmx",
+        prefer_gmx=False,
+        required_capabilities=frozenset({Capability.RMSD}),
+    )
+    assert resolution.backend is fake
+    assert resolution.warnings == ()
+
+
+@pytest.mark.requires_data
+def test_gmx_selected_when_binary_is_on_path() -> None:
+    from gmx_agent.backends.gmx_subprocess import probe_gmx_available
+
+    if not probe_gmx_available():
+        pytest.skip("GROMACS (gmx) is not installed or not on PATH")
+    resolution = resolve_run_backend(
+        "gmx",
+        prefer_gmx=True,
+        required_capabilities=frozenset({Capability.RMSD}),
+    )
+    assert isinstance(resolution.backend, GmxBackend)
+    assert resolution.warnings == ()
+
+
 def test_mdanalysis_explicit_never_falls_back() -> None:
     resolution = resolve_run_backend(
         "mdanalysis",
@@ -70,7 +110,9 @@ def test_mdanalysis_explicit_never_falls_back() -> None:
     assert resolution.warnings == ()
 
 
-def test_no_third_backend_when_mdanalysis_cannot_satisfy(monkeypatch) -> None:
+def test_no_third_backend_when_mdanalysis_cannot_satisfy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr("gmx_agent.backends.resolution.probe_gmx_available", lambda: False)
 
     class EmptyBackend(MDAnalysisBackend):

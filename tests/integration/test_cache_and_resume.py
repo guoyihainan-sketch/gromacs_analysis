@@ -16,8 +16,6 @@ from typer.testing import CliRunner
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.cli.main import app
 
-pytest.importorskip("MDAnalysisTests")
-
 runner = CliRunner()
 
 
@@ -241,6 +239,93 @@ def test_resume_hbond_text_metric_survives_round_trip_without_crashing(tmp_path:
 
     second_trace = json.loads((run_dir / "trace.json").read_text())
     assert second_trace["steps"][0]["cache_hit"] is True
+
+
+def test_resume_after_partial_failure_reruns_failed_step_and_replaces_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    import typer
+
+    from gmx_agent.cli.run import run_from_targets
+    from gmx_agent.cli.state import AppState
+    from gmx_agent.config.settings import Settings
+    from gmx_agent.core.errors import BackendError
+
+    calls = {"n": 0}
+    original = MDAnalysisBackend.compute_rmsf
+
+    def _flaky(self: MDAnalysisBackend, *args: object, **kwargs: object) -> object:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise BackendError("synthetic rmsf failure")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(MDAnalysisBackend, "compute_rmsf", _flaky)
+    settings = Settings(run_root=tmp_path / "runs")
+    ctx = SimpleNamespace(
+        obj=AppState(settings=settings, trace_id="fail-then-resume", verbose=False)
+    )
+
+    with pytest.raises(typer.Exit) as first_exc:
+        run_from_targets(ctx, ["rmsd", "rmsf"], use_process_pool=False, demo=True)
+    assert first_exc.value.exit_code != 0
+    run_dir = _single_run_directory(tmp_path / "runs")
+    first_trace = json.loads((run_dir / "trace.json").read_text(encoding="utf-8"))
+    first_by_skill = {step["skill"]: step for step in first_trace["steps"]}
+    assert first_by_skill["rmsd"]["status"] == "ok"
+    assert first_by_skill["rmsf"]["status"] == "failed"
+
+    ctx2 = SimpleNamespace(
+        obj=AppState(settings=settings, trace_id="fail-then-resume-2", verbose=False)
+    )
+    run_from_targets(ctx2, ["rmsd", "rmsf"], use_process_pool=False, demo=True, resume=run_dir)
+    second_trace = json.loads((run_dir / "trace.json").read_text(encoding="utf-8"))
+    second_by_skill = {step["skill"]: step for step in second_trace["steps"]}
+    assert list(second_by_skill) == ["rmsd", "rmsf"] or set(second_by_skill) == {"rmsd", "rmsf"}
+    assert len(second_trace["steps"]) == 2
+    assert second_by_skill["rmsd"]["status"] == "skipped"
+    assert second_by_skill["rmsd"]["cache_hit"] is True
+    assert second_by_skill["rmsf"]["status"] == "ok"
+    assert second_by_skill["rmsf"]["cache_hit"] is False
+    assert second_trace["resumed_from"] == first_trace["trace_id"]
+    assert second_trace["steps"] != first_trace["steps"]
+
+
+def test_resume_after_upstream_failure_unblocks_downstream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gmx_agent.core.errors import BackendError
+    from gmx_agent.skills.pca.skill import PcaSkill
+
+    calls = {"n": 0}
+    original = PcaSkill.run
+
+    def _flaky(self: PcaSkill, *args: object, **kwargs: object) -> object:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise BackendError("synthetic pca failure")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(PcaSkill, "run", _flaky)
+
+    first = runner.invoke(app, ["run", "fel", "--demo"])
+    assert first.exit_code != 0
+    run_dir = _single_run_directory(tmp_path / "runs")
+    first_trace = json.loads((run_dir / "trace.json").read_text(encoding="utf-8"))
+    first_by_skill = {step["skill"]: step for step in first_trace["steps"]}
+    assert first_by_skill["pca"]["status"] == "failed"
+    assert first_by_skill["fel"]["status"] == "blocked"
+
+    second = runner.invoke(app, ["run", "fel", "--demo", "--resume", str(run_dir)])
+    assert second.exit_code == 0, second.output
+    second_trace = json.loads((run_dir / "trace.json").read_text(encoding="utf-8"))
+    second_by_skill = {step["skill"]: step for step in second_trace["steps"]}
+    assert len(second_trace["steps"]) == 2
+    assert second_by_skill["pca"]["status"] == "ok"
+    assert second_by_skill["fel"]["status"] == "ok"
+    assert second_by_skill["fel"]["status"] != "blocked"
 
 
 def test_resume_missing_directory_does_not_create_a_run_dir(tmp_path: Path) -> None:

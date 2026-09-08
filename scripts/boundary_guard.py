@@ -6,7 +6,7 @@ module, hardcoding absolute paths, or depending on a web framework).
 Run directly against a set of paths (files or directories), invoked with
 the current working directory set to the repository root:
 
-    python scripts/boundary_guard.py src tests pyproject.toml
+    python scripts/boundary_guard.py src tests scripts pyproject.toml
 
 Exits 0 with no output when clean, exits 1 and prints one
 `path:line: [rule] message` line per violation otherwise.
@@ -80,11 +80,32 @@ def _is_excluded(path: Path) -> bool:
     return bool(rel.parts) and rel.parts[0] in ROOT_EXCLUDED_DIR_NAMES
 
 
+def _is_guard_self_test_fixture(path: Path) -> bool:
+    """True for files under scripts/tests/fixtures relative to the repo cwd.
+
+    Those trees exist to *contain* violations. Walking ``scripts/`` as a
+    directory must skip them; passing a fixture directory itself as an
+    explicit argument (the self-tests) must still scan it.
+    """
+    try:
+        rel = path.resolve().relative_to(Path.cwd().resolve())
+    except ValueError:
+        return False
+    return rel.parts[:3] == ("scripts", "tests", "fixtures")
+
+
 def _iter_python_files(paths: list[Path]) -> list[Path]:
     files: list[Path] = []
     for path in paths:
         if path.is_dir():
-            files.extend(p for p in sorted(path.rglob("*.py")) if not _is_excluded(p))
+            if _is_guard_self_test_fixture(path):
+                files.extend(p for p in sorted(path.rglob("*.py")) if not _is_excluded(p))
+            else:
+                files.extend(
+                    p
+                    for p in sorted(path.rglob("*.py"))
+                    if not _is_excluded(p) and not _is_guard_self_test_fixture(p)
+                )
         elif path.suffix == ".py" and not _is_excluded(path):
             files.append(path)
     return files
@@ -94,7 +115,14 @@ def _iter_toml_files(paths: list[Path]) -> list[Path]:
     files: list[Path] = []
     for path in paths:
         if path.is_dir():
-            files.extend(p for p in sorted(path.rglob("*.toml")) if not _is_excluded(p))
+            if _is_guard_self_test_fixture(path):
+                files.extend(p for p in sorted(path.rglob("*.toml")) if not _is_excluded(p))
+            else:
+                files.extend(
+                    p
+                    for p in sorted(path.rglob("*.toml"))
+                    if not _is_excluded(p) and not _is_guard_self_test_fixture(p)
+                )
         elif path.suffix == ".toml" and not _is_excluded(path):
             files.append(path)
     return files

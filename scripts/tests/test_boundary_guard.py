@@ -214,11 +214,16 @@ def test_flags_core_importing_cli() -> None:
 
 
 def test_passes_on_the_real_repository_source_and_tests() -> None:
-    """The guard must be clean against the actual, non-fixture src/ and
-    tests/ trees, whatever their current contents (ticket 01 skeleton today,
-    real application code once ticket 03 lands).
+    """The guard must be clean against the actual, non-fixture src/, tests/,
+    and scripts/ trees (intentional violating fixtures under
+    scripts/tests/fixtures are skipped when walking scripts/).
     """
-    result = run_guard(REPO_ROOT / "src", REPO_ROOT / "tests")
+    result = run_guard(
+        REPO_ROOT / "src",
+        REPO_ROOT / "tests",
+        REPO_ROOT / "scripts",
+        REPO_ROOT / "pyproject.toml",
+    )
 
     assert result.returncode == 0, result.stdout
 

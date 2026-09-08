@@ -14,8 +14,6 @@ from gmx_agent.core.fingerprint import compute_step_fingerprint
 from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.gyrate import GyrateParams, GyrateSkill
 
-pytest.importorskip("MDAnalysisTests")
-
 
 @pytest.fixture
 def ctx(tmp_path: Path) -> SkillContext:

@@ -98,6 +98,7 @@ def _trace_step_from_result(result: SkillResult, fingerprint: str) -> TraceStep:
         artifacts=result.artifacts,
         fingerprint=fingerprint,
         metrics=metrics_to_json(result.metrics),
+        worker_pid=None,
     )
 
 
@@ -117,6 +118,7 @@ def trace_step_from_execution(
             warnings=[],
             artifacts=[],
             fingerprint="",
+            worker_pid=execution.worker_pid,
         )
     if execution.error is not None:
         return TraceStep(
@@ -129,12 +131,26 @@ def trace_step_from_execution(
             artifacts=[],
             error={"type": type(execution.error).__name__, "message": execution.error.message},
             fingerprint=execution.fingerprint,
+            worker_pid=execution.worker_pid,
         )
     if execution.result is None:
         raise InternalError(
             f"StepExecution for '{execution.skill}' has neither blocked, error, nor result set"
         )
-    return _trace_step_from_result(execution.result, execution.fingerprint)
+    step = _trace_step_from_result(execution.result, execution.fingerprint)
+    return TraceStep(
+        skill=step.skill,
+        status=step.status,
+        backend=step.backend,
+        duration_s=step.duration_s,
+        cache_hit=step.cache_hit,
+        warnings=step.warnings,
+        artifacts=step.artifacts,
+        error=step.error,
+        fingerprint=step.fingerprint,
+        metrics=step.metrics,
+        worker_pid=execution.worker_pid,
+    )
 
 
 def _interrupted_trace_step(skill_name: str, *, backend_name: str) -> TraceStep:

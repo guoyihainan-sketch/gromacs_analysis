@@ -12,8 +12,6 @@ import pytest
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.core.errors import UserInputError
 
-pytest.importorskip("MDAnalysisTests")
-
 
 def test_bad_selection_syntax_is_reported_as_actionable_user_input_error() -> None:
     from MDAnalysis.tests.datafiles import DCD, PSF

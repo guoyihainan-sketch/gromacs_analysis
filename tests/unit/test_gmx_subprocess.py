@@ -23,7 +23,9 @@ def test_truncate_captured_output_preserves_head_and_tail() -> None:
     assert "truncated" in truncated
 
 
-def test_run_gmx_command_timeout_raises_backend_error(monkeypatch, tmp_path: Path) -> None:
+def test_run_gmx_command_timeout_raises_backend_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     fake_gmx = tmp_path / "gmx"
     fake_gmx.write_text("#!/bin/sh\nsleep 10\n")
     fake_gmx.chmod(0o755)
@@ -36,7 +38,9 @@ def test_run_gmx_command_timeout_raises_backend_error(monkeypatch, tmp_path: Pat
         run_gmx_command(["--version"], timeout_s=1)
 
 
-def test_run_gmx_command_replaces_invalid_utf8(monkeypatch, tmp_path: Path) -> None:
+def test_run_gmx_command_replaces_invalid_utf8(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     fake_gmx = tmp_path / "gmx"
     fake_gmx.write_text(
         "#!/usr/bin/env python3\nimport sys\nsys.stderr.buffer.write(b'\\xff\\xfe\\xfd')\n"
@@ -52,7 +56,9 @@ def test_run_gmx_command_replaces_invalid_utf8(monkeypatch, tmp_path: Path) -> N
     assert "\ufffd" in result.stderr
 
 
-def test_run_gmx_command_truncates_large_stderr(monkeypatch, tmp_path: Path) -> None:
+def test_run_gmx_command_truncates_large_stderr(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     fake_gmx = tmp_path / "gmx"
     fake_gmx.write_text(
         "#!/bin/sh\n"
@@ -78,19 +84,21 @@ def test_run_gmx_command_truncates_large_stderr(monkeypatch, tmp_path: Path) -> 
     assert len(result.stderr.encode("utf-8")) < DEFAULT_GMX_CAPTURE_MAX_BYTES
 
 
-def test_run_gmx_command_missing_executable_raises_backend_error(monkeypatch) -> None:
+def test_run_gmx_command_missing_executable_raises_backend_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr("gmx_agent.backends.gmx_subprocess.gmx_executable", lambda: None)
     with pytest.raises(BackendError, match="not installed"):
         run_gmx_command(["rms"])
 
 
-def test_run_gmx_command_oserror_raises_backend_error(monkeypatch) -> None:
+def test_run_gmx_command_oserror_raises_backend_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "gmx_agent.backends.gmx_subprocess.gmx_executable",
         lambda: "gmx",
     )
 
-    def _boom(*args, **kwargs):
+    def _boom(*args: object, **kwargs: object) -> None:
         raise OSError("exec failed")
 
     monkeypatch.setattr("gmx_agent.backends.gmx_subprocess.subprocess.run", _boom)

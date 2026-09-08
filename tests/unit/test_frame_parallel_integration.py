@@ -16,8 +16,6 @@ from gmx_agent.skills.pca import PcaParams, PcaSkill
 from gmx_agent.skills.rmsd import RmsdParams, RmsdSkill
 from gmx_agent.skills.rmsf import RmsfParams, RmsfSkill
 
-pytest.importorskip("MDAnalysisTests")
-
 
 @pytest.fixture
 def serial_ctx(tmp_path: Path) -> SkillContext:

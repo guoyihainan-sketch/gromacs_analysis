@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from gmx_agent.cli.main import app
-
-pytest.importorskip("MDAnalysisTests")
 
 runner = CliRunner()
 
@@ -27,50 +24,17 @@ def _single_run_directory(run_root: Path) -> Path:
     return children[0]
 
 
-def test_run_rmsd_rmsf_demo_parallel_faster_than_serial() -> None:
-    """Regression test for ticket 32 item 3: this must compare two *real*
-    measurements, not a real measurement against a hardcoded constant.
-    The pre-fix version of this test only timed the combined run and
-    compared it to a literal `3.0`, without ever measuring how long the two
-    skills take run one after another -- so it could not actually tell
-    "ran in parallel" apart from "ran serially but happened to finish under
-    3 seconds".
-
-    Ticket 02: the process pool now uses an explicit `forkserver` context
-    (see `core/orchestrator.py`) instead of the platform-default `fork`.
-    `forkserver`'s one-time cost of spawning its persistent template
-    process (a fresh interpreter, not a copy-on-write fork of an
-    already-warm parent) is much higher than `fork`'s -- and single-skill
-    layers never go through the process pool at all (`cli/run.py`'s
-    `run_skill_in_process` in-process path), so that one-time cost would
-    otherwise land entirely on this test's first pool-using call. A
-    real long-lived process pays it once and amortizes it forever; an
-    untimed warm-up run reproduces that steady state instead of measuring
-    process-bootstrap noise.
-    """
-    warmup = runner.invoke(app, ["run", "rmsd", "rmsf", "--demo"])
-    assert warmup.exit_code == 0
-
-    serial_start = time.monotonic()
-    serial_rmsd = runner.invoke(app, ["run", "rmsd", "--demo"])
-    serial_rmsf = runner.invoke(app, ["run", "rmsf", "--demo"])
-    serial_elapsed = time.monotonic() - serial_start
-    assert serial_rmsd.exit_code == 0
-    assert serial_rmsf.exit_code == 0
-
-    parallel_start = time.monotonic()
+def test_run_rmsd_rmsf_demo_uses_two_worker_pids(tmp_path: Path) -> None:
     result = runner.invoke(app, ["run", "rmsd", "rmsf", "--demo"])
-    parallel_elapsed = time.monotonic() - parallel_start
-
     assert result.exit_code == 0
     assert "rmsd_mean" in result.stdout
     assert "rmsf_mean" in result.stdout
-    # A generous margin (not e.g. "< serial_elapsed / 2"): the two skills'
-    # own compute time is small relative to fixed process-pool startup cost,
-    # so the *ratio* of parallel to serial time is not itself stable across
-    # CI hardware -- but running two independent skills in parallel must
-    # still not take longer than running them one after another.
-    assert parallel_elapsed < serial_elapsed
+
+    run_dir = _single_run_directory(tmp_path / "runs")
+    trace = json.loads((run_dir / "trace.json").read_text(encoding="utf-8"))
+    pids = {step.get("worker_pid") for step in trace["steps"] if step["skill"] in {"rmsd", "rmsf"}}
+    assert None not in pids
+    assert len(pids) == 2
 
 
 def test_run_multi_writes_execution_plan_with_layers(tmp_path: Path) -> None:

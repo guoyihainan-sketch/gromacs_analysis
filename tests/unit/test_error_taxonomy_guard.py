@@ -36,8 +36,6 @@ from gmx_agent.skills.pca.skill import PcaParams, PcaSkill
 from gmx_agent.skills.registry import get_skill
 from gmx_agent.skills.rmsd.skill import RmsdParams, RmsdSkill
 
-pytest.importorskip("MDAnalysisTests")
-
 
 @pytest.fixture(autouse=True)
 def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -6,7 +6,6 @@ import dataclasses
 import inspect
 from pathlib import Path
 
-import pytest
 from pydantic import BaseModel
 
 import gmx_agent.skills  # noqa: F401 -- register built-in skills
@@ -16,8 +15,6 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.skill import MetricKind, Skill, SkillContext
 from gmx_agent.skills.registry import all_skills
-
-pytest.importorskip("MDAnalysisTests")
 
 NM_MAGNITUDE_UPPER_BOUND = 5.0
 
@@ -76,9 +73,12 @@ def _assert_backend_result_lengths_are_nm(result: object) -> None:
         if not field.name.endswith("_nm"):
             continue
         values = getattr(result, field.name)
-        if not isinstance(values, list) or not values:
-            continue
-        peak = max(abs(value) for value in values)
+        if isinstance(values, (int, float)):
+            peak = abs(float(values))
+        elif isinstance(values, list) and values:
+            peak = max(abs(value) for value in values)
+        else:
+            raise AssertionError(f"{field.name} is not a numeric *_nm value: {values!r}")
         assert peak < NM_MAGNITUDE_UPPER_BOUND, (
             f"{field.name} peak {peak} looks like angstroms, not nm"
         )

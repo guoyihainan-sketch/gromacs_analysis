@@ -12,8 +12,6 @@ from gmx_agent.backends.gyrate_analysis import _GYRATE_RESULTS_AGGREGATOR, Gyrat
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.core.errors import UserInputError
 
-pytest.importorskip("MDAnalysisTests")
-
 
 def test_gyrate_analysis_declares_multiprocessing_backend_support() -> None:
     assert GyrateAnalysis._analysis_algorithm_is_parallelizable is True

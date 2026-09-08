@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -27,7 +29,7 @@ def _fake_ctx(tmp_path: Any, *, trace_id: str = "json-interrupt") -> SimpleNames
 
 
 @pytest.fixture
-def clean_registry():
+def clean_registry() -> Iterator[None]:
     original = dict(registry._REGISTRY)
     yield
     registry._REGISTRY.clear()
@@ -35,7 +37,7 @@ def clean_registry():
 
 
 def test_interrupt_output_json_exits_130_with_interrupted_status(
-    tmp_path, clean_registry, capsys
+    tmp_path: Path, clean_registry: object, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class InterruptNow(Skill[_EmptyParams]):
         name = "interrupt_now"

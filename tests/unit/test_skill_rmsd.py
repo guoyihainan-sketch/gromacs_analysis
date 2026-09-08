@@ -29,8 +29,6 @@ from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.rmsd import RmsdParams, RmsdSkill
 
-pytest.importorskip("MDAnalysisTests")
-
 
 @pytest.fixture
 def ctx(tmp_path: Path) -> SkillContext:

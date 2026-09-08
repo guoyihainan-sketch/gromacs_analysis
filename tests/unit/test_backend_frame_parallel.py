@@ -9,8 +9,6 @@ import pytest
 
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 
-pytest.importorskip("MDAnalysisTests")
-
 
 @pytest.fixture
 def demo_paths() -> tuple[Path, Path]:

@@ -12,6 +12,7 @@ from gmx_agent.backends.gmx_selection import (
     rmsd_group_names,
     rmsf_group_name,
 )
+from gmx_agent.backends.gmx_subprocess import GmxCommandResult
 
 
 def test_rmsd_group_names_protein_and_name_ca_maps_to_preset_groups() -> None:
@@ -40,8 +41,8 @@ def test_approximate_selection_warning_absent_for_simple_protein() -> None:
 
 
 def test_gmx_backend_logs_selection_warning(
-    monkeypatch,
-    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     from gmx_agent.backends.gmx_backend import GmxBackend
@@ -54,7 +55,14 @@ def test_gmx_backend_logs_selection_warning(
     traj = tmp_path / "traj.xtc"
     traj.write_text("stub")
 
-    def fake_run(args, *, stdin, timeout_s=None, capture_max_bytes=None, cwd=None):
+    def fake_run(
+        args: list[str],
+        *,
+        stdin: str,
+        timeout_s: float | None = None,
+        capture_max_bytes: int | None = None,
+        cwd: Path | None = None,
+    ) -> GmxCommandResult:
         out_xvg = Path(args[args.index("-o") + 1])
         out_xvg.write_text("0.0 0.1\n")
         return GmxCommandResult(returncode=0, stdout="", stderr="")

@@ -279,7 +279,7 @@ Optional: third-party pip packages register via the `gmx_agent.skills` entry poi
 
 **Markers:** `@pytest.mark.requires_data` needs files under `tests/data/` and is **deselected by default** in `pyproject.toml` `addopts`.
 
-**Coverage:** `pytest` enforces `--cov=gmx_agent` with **`fail_under = 80`** (`[tool.coverage.report]`).
+**Coverage:** `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.run] branch = true`). The gate is `fail_under = 91` (measured 92.61% minus one point).
 
 ---
 
@@ -291,8 +291,8 @@ Run **in order** from the repo root before opening a PR:
 uv sync --all-extras
 uv run ruff format --check .
 uv run ruff check .
-uv run mypy
-uv run python scripts/boundary_guard.py src tests pyproject.toml
+uv run mypy src tests scripts
+uv run python scripts/boundary_guard.py src tests scripts pyproject.toml
 uv run pytest scripts/tests -q --no-cov
 uv run pytest
 ```

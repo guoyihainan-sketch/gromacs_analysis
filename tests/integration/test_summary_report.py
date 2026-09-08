@@ -15,8 +15,6 @@ from typer.testing import CliRunner
 
 from gmx_agent.cli.main import app
 
-pytest.importorskip("MDAnalysisTests")
-
 runner = CliRunner()
 
 

@@ -12,8 +12,6 @@ from typer.testing import CliRunner
 from gmx_agent.cli.main import app
 from gmx_agent.skills.pca import PcaSkill
 
-pytest.importorskip("MDAnalysisTests")
-
 runner = CliRunner()
 
 

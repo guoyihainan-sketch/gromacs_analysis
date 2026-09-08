@@ -16,8 +16,6 @@ from gmx_agent.core.fingerprint import fingerprint_for_skill_step
 from gmx_agent.skills.pca.skill import PcaSkill
 from gmx_agent.skills.rmsd.skill import RmsdSkill
 
-pytest.importorskip("MDAnalysisTests")
-
 runner = CliRunner()
 
 

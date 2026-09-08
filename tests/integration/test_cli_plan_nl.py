@@ -54,7 +54,6 @@ def test_plan_nl_without_llm_service_exits_with_hint(monkeypatch: pytest.MonkeyP
 def test_plan_from_file_still_works_without_llm(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    pytest.importorskip("MDAnalysisTests")
     monkeypatch.setattr(
         "gmx_agent.llm.availability.probe_ollama_available",
         lambda _settings: False,
@@ -97,7 +96,6 @@ def test_plan_nl_and_from_file_mutually_exclusive(tmp_path: Path) -> None:
 
 
 def test_plan_nl_dry_run_prints_retry_trace(monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("MDAnalysisTests")
     monkeypatch.setattr("gmx_agent.cli.plan.is_llm_available", lambda _settings: True)
     calls: list[str] = []
 
@@ -160,7 +158,6 @@ def test_plan_nl_degraded_writes_run_directory_with_plan_json(
 def test_plan_nl_execute_writes_generation_metadata_to_plan_json(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    pytest.importorskip("MDAnalysisTests")
     monkeypatch.setattr("gmx_agent.cli.plan.is_llm_available", lambda _settings: True)
     monkeypatch.setattr(
         "gmx_agent.cli.plan.generate",

@@ -376,6 +376,17 @@ def solvated_system(tmp_path: Path) -> Callable[..., tuple[Path, Path]]:
     return build
 
 
+def pytest_sessionstart(session: pytest.Session) -> None:
+    try:
+        import MDAnalysisTests  # noqa: F401
+    except ImportError:
+        pytest.exit(
+            "MDAnalysisTests is a required test dependency "
+            "(pyproject [dependency-groups] test). Run `uv sync --all-extras`.",
+            returncode=2,
+        )
+
+
 @pytest.fixture
 def rigid_rotation_system(tmp_path: Path) -> Callable[..., tuple[Path, Path]]:
     """Factory for a trajectory that rotates as a rigid body and nothing else.

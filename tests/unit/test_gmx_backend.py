@@ -14,7 +14,7 @@ _FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "gmx"
 
 
 def test_compute_rmsd_builds_argv_without_ntomp_and_with_group_stdin(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """`gmx rms` is a legacy analysis tool; `-ntomp` is an mdrun option and a
     real GROMACS build rejects it with "Unknown command-line option". The
@@ -31,7 +31,14 @@ def test_compute_rmsd_builds_argv_without_ntomp_and_with_group_stdin(
 
     captured: dict[str, object] = {}
 
-    def fake_run(args, *, stdin, timeout_s=None, capture_max_bytes=None, cwd=None):
+    def fake_run(
+        args: list[str],
+        *,
+        stdin: str,
+        timeout_s: float | None = None,
+        capture_max_bytes: int | None = None,
+        cwd: Path | None = None,
+    ) -> GmxCommandResult:
         captured["args"] = args
         captured["stdin"] = stdin
         out_xvg = Path(args[args.index("-o") + 1])
@@ -60,7 +67,9 @@ def test_compute_rmsd_builds_argv_without_ntomp_and_with_group_stdin(
     assert result.rmsd_nm == [0.1, 0.2]
 
 
-def test_compute_rmsd_unknown_group_raises_user_input_error(monkeypatch, tmp_path: Path) -> None:
+def test_compute_rmsd_unknown_group_raises_user_input_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     top = tmp_path / "system.tpr"
     top.write_text("stub")
     ndx = tmp_path / "system.ndx"
@@ -77,7 +86,9 @@ def test_compute_rmsd_unknown_group_raises_user_input_error(monkeypatch, tmp_pat
         )
 
 
-def test_compute_rmsf_requests_least_squares_fit(monkeypatch, tmp_path: Path) -> None:
+def test_compute_rmsf_requests_least_squares_fit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Without -fit, `gmx rmsf` reports rigid-body motion as flexibility --
     a different quantity from the MDAnalysis backend's superposed RMSF.
     """
@@ -90,7 +101,14 @@ def test_compute_rmsf_requests_least_squares_fit(monkeypatch, tmp_path: Path) ->
 
     captured: dict[str, object] = {}
 
-    def fake_run(args, *, stdin, timeout_s=None, capture_max_bytes=None, cwd=None):
+    def fake_run(
+        args: list[str],
+        *,
+        stdin: str,
+        timeout_s: float | None = None,
+        capture_max_bytes: int | None = None,
+        cwd: Path | None = None,
+    ) -> GmxCommandResult:
         captured["args"] = args
         Path(args[args.index("-o") + 1]).write_text("1 0.11\n")
         return GmxCommandResult(returncode=0, stdout="", stderr="")
@@ -102,7 +120,9 @@ def test_compute_rmsf_requests_least_squares_fit(monkeypatch, tmp_path: Path) ->
     assert "-fit" in captured["args"]
 
 
-def test_compute_rmsf_parses_residue_column(monkeypatch, tmp_path: Path) -> None:
+def test_compute_rmsf_parses_residue_column(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     top = tmp_path / "system.tpr"
     top.write_text("stub")
     ndx = tmp_path / "system.ndx"
@@ -110,7 +130,14 @@ def test_compute_rmsf_parses_residue_column(monkeypatch, tmp_path: Path) -> None
     traj = tmp_path / "traj.xtc"
     traj.write_text("stub")
 
-    def fake_run(args, *, stdin, timeout_s=None, capture_max_bytes=None, cwd=None):
+    def fake_run(
+        args: list[str],
+        *,
+        stdin: str,
+        timeout_s: float | None = None,
+        capture_max_bytes: int | None = None,
+        cwd: Path | None = None,
+    ) -> GmxCommandResult:
         out_xvg = Path(args[args.index("-o") + 1])
         out_xvg.write_text("1 0.11\n2 0.22\n")
         return GmxCommandResult(returncode=0, stdout="", stderr="")

@@ -82,7 +82,6 @@ def _settings(tmp_path: Path) -> Settings:
 
 
 def test_execute_turn_creates_run_directory_on_first_call(_settings: Settings) -> None:
-    pytest.importorskip("MDAnalysisTests")
     session = ChatSession()
     plan = UserPlan.model_validate(json.loads(_plan_json(skill="rmsd")))
 
@@ -97,7 +96,6 @@ def test_execute_turn_creates_run_directory_on_first_call(_settings: Settings) -
 
 
 def test_execute_turn_reuses_same_run_directory_across_turns(_settings: Settings) -> None:
-    pytest.importorskip("MDAnalysisTests")
     session = ChatSession()
     first_plan = UserPlan.model_validate(json.loads(_plan_json(skill="rmsd")))
     execute_turn(session, first_plan, settings=_settings, trace_id="abc123456789")
@@ -111,7 +109,6 @@ def test_execute_turn_reuses_same_run_directory_across_turns(_settings: Settings
 
 
 def test_execute_turn_accumulates_trace_steps_instead_of_overwriting(_settings: Settings) -> None:
-    pytest.importorskip("MDAnalysisTests")
     session = ChatSession()
     execute_turn(
         session,

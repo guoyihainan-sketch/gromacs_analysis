@@ -18,8 +18,6 @@ from typer.testing import CliRunner
 from gmx_agent.cli.main import app
 from gmx_agent.core.errors import LLMError
 
-pytest.importorskip("MDAnalysisTests")
-
 runner = CliRunner()
 
 

@@ -7,7 +7,7 @@ import os
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 from pydantic import BaseModel
@@ -18,7 +18,9 @@ from gmx_agent.core.dag import ExecutionPlan, PlanStep
 from gmx_agent.core.errors import BackendError, RetryPolicy
 from gmx_agent.core.logging_setup import get_trace_id, set_trace_id
 from gmx_agent.core.orchestrator import (
+    LayerInterrupted,
     StepExecution,
+    _default_mp_context,
     _run_skill_worker,
     _WorkerPayload,
     default_worker_count,
@@ -61,6 +63,12 @@ def sleep_skill(monkeypatch: pytest.MonkeyPatch) -> type[Skill[Any]]:
 
 class _EmptyParams(BaseModel):
     pass
+
+
+class _OrderParams(BaseModel):
+    role: str
+    sentinel: Path
+    done_dir: Path
 
 
 @pytest.fixture
@@ -273,10 +281,11 @@ def test_execute_execution_plan_carries_upstream_artifacts_across_layers(
     assert consumer_outcome.result.status == SkillStatus.OK
 
 
-def test_default_worker_count_uses_cpu_and_step_count() -> None:
-    cpu = __import__("os").cpu_count() or 1
+def test_default_worker_count_uses_cpu_and_step_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
     assert default_worker_count(step_count=1, workers_override=None) == 1
-    assert default_worker_count(step_count=99, workers_override=None) == cpu
+    assert default_worker_count(step_count=4, workers_override=None) == 4
+    assert default_worker_count(step_count=99, workers_override=None) == 8
     assert default_worker_count(step_count=99, workers_override=3) == 3
 
 
@@ -327,20 +336,53 @@ def slow_and_fast_stubs(
     return "slow_stub", "fast_stub"
 
 
+@pytest.fixture
+def sentinel_order_skills(monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    from gmx_agent.skills import registry
+
+    original = dict(registry._REGISTRY)
+
+    class OrderSkill(Skill[_OrderParams]):
+        name = "order_stub"
+        description = "sentinel-ordered stub"
+        produces = ()
+        Params = _OrderParams
+
+        def run(self, ctx: SkillContext, params: _OrderParams) -> SkillResult:
+            if params.role == "slow":
+                deadline = time.monotonic() + 5.0
+                while not params.sentinel.is_file():
+                    if time.monotonic() > deadline:
+                        raise AssertionError("slow step never saw fast sentinel; pool was serial")
+                    time.sleep(0.01)
+                (params.done_dir / "slow").write_text("1")
+            else:
+                (params.done_dir / "fast").write_text("1")
+                params.sentinel.write_text("go")
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+            )
+
+    registry._REGISTRY["slow_stub"] = OrderSkill
+    registry._REGISTRY["fast_stub"] = OrderSkill
+    yield "slow_stub", "fast_stub"
+    registry._REGISTRY.clear()
+    registry._REGISTRY.update(original)
+
+
 def test_execute_plan_layer_preserves_layer_order_regardless_of_completion_order(
-    tmp_path: Path, slow_and_fast_stubs: tuple[str, str]
+    tmp_path: Path, sentinel_order_skills: tuple[str, str]
 ) -> None:
-    """`execute_plan_layer` must return results in the same order as `layer`,
-    not completion order -- downstream `cli/run.py::_execute_plan` and
-    `execute_execution_plan` consume outcomes positionally against `layer`.
-    Submitting the slow step first and the fast step second, with the fast
-    step finishing first, is what would expose a `submit` + `as_completed`
-    collection silently reordering results.
-    """
-    slow_name, fast_name = slow_and_fast_stubs
+    slow_name, fast_name = sentinel_order_skills
+    sentinel = tmp_path / "fast-done"
+    done_dir = tmp_path / "done"
+    done_dir.mkdir()
     params = {
-        slow_name: _SleepParams(seconds=0.2),
-        fast_name: _SleepParams(seconds=0.0),
+        slow_name: _OrderParams(role="slow", sentinel=sentinel, done_dir=done_dir),
+        fast_name: _OrderParams(role="fast", sentinel=sentinel, done_dir=done_dir),
     }
     outcomes = execute_plan_layer(
         [slow_name, fast_name],
@@ -351,9 +393,14 @@ def test_execute_plan_layer_preserves_layer_order_regardless_of_completion_order
         settings=Settings(),
         strict_hash=False,
         max_workers=2,
-        executor_factory=lambda workers: ProcessPoolExecutor(max_workers=workers),
+        executor_factory=lambda workers: ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("fork")
+        ),
     )
 
+    assert (done_dir / "fast").is_file()
+    assert (done_dir / "slow").is_file()
+    assert (done_dir / "fast").stat().st_mtime_ns <= (done_dir / "slow").stat().st_mtime_ns
     assert [o.skill for o in outcomes] == [slow_name, fast_name]
     assert all(o.error is None for o in outcomes)
 
@@ -579,3 +626,289 @@ def test_run_skill_worker_propagates_trace_id(
     outcome = _run_skill_worker(payload)
     assert outcome.worker_trace_id == "trace-abc-999"
     assert get_trace_id() == "trace-abc-999"
+    assert outcome.worker_pid == os.getpid()
+
+
+def test_default_mp_context_is_forkserver() -> None:
+    assert _default_mp_context().get_start_method() == "forkserver"
+
+
+def test_execute_plan_layer_runs_under_forkserver(tmp_path: Path) -> None:
+    from gmx_agent.skills.rmsd import RmsdParams
+    from gmx_agent.skills.rmsf import RmsfParams
+
+    outcomes = execute_plan_layer(
+        ["rmsd", "rmsf"],
+        params_by_skill={
+            "rmsd": RmsdParams(demo=True),
+            "rmsf": RmsfParams(demo=True),
+        },
+        trace_id="forkserver-trace",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=2,
+    )
+    by_skill = {outcome.skill: outcome for outcome in outcomes}
+    assert by_skill["rmsd"].error is None, by_skill["rmsd"].error
+    assert by_skill["rmsf"].error is None, by_skill["rmsf"].error
+    assert by_skill["rmsd"].result is not None
+    assert by_skill["rmsf"].result is not None
+    assert by_skill["rmsd"].result.status == SkillStatus.OK
+    assert by_skill["rmsf"].result.status == SkillStatus.OK
+    pids = {by_skill["rmsd"].worker_pid, by_skill["rmsf"].worker_pid}
+    assert None not in pids
+    assert len(pids) == 2
+
+
+class _HoldParams(BaseModel):
+    role: str
+    slow_started: Path
+    hold: Path
+
+
+class _RaiseKeyboardInterruptOnResult:
+    """Parent-side wait is Ctrl-C'd while the real worker is still running."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def result(self, timeout: float | None = None) -> Any:
+        if self._inner.done():
+            raise AssertionError("in-flight worker finished before parent Ctrl-C")
+        raise KeyboardInterrupt
+
+    def done(self) -> bool:
+        return bool(self._inner.done())
+
+
+class _ParentCtrlCExecutor:
+    """Real pool; the second submitted future's parent wait raises KeyboardInterrupt."""
+
+    def __init__(self, inner: ProcessPoolExecutor, hold: Path) -> None:
+        self._inner = inner
+        self._hold = hold
+        self._submits = 0
+
+    def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+        future = self._inner.submit(fn, *args, **kwargs)
+        self._submits += 1
+        if self._submits == 2:
+            return _RaiseKeyboardInterruptOnResult(future)
+        return future
+
+    def __enter__(self) -> Self:
+        self._inner.__enter__()
+        return self
+
+    def __exit__(self, *args: Any) -> bool | None:
+        self._hold.unlink(missing_ok=True)
+        result = self._inner.__exit__(*args)
+        return None if result is None else bool(result)
+
+
+@pytest.fixture
+def parent_ctrl_c_skills(monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    from gmx_agent.skills import registry
+
+    original = dict(registry._REGISTRY)
+
+    class HoldSkill(Skill[_HoldParams]):
+        name = "hold_stub"
+        description = "fast completes after slow starts; slow waits on a hold file"
+        produces = ()
+        Params = _HoldParams
+
+        def run(self, ctx: SkillContext, params: _HoldParams) -> SkillResult:
+            if params.role == "slow":
+                params.slow_started.write_text("1")
+                deadline = time.monotonic() + 10.0
+                while params.hold.is_file():
+                    if time.monotonic() > deadline:
+                        raise AssertionError("slow step was never released")
+                    time.sleep(0.01)
+            else:
+                deadline = time.monotonic() + 5.0
+                while not params.slow_started.is_file():
+                    if time.monotonic() > deadline:
+                        raise AssertionError("slow sibling never started; pool was serial")
+                    time.sleep(0.01)
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+            )
+
+    registry._REGISTRY["fast_hold_stub"] = HoldSkill
+    registry._REGISTRY["slow_hold_stub"] = HoldSkill
+    yield "fast_hold_stub", "slow_hold_stub"
+    registry._REGISTRY.clear()
+    registry._REGISTRY.update(original)
+
+
+@pytest.fixture
+def interrupt_and_ok_skills(monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    from gmx_agent.skills import registry
+
+    original = dict(registry._REGISTRY)
+
+    class InterruptSkill(Skill[_EmptyParams]):
+        name = "interrupt_stub"
+        description = "raises KeyboardInterrupt"
+        produces = ()
+        Params = _EmptyParams
+
+        def run(self, ctx: SkillContext, params: _EmptyParams) -> SkillResult:
+            raise KeyboardInterrupt
+
+    class OkSkill(Skill[_EmptyParams]):
+        name = "ok_stub"
+        description = "completes"
+        produces = ()
+        Params = _EmptyParams
+
+        def run(self, ctx: SkillContext, params: _EmptyParams) -> SkillResult:
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+            )
+
+    registry._REGISTRY["interrupt_stub"] = InterruptSkill
+    registry._REGISTRY["ok_stub"] = OkSkill
+    yield "interrupt_stub", "ok_stub"
+    registry._REGISTRY.clear()
+    registry._REGISTRY.update(original)
+
+
+def test_process_pool_keyboard_interrupt_does_not_lose_sibling(
+    tmp_path: Path, interrupt_and_ok_skills: tuple[str, str]
+) -> None:
+    interrupt_name, ok_name = interrupt_and_ok_skills
+    outcomes = execute_plan_layer(
+        [interrupt_name, ok_name],
+        params_by_skill={
+            interrupt_name: _EmptyParams(),
+            ok_name: _EmptyParams(),
+        },
+        trace_id="pool-interrupt-trace",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=2,
+        executor_factory=lambda workers: ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("fork")
+        ),
+    )
+    by_skill = {outcome.skill: outcome for outcome in outcomes}
+    assert set(by_skill) == {interrupt_name, ok_name}
+    assert by_skill[ok_name].error is None
+    assert by_skill[ok_name].result is not None
+    assert by_skill[ok_name].result.status == SkillStatus.OK
+    interrupted = by_skill[interrupt_name]
+    assert interrupted.result is not None
+    assert interrupted.result.status == SkillStatus.INTERRUPTED
+
+
+def test_parent_keyboard_interrupt_drains_done_futures(
+    tmp_path: Path, parent_ctrl_c_skills: tuple[str, str]
+) -> None:
+    """Ctrl-C in the parent while collecting a pooled layer.
+
+    Worker-raised KeyboardInterrupt never hits execute_plan_layer's drain.
+    This raises KeyboardInterrupt on the parent's future.result() after the
+    fast sibling has finished and the slow sibling is still running.
+    """
+    fast_name, slow_name = parent_ctrl_c_skills
+    slow_started = tmp_path / "slow-started"
+    hold = tmp_path / "hold"
+    hold.write_text("1")
+    params = {
+        fast_name: _HoldParams(role="fast", slow_started=slow_started, hold=hold),
+        slow_name: _HoldParams(role="slow", slow_started=slow_started, hold=hold),
+    }
+
+    def _factory(workers: int) -> ProcessPoolExecutor:
+        return _ParentCtrlCExecutor(  # type: ignore[return-value]
+            ProcessPoolExecutor(
+                max_workers=workers, mp_context=multiprocessing.get_context("fork")
+            ),
+            hold,
+        )
+
+    with pytest.raises(LayerInterrupted) as exc_info:
+        execute_plan_layer(
+            [fast_name, slow_name],
+            params_by_skill=params,
+            trace_id="parent-ctrl-c-trace",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            max_workers=2,
+            executor_factory=_factory,
+        )
+
+    by_skill = {outcome.skill: outcome for outcome in exc_info.value.outcomes}
+    assert set(by_skill) == {fast_name, slow_name}
+    assert by_skill[fast_name].error is None
+    assert by_skill[fast_name].result is not None
+    assert by_skill[fast_name].result.status == SkillStatus.OK
+    interrupted = by_skill[slow_name]
+    assert interrupted.result is not None
+    assert interrupted.result.status == SkillStatus.INTERRUPTED
+
+
+def test_execute_execution_plan_absorbs_layer_before_ctrl_c(
+    tmp_path: Path,
+    sleep_skill: type[Skill[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    completed = StepExecution(
+        skill="sleep_stub",
+        result=SkillResult(
+            skill="sleep_stub",
+            status=SkillStatus.OK,
+            metrics={},
+            backend_used="mdanalysis",
+        ),
+        error=None,
+        duration_s=0.01,
+        fingerprint="fp",
+        input_files=(),
+        worker_pid=12345,
+    )
+
+    def _raise_interrupt(*_args: object, **_kwargs: object) -> list[StepExecution]:
+        raise LayerInterrupted([completed])
+
+    monkeypatch.setattr(
+        "gmx_agent.core.orchestrator.execute_plan_layer",
+        _raise_interrupt,
+    )
+    sink: list[StepExecution] = []
+    plan = ExecutionPlan(
+        targets=("sleep_stub",),
+        layers=(("sleep_stub",),),
+        steps=(PlanStep(skill="sleep_stub", requires=(), auto_added=False),),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        execute_execution_plan(
+            plan,
+            params_by_skill={"sleep_stub": _SleepParams(seconds=0.0)},
+            trace_id="layer-interrupt-trace",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            max_workers=2,
+            use_process_pool=True,
+            force_process_pool=True,
+            outcomes=sink,
+        )
+    assert len(sink) == 1
+    assert sink[0] is completed

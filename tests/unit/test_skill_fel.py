@@ -17,8 +17,6 @@ from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.fel.skill import FelParams, FelSkill, find_free_energy_basins
 from gmx_agent.skills.pca import PcaParams, PcaSkill
 
-pytest.importorskip("MDAnalysisTests")
-
 
 @pytest.fixture
 def ctx(tmp_path: Path) -> SkillContext:

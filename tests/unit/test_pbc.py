@@ -18,8 +18,6 @@ from gmx_agent.core.pbc import (
     format_pbc_warning,
 )
 
-pytest.importorskip("MDAnalysisTests")
-
 # Small enough to build in well under a second, large enough that an N x N x 3
 # float64 difference array (216 MB here) cannot hide under the limit below.
 PBC_MEMORY_PROBE_ATOMS = 3000

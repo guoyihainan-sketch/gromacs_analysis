@@ -14,10 +14,13 @@ Then run::
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
 
+from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+from gmx_agent.backends.xvg import parse_xvg_text
 from gmx_agent.config.settings import load_settings
 
 pytestmark = pytest.mark.requires_data
@@ -54,9 +57,21 @@ def test_real_system_directory_is_configured(real_system_dir: Path) -> None:
     assert (real_system_dir / "benchmarks").is_dir()
 
 
-def test_rmsd_dual_backend_placeholder(real_system_dir: Path) -> None:
-    """Implement numeric parity assertions once benchmark .xvg files exist."""
+@pytest.mark.xfail(strict=True, reason="ticket 17 numeric gmx↔MDA parity is not closed")
+def test_rmsd_dual_backend_numeric_parity(real_system_dir: Path) -> None:
+    """Kept (not deleted): README's verified-against-gmx tier points here.
+
+    Unconditional skip after the fixture passed was worse than an honest
+    xfail — with the env set the comparison now actually runs.
+    """
     reference = real_system_dir / "benchmarks" / "rmsd.xvg"
-    if not reference.is_file():
-        pytest.skip(f"missing GROMACS reference {reference}")
-    pytest.skip("ticket 17 numeric parity not implemented yet — scaffold only")
+    assert reference.is_file(), f"missing GROMACS reference {reference}"
+    meta = tomllib.loads((real_system_dir / "system.meta.toml").read_text(encoding="utf-8"))
+    topology = Path(str(meta["topology"]))
+    trajectory = Path(str(meta["trajectory"]))
+    gmx_series = parse_xvg_text(reference.read_text(encoding="utf-8"))
+    mda = MDAnalysisBackend().compute_rmsd(topology=topology, trajectory=trajectory)
+    assert len(mda.rmsd_nm) == len(gmx_series.primary_y)
+    paired = zip(mda.rmsd_nm, gmx_series.primary_y, strict=True)
+    peak = max(abs(left - right) for left, right in paired)
+    assert peak < 1e-3

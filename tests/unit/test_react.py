@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
@@ -45,7 +43,6 @@ def _done_action(summary: str = "analysis complete") -> str:
 
 
 def test_react_loop_stops_when_model_declares_done(tmp_path: Path) -> None:
-    pytest.importorskip("MDAnalysisTests")
     calls: list[str] = []
     responses = [_run_rmsd_action(), _done_action("rmsd looks stable")]
 
@@ -75,7 +72,6 @@ def test_react_loop_forced_stop_at_default_step_limit_returns_completed_results(
 ) -> None:
     """A double that never declares completion must be cut off at step 15,
     with the results produced up to that point still returned."""
-    pytest.importorskip("MDAnalysisTests")
     calls: list[str] = []
 
     def never_done(prompt: str) -> str:
@@ -189,7 +185,6 @@ def test_react_loop_records_invalid_params_and_continues(tmp_path: Path) -> None
 
 
 def test_react_loop_feeds_history_into_next_prompt(tmp_path: Path) -> None:
-    pytest.importorskip("MDAnalysisTests")
     responses = [_run_rmsd_action(), _done_action()]
     prompts: list[str] = []
 
@@ -276,7 +271,7 @@ def test_react_loop_stops_on_time_limit_with_warning(tmp_path: Path) -> None:
     assert result.stopped_reason == "time_limit"
     assert result.warning is not None
     assert "time" in result.warning.lower() or "duration" in result.warning.lower()
-    assert len(result.steps) < 100
+    assert len(result.steps) == 5
 
 
 def test_write_react_trace_persists_to_disk(tmp_path: Path) -> None:

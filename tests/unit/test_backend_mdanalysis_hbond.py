@@ -8,8 +8,6 @@ import pytest
 from gmx_agent.backends import mdanalysis_backend as backend_module
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 
-pytest.importorskip("MDAnalysisTests")
-
 
 def test_compute_hbonds_returns_positive_counts_and_ranked_pairs() -> None:
     from MDAnalysis.tests.datafiles import DCD, PSF

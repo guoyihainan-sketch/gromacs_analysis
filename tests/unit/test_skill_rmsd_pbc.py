@@ -16,8 +16,6 @@ from gmx_agent.core.orchestrator import run_skill_in_process
 from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.rmsd import RmsdParams, RmsdSkill
 
-pytest.importorskip("MDAnalysisTests")
-
 runner = CliRunner()
 
 

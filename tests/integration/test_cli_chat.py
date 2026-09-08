@@ -69,7 +69,6 @@ def _plan_json(*, skill: str, params: dict[str, object] | None = None) -> str:
 def test_chat_two_turns_reuse_run_directory_and_accumulate_artifacts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    pytest.importorskip("MDAnalysisTests")
     monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
     responses = iter([_plan_json(skill="rmsd"), _plan_json(skill="rmsf")])
     monkeypatch.setattr("gmx_agent.cli.chat.generate", lambda _prompt, **_kw: next(responses))
@@ -92,7 +91,6 @@ def test_chat_two_turns_reuse_run_directory_and_accumulate_artifacts(
 
 
 def test_chat_status_command_reports_completed_analyses(monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("MDAnalysisTests")
     monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
     monkeypatch.setattr(
         "gmx_agent.cli.chat.generate", lambda _prompt, **_kw: _plan_json(skill="rmsd")

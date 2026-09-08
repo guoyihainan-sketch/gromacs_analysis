@@ -11,8 +11,6 @@ import pytest
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.core.errors import UserInputError
 
-pytest.importorskip("MDAnalysisTests")
-
 # A rigid body's atoms do not fluctuate relative to the structure at all;
 # only single-precision storage and the superposition solver separate the
 # answer from exactly zero.

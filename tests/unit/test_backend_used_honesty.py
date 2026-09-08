@@ -1,50 +1,75 @@
-"""Guard test: `SkillResult.backend_used` honesty (ticket 32 item 2).
-
-`backend_used` always reports `ctx.backend.name` -- the backend the run was
-*configured* with -- regardless of whether a skill's `run()` actually calls
-any `Backend.compute_*` method. `pca` does not (ticket 14: it calls
-MDAnalysis's `PCA` class directly, with no `Backend.compute_pca` seam), so
-without a separate signal, a reader has no way to tell "this ran through a
-capability-negotiated backend" from "this backend name was just the run's
-configured default and this skill never asked it to compute anything".
-
-`Skill.calls_backend` is that signal, declared the same way ticket 16's
-`supports_frame_parallel` is: default `True`, explicit `False` override on
-the one skill for which it's actually false.
-"""
+"""Guard: `Skill.calls_backend` must match whether `run()` calls `compute_*`."""
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
+from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+from gmx_agent.config.settings import Settings
+from gmx_agent.core.artifact import ArtifactStore
+from gmx_agent.core.skill import Skill, SkillContext
 from gmx_agent.skills.registry import all_skills, get_skill
 
-# Single source of truth: which registered skills' `run()` actually calls a
-# `Backend.compute_*` method (as opposed to reporting `backend_used` on the
-# strength of the run's configured default backend alone).
-CALLS_BACKEND_MATRIX: dict[str, bool] = {
-    "rmsd": True,
-    "rmsf": True,
-    "hbond": True,
-    "gyrate": True,
-    "pca": False,
-    "fel": False,
-    "end2end": False,
-}
+
+def _wrap_compute_methods(backend: MDAnalysisBackend) -> list[str]:
+    recorded: list[str] = []
+    for name in dir(backend):
+        if not name.startswith("compute_"):
+            continue
+        original = getattr(backend, name)
+
+        def _proxy(
+            *args: object,
+            method_name: str = name,
+            impl: Any = original,
+            **kwargs: object,
+        ) -> Any:
+            recorded.append(method_name)
+            return impl(*args, **kwargs)
+
+        setattr(backend, name, _proxy)
+    return recorded
 
 
-def test_every_registered_skill_has_calls_backend_matrix_entry() -> None:
-    registered = set(all_skills())
-    documented = set(CALLS_BACKEND_MATRIX)
-    missing = registered - documented
-    assert not missing, (
-        f"registered skill(s) missing from CALLS_BACKEND_MATRIX: {', '.join(sorted(missing))}"
+def _skill_ctx(tmp_path: Path, backend: MDAnalysisBackend) -> SkillContext:
+    return SkillContext(
+        backend=backend,
+        settings=Settings(),
+        trace_id="backend-used-honesty",
+        run_dir=tmp_path,
+        artifacts=ArtifactStore(),
     )
 
 
-def test_skill_calls_backend_matches_matrix() -> None:
-    for name, expected in CALLS_BACKEND_MATRIX.items():
-        if name not in all_skills():
+def _run_demo_skill(
+    skill_cls: type[Skill[Any]],
+    ctx: SkillContext,
+) -> None:
+    params_model = skill_cls.Params
+    if "demo" in params_model.model_fields:
+        skill_cls().run(ctx, params_model(demo=True))
+        return
+    skill_cls().run(ctx, params_model())
+
+
+def test_calls_backend_matches_actual_compute_invocations(tmp_path: Path) -> None:
+    backend = MDAnalysisBackend()
+    recorded = _wrap_compute_methods(backend)
+    ctx = _skill_ctx(tmp_path, backend)
+
+    for name, skill_cls in sorted(all_skills().items()):
+        if skill_cls.requires:
             continue
-        skill_cls = get_skill(name)
-        assert skill_cls.calls_backend is expected, (
-            f"{name}: expected calls_backend={expected}, got {skill_cls.calls_backend}"
+        recorded.clear()
+        _run_demo_skill(skill_cls, ctx)
+        assert bool(recorded) is skill_cls.calls_backend, (
+            f"{name}: calls_backend={skill_cls.calls_backend} but compute_* calls={recorded}"
         )
+
+    fel_cls = get_skill("fel")
+    recorded.clear()
+    _run_demo_skill(fel_cls, ctx)
+    assert bool(recorded) is fel_cls.calls_backend, (
+        f"fel: calls_backend={fel_cls.calls_backend} but compute_* calls={recorded}"
+    )

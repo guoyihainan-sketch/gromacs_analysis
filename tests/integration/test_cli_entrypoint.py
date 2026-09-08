@@ -52,7 +52,6 @@ def test_installed_entrypoint_run_rmsd_demo_prints_summary_statistics(
     no Ollama, no user-supplied data, exercised as a real subprocess rather than
     Typer's in-process CliRunner.
     """
-    pytest.importorskip("MDAnalysisTests")
 
     # subprocess.run() with no `env=` inherits the current process environment,
     # which monkeypatch.setenv has already modified in place -- this avoids a

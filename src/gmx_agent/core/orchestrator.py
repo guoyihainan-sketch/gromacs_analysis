@@ -25,6 +25,20 @@ from gmx_agent.skills.registry import get_skill
 
 ExecutorFactory = Callable[[int], ProcessPoolExecutor]
 
+
+class LayerInterrupted(KeyboardInterrupt):
+    """Ctrl-C while collecting a process-pool layer.
+
+    ``outcomes`` holds every step already finished plus any sibling that
+    completed before the interrupt, so the caller can absorb them before
+    re-raising a bare ``KeyboardInterrupt``.
+    """
+
+    def __init__(self, outcomes: list[StepExecution]) -> None:
+        super().__init__()
+        self.outcomes = outcomes
+
+
 # `forkserver`'s persistent template process is a fresh, single-threaded
 # interpreter that does NOT inherit this module's already-imported
 # numpy/MDAnalysis/pydantic the way `fork` would. Without preloading, every
@@ -74,6 +88,7 @@ class StepExecution:
     input_files: tuple[InputFile, ...]
     worker_trace_id: str | None = None
     blocked: bool = False
+    worker_pid: int | None = None
 
 
 @dataclass(frozen=True)
@@ -178,6 +193,7 @@ def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
         upstream_fingerprints=payload.upstream_fingerprints,
     )
     input_files = tuple(input_files_list)
+    worker_pid = os.getpid()
     try:
         pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
         result = skill.run(skill_ctx, params)
@@ -192,6 +208,22 @@ def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
             fingerprint=fingerprint,
             input_files=input_files,
             worker_trace_id=worker_trace_id,
+            worker_pid=worker_pid,
+        )
+    except KeyboardInterrupt:
+        return StepExecution(
+            skill=payload.skill_name,
+            result=SkillResult(
+                skill=payload.skill_name,
+                status=SkillStatus.INTERRUPTED,
+                metrics={},
+            ),
+            error=None,
+            duration_s=time.monotonic() - start,
+            fingerprint=fingerprint,
+            input_files=input_files,
+            worker_trace_id=worker_trace_id,
+            worker_pid=worker_pid,
         )
     except Exception as exc:
         return StepExecution(
@@ -202,6 +234,7 @@ def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
             fingerprint=fingerprint,
             input_files=input_files,
             worker_trace_id=worker_trace_id,
+            worker_pid=worker_pid,
         )
 
 
@@ -255,40 +288,76 @@ def execute_plan_layer(
         # must only fail that one step, not the whole layer -- otherwise
         # already-completed sibling results in this layer are lost.
         outcomes: list[StepExecution] = []
-        for name, future in zip(layer, futures, strict=True):
-            try:
-                if step_timeout_s is not None:
-                    outcomes.append(future.result(timeout=step_timeout_s))
+        try:
+            for name, future in zip(layer, futures, strict=True):
+                try:
+                    if step_timeout_s is not None:
+                        outcomes.append(future.result(timeout=step_timeout_s))
+                    else:
+                        outcomes.append(future.result())
+                except TimeoutError as exc:
+                    _terminate_timed_out_pool_workers(executor)
+                    outcomes.append(
+                        StepExecution(
+                            skill=name,
+                            result=None,
+                            error=BackendError(
+                                f"Step '{name}' exceeded the per-step timeout of "
+                                f"{step_timeout_s}s. Increase --step-timeout, reduce "
+                                "input size, or simplify the analysis.",
+                                cause=exc,
+                            ),
+                            duration_s=time.monotonic() - layer_start,
+                            fingerprint="",
+                            input_files=(),
+                        )
+                    )
+                except Exception as exc:
+                    outcomes.append(
+                        StepExecution(
+                            skill=name,
+                            result=None,
+                            error=classify(exc),
+                            duration_s=time.monotonic() - layer_start,
+                            fingerprint="",
+                            input_files=(),
+                        )
+                    )
+        except KeyboardInterrupt as exc:
+            collected_skills = {outcome.skill for outcome in outcomes}
+            for name, future in zip(layer, futures, strict=True):
+                if name in collected_skills:
+                    continue
+                if future.done():
+                    try:
+                        outcomes.append(future.result(timeout=0))
+                    except Exception as sibling_exc:
+                        outcomes.append(
+                            StepExecution(
+                                skill=name,
+                                result=None,
+                                error=classify(sibling_exc),
+                                duration_s=time.monotonic() - layer_start,
+                                fingerprint="",
+                                input_files=(),
+                            )
+                        )
                 else:
-                    outcomes.append(future.result())
-            except TimeoutError as exc:
-                _terminate_timed_out_pool_workers(executor)
-                outcomes.append(
-                    StepExecution(
-                        skill=name,
-                        result=None,
-                        error=BackendError(
-                            f"Step '{name}' exceeded the per-step timeout of "
-                            f"{step_timeout_s}s. Increase --step-timeout, reduce "
-                            "input size, or simplify the analysis.",
-                            cause=exc,
-                        ),
-                        duration_s=time.monotonic() - layer_start,
-                        fingerprint="",
-                        input_files=(),
+                    outcomes.append(
+                        StepExecution(
+                            skill=name,
+                            result=SkillResult(
+                                skill=name,
+                                status=SkillStatus.INTERRUPTED,
+                                metrics={},
+                            ),
+                            error=None,
+                            duration_s=time.monotonic() - layer_start,
+                            fingerprint="",
+                            input_files=(),
+                        )
                     )
-                )
-            except Exception as exc:
-                outcomes.append(
-                    StepExecution(
-                        skill=name,
-                        result=None,
-                        error=classify(exc),
-                        duration_s=time.monotonic() - layer_start,
-                        fingerprint="",
-                        input_files=(),
-                    )
-                )
+            raise LayerInterrupted(outcomes) from exc
         return outcomes
 
 
@@ -328,6 +397,7 @@ def run_skill_in_process(
         upstream_fingerprints=upstream_fingerprints,
     )
     input_files = tuple(input_files_list)
+    worker_pid = os.getpid()
     try:
         pbc_warnings = _pbc_warnings_before_run(skill, params, effective_ctx)
         result = skill.run(effective_ctx, params)
@@ -342,6 +412,7 @@ def run_skill_in_process(
             fingerprint=fingerprint,
             input_files=input_files,
             worker_trace_id=get_trace_id(),
+            worker_pid=worker_pid,
         )
     except Exception as exc:
         return StepExecution(
@@ -352,6 +423,7 @@ def run_skill_in_process(
             fingerprint=fingerprint,
             input_files=input_files,
             worker_trace_id=get_trace_id(),
+            worker_pid=worker_pid,
         )
 
 
@@ -468,22 +540,27 @@ def execute_execution_plan(
             for skill_name in to_run:
                 if hooks is not None and hooks.on_step_start is not None:
                     hooks.on_step_start(skill_name)
-            layer_outcomes = execute_plan_layer(
-                to_run,
-                params_by_skill=params_by_skill,
-                trace_id=trace_id,
-                run_dir=run_dir,
-                backend_name=backend_name,
-                settings=settings,
-                strict_hash=strict_hash,
-                max_workers=max_workers,
-                frame_parallel=frame_parallel,
-                n_workers=n_workers,
-                executor_factory=executor_factory,
-                upstream_artifacts=tuple(artifact_store.all()),
-                upstream_fingerprints=computed_fingerprints,
-                step_timeout_s=step_timeout_s,
-            )
+            try:
+                layer_outcomes = execute_plan_layer(
+                    to_run,
+                    params_by_skill=params_by_skill,
+                    trace_id=trace_id,
+                    run_dir=run_dir,
+                    backend_name=backend_name,
+                    settings=settings,
+                    strict_hash=strict_hash,
+                    max_workers=max_workers,
+                    frame_parallel=frame_parallel,
+                    n_workers=n_workers,
+                    executor_factory=executor_factory,
+                    upstream_artifacts=tuple(artifact_store.all()),
+                    upstream_fingerprints=computed_fingerprints,
+                    step_timeout_s=step_timeout_s,
+                )
+            except LayerInterrupted as exc:
+                for step_outcome in exc.outcomes:
+                    _absorb_step_outcome(step_outcome)
+                raise KeyboardInterrupt from exc
             for step_outcome in layer_outcomes:
                 _absorb_step_outcome(step_outcome)
         else:
@@ -515,6 +592,7 @@ def execute_execution_plan(
 
 
 __all__ = [
+    "LayerInterrupted",
     "PlanExecutionHooks",
     "StepCachePolicy",
     "StepExecution",

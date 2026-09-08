@@ -32,15 +32,15 @@ jobs:
         run: uv run ruff check .
 
       - name: mypy
-        run: uv run mypy src
+        run: uv run mypy src tests scripts
 
       # Boundary guard: fails the build on shell=True, direct env-var
       # reads outside the config module, hardcoded absolute paths, or a
       # web framework in source or dependency declarations. Scoped to
-      # src/tests/pyproject.toml only — never .scratch/docs/.local-docs,
+      # src/tests/scripts/pyproject.toml only — never .scratch/docs/.local-docs,
       # which describe these very rules in prose and code fences.
       - name: boundary guard
-        run: uv run python scripts/boundary_guard.py src tests pyproject.toml
+        run: uv run python scripts/boundary_guard.py src tests scripts pyproject.toml
 
       # --no-cov because pyproject's addopts measure gmx_agent coverage against
       # an 80% gate; this suite tests the guard script, touches no package code,

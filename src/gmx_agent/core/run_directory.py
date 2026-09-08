@@ -162,6 +162,7 @@ def _trace_step_to_json(step: TraceStep) -> dict[str, object]:
         "error": dict(step.error) if step.error is not None else None,
         "fingerprint": step.fingerprint,
         "metrics": step.metrics,
+        "worker_pid": step.worker_pid,
     }
 
 
@@ -198,6 +199,7 @@ def _trace_step_from_json(raw: dict[str, Any]) -> TraceStep:
         error=dict(error) if error is not None else None,
         fingerprint=str(raw.get("fingerprint") or ""),
         metrics=dict(metrics) if metrics is not None else None,
+        worker_pid=int(raw["worker_pid"]) if raw.get("worker_pid") is not None else None,
     )
 
 

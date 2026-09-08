@@ -18,8 +18,6 @@ from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.pca import PcaParams, PcaSkill
 
-pytest.importorskip("MDAnalysisTests")
-
 # A rigid body has no internal motion at all, so an alignment-removed
 # projection should collapse to a point. The tolerance only has to absorb
 # single-precision coordinate storage and the superposition solver.

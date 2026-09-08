@@ -42,7 +42,6 @@ def _llm_probe_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_run_rmsd_demo_exits_zero_without_llm_service(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    pytest.importorskip("MDAnalysisTests")
     monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs"))
 
     result = runner.invoke(app, ["run", "rmsd", "--demo"])

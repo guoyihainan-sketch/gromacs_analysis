@@ -99,7 +99,6 @@ def test_select_frame_parallel_skill_returns_none_when_no_skill_supports_it() ->
 
 
 def test_collect_environment_info_reports_real_cpu_count_and_demo_trajectory_shape() -> None:
-    pytest.importorskip("MDAnalysisTests")
     info = collect_environment_info()
 
     assert isinstance(info, EnvironmentInfo)

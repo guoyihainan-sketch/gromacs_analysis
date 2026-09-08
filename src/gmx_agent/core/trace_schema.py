@@ -35,6 +35,8 @@ class TraceStep:
     # Serialized SkillResult.metrics so --resume can reprint a skipped step
     # without re-entering the skill.
     metrics: dict[str, dict[str, object]] | None = None
+    # OS pid of the process that ran the step (process-pool worker or parent).
+    worker_pid: int | None = None
 
 
 @dataclass(frozen=True)

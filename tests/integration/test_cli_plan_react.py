@@ -69,7 +69,6 @@ def test_react_and_dry_run_are_incompatible(monkeypatch: pytest.MonkeyPatch) -> 
 def test_react_runs_a_skill_then_stops_on_declared_completion(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    pytest.importorskip("MDAnalysisTests")
     monkeypatch.setattr("gmx_agent.cli.plan.is_llm_available", lambda _settings: True)
     responses = [_run_rmsd_action(), _done_action("rmsd computed and stable")]
     calls: list[str] = []
@@ -99,7 +98,6 @@ def test_react_runs_a_skill_then_stops_on_declared_completion(
 def test_react_forced_stop_at_step_limit_warns_and_writes_trace(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    pytest.importorskip("MDAnalysisTests")
     monkeypatch.setattr("gmx_agent.cli.plan.is_llm_available", lambda _settings: True)
     calls: list[str] = []
 
@@ -125,7 +123,6 @@ def test_react_forced_stop_at_step_limit_warns_and_writes_trace(
 def test_react_max_steps_is_configurable_via_cli(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    pytest.importorskip("MDAnalysisTests")
     monkeypatch.setattr("gmx_agent.cli.plan.is_llm_available", lambda _settings: True)
     calls: list[str] = []
 

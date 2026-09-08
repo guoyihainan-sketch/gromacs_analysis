@@ -73,6 +73,8 @@ bash scripts/setup_ollama.sh   # optional, never run automatically
 See `docs/architecture-principles.md` for the optionality boundary. `AGENTS.md`
 has agent-facing conventions for this repo.
 
+Default `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.run] branch = true`). The last measured figure is **92.61%**; CI fails under 91 (`fail_under` is the measured percentage minus one point). That is not statement coverage.
+
 ## Documentation
 
 | Document | Contents |

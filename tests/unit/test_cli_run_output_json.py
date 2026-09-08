@@ -16,8 +16,6 @@ from gmx_agent.cli.run import run_from_targets
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 
-pytest.importorskip("MDAnalysisTests")
-
 runner = CliRunner()
 _ANSI_ESCAPE = re.compile(r"\x1b\[")
 

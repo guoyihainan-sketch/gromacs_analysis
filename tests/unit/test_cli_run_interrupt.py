@@ -12,6 +12,8 @@ at import time, before the fake class exists).
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -49,7 +51,7 @@ def _single_run_directory(run_root: Any) -> Any:
 
 
 @pytest.fixture
-def clean_registry():
+def clean_registry() -> Iterator[None]:
     original = dict(registry._REGISTRY)
     yield
     registry._REGISTRY.clear()
@@ -60,7 +62,9 @@ def _register(skill_cls: type[Skill[Any]]) -> None:
     registry._REGISTRY[skill_cls.name] = skill_cls
 
 
-def test_keyboard_interrupt_exits_130_with_complete_metadata(tmp_path, clean_registry) -> None:
+def test_keyboard_interrupt_exits_130_with_complete_metadata(
+    tmp_path: Path, clean_registry: object
+) -> None:
     class InterruptNow(Skill[_EmptyParams]):
         name = "interrupt_now"
         description = "raises KeyboardInterrupt immediately"
@@ -88,7 +92,9 @@ def test_keyboard_interrupt_exits_130_with_complete_metadata(tmp_path, clean_reg
     assert (run_dir / REPORT_FILENAME).read_text()
 
 
-def test_keyboard_interrupt_preserves_earlier_completed_steps(tmp_path, clean_registry) -> None:
+def test_keyboard_interrupt_preserves_earlier_completed_steps(
+    tmp_path: Path, clean_registry: object
+) -> None:
     class OkFirst(Skill[_EmptyParams]):
         name = "ok_first"
         description = "completes normally"
@@ -126,7 +132,7 @@ def test_keyboard_interrupt_preserves_earlier_completed_steps(tmp_path, clean_re
 
 
 def test_resume_after_interrupt_reruns_interrupted_step_and_completes(
-    tmp_path, clean_registry
+    tmp_path: Path, clean_registry: object
 ) -> None:
     calls = {"n": 0}
 
@@ -166,7 +172,7 @@ def test_resume_after_interrupt_reruns_interrupted_step_and_completes(
 
 
 def test_write_failure_after_skill_completes_reports_classified_error_not_traceback(
-    tmp_path, clean_registry, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, clean_registry: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class AlwaysOk(Skill[_EmptyParams]):
         name = "always_ok"
@@ -191,7 +197,9 @@ def test_write_failure_after_skill_completes_reports_classified_error_not_traceb
     assert exc_info.value.exit_code == 1
 
 
-def test_corrupt_trace_json_raises_user_input_error_not_json_decode_error(tmp_path) -> None:
+def test_corrupt_trace_json_raises_user_input_error_not_json_decode_error(
+    tmp_path: Path,
+) -> None:
     from gmx_agent.core.run_directory import read_trace
 
     (tmp_path / TRACE_FILENAME).write_text("{not valid json")
@@ -200,7 +208,9 @@ def test_corrupt_trace_json_raises_user_input_error_not_json_decode_error(tmp_pa
         read_trace(tmp_path)
 
 
-def test_corrupt_manifest_json_raises_user_input_error_not_json_decode_error(tmp_path) -> None:
+def test_corrupt_manifest_json_raises_user_input_error_not_json_decode_error(
+    tmp_path: Path,
+) -> None:
     from gmx_agent.core.run_directory import read_manifest
 
     (tmp_path / MANIFEST_FILENAME).write_text("{not valid json")
@@ -209,7 +219,7 @@ def test_corrupt_manifest_json_raises_user_input_error_not_json_decode_error(tmp
         read_manifest(tmp_path)
 
 
-def test_manifest_missing_required_key_raises_user_input_error(tmp_path) -> None:
+def test_manifest_missing_required_key_raises_user_input_error(tmp_path: Path) -> None:
     from gmx_agent.core.run_directory import read_manifest
 
     (tmp_path / MANIFEST_FILENAME).write_text(json.dumps({"trace_id": "abc"}))
