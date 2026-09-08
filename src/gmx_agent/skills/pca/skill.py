@@ -6,6 +6,18 @@ seam): PCA needs trajectory-wide covariance statistics that do not map
 cleanly onto the per-frame backend methods used by RMSD/RMSF, and ticket
 14 does not require a second backend implementation path.
 
+By default the trajectory is least-squares superposed onto its first frame
+(`--no-align` opts out) before the covariance matrix is accumulated, matching
+`gmx covar`, which fits by default. Without that step the covariance is
+dominated by whole-body translation and rotation and the reported components
+describe rigid-body drift rather than internal motion -- and the `fel` skill,
+which consumes the projection artifact, inherits the same error.
+
+The superposition is applied to the in-memory coordinates rather than through
+`PCA(align=True)`: `PCA.transform` re-reads the trajectory and does not align,
+so the fit and the projection would otherwise disagree about which frames they
+describe.
+
 Frame-level parallel execution is explicitly unsupported: the covariance
 matrix depends on the mean structure over the entire trajectory.
 """
@@ -16,6 +28,7 @@ import time
 from pathlib import Path
 
 import MDAnalysis as mda  # noqa: N813
+from MDAnalysis.analysis.align import AlignTraj
 from MDAnalysis.analysis.pca import PCA
 from pydantic import Field
 
@@ -28,7 +41,15 @@ from gmx_agent.core.artifact import (
 )
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_pca_scree_and_projection
-from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.core.skill import (
+    Metric,
+    MetricKind,
+    PbcCheckInputs,
+    Skill,
+    SkillContext,
+    SkillResult,
+    SkillStatus,
+)
 from gmx_agent.core.units import angstrom_to_nm_series
 from gmx_agent.skills.params import (
     TrajectorySelectionParams,
@@ -56,6 +77,16 @@ class PcaParams(TrajectorySelectionParams):
             "Number of principal components to fit and report variance fractions for. "
             "Default: 10. Projection artifacts always use the first two fitted "
             "components when available."
+        ),
+    )
+    align: bool = Field(
+        default=True,
+        description=(
+            "Least-squares superpose every frame onto the first frame (over the "
+            "same selection) before accumulating the covariance matrix, so the "
+            "components describe internal motion instead of rigid-body drift. "
+            "Default: True, matching `gmx covar`, which fits by default. Disable "
+            "with --no-align only when the rigid-body motion is itself the subject."
         ),
     )
 
@@ -105,8 +136,8 @@ class PcaSkill(Skill[PcaParams]):
     def describe_inputs(self, params: PcaParams, *, strict_hash: bool = False) -> list[InputFile]:
         return describe_trajectory_inputs(params, strict_hash=strict_hash)
 
-    def pbc_check_inputs(self, params: PcaParams) -> tuple[Path, Path]:
-        return pbc_check_trajectory_inputs(params)
+    def pbc_check_inputs(self, params: PcaParams) -> PbcCheckInputs:
+        return pbc_check_trajectory_inputs(params, selection=params.selection)
 
     def run(self, ctx: SkillContext, params: PcaParams) -> SkillResult:
         start = time.monotonic()
@@ -115,8 +146,10 @@ class PcaSkill(Skill[PcaParams]):
         if ctx.frame_parallel and not self.supports_frame_parallel:
             warnings.append(_frame_parallel_warning())
 
-        universe = mda.Universe(str(topology), str(trajectory))
+        universe = mda.Universe(str(topology), str(trajectory), in_memory=params.align)
         atomgroup = _select_atoms_or_raise(universe, params.selection)
+        if params.align:
+            AlignTraj(universe, universe, select=params.selection, in_memory=True).run()
 
         analysis = PCA(universe, select=params.selection, n_components=params.n_components)
         analysis.run()

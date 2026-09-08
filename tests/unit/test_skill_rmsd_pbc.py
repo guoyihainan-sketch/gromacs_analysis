@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -81,6 +82,38 @@ def test_rmsd_skill_emits_pbc_warning_without_failing(
     assert execution.result is not None
     assert execution.result.status == SkillStatus.OK
     assert any("gmx trjconv" in warning for warning in execution.result.warnings)
+
+
+def test_clean_solvated_trajectory_reaches_the_skill_with_no_pbc_warning(
+    tmp_path: Path, solvated_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """End-to-end shape of the false positive that used to fire on every
+    solvated run, asserted where the user meets it: in `SkillResult.warnings`.
+
+    This does not pin the selection plumbing -- the whole-system gate alone
+    satisfies it. That contract is guarded per skill in
+    `tests/unit/test_pbc_coverage.py`.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system()
+    ctx = SkillContext(
+        backend=MDAnalysisBackend(),
+        settings=Settings(),
+        trace_id="pbc-selection-test",
+        run_dir=tmp_path,
+        artifacts=ArtifactStore(),
+    )
+
+    execution = run_skill_in_process(
+        RmsdSkill,
+        RmsdParams(topology=topology, trajectory=trajectory),
+        skill_ctx=ctx,
+        strict_hash=False,
+    )
+
+    assert execution.result is not None
+    assert execution.result.warnings == []
 
 
 def test_run_rmsd_with_pbc_violating_trajectory_exits_zero_and_prints_warning(

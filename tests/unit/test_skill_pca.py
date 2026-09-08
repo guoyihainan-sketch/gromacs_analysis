@@ -5,6 +5,8 @@ only -- mirrors tests/unit/test_skill_rmsf.py's structure.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,14 @@ from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.pca import PcaParams, PcaSkill
 
 pytest.importorskip("MDAnalysisTests")
+
+# A rigid body has no internal motion at all, so an alignment-removed
+# projection should collapse to a point. The tolerance only has to absorb
+# single-precision coordinate storage and the superposition solver.
+RIGID_PROJECTION_TOLERANCE_NM = 1e-3
+# Half a nanometre of apparent spread is far beyond that tolerance and is
+# only reachable if rigid-body rotation is still in the coordinates.
+RIGID_BODY_MOTION_FLOOR_NM = 0.5
 
 
 @pytest.fixture
@@ -57,9 +67,10 @@ def test_demo_run_reports_variance_fractions_and_cumulated_variance(ctx: SkillCo
     # each component (matching cumulated_variance's own normalization), not
     # renormalized to sum to 1 over just the retained `n_components`. PC1
     # has no earlier component, so its fraction equals its own cumulative
-    # value exactly.
-    assert fractions[0] == pytest.approx(0.892400, abs=1e-4)
-    assert cumulative[0] == pytest.approx(0.892400, abs=1e-4)
+    # value exactly. The literal is MDAnalysis's own `PCA(align=True)` figure
+    # on the bundled AdK trajectory, not a recomputation of this skill's path.
+    assert fractions[0] == pytest.approx(0.904496, abs=1e-4)
+    assert cumulative[0] == pytest.approx(0.904496, abs=1e-4)
 
 
 def test_variance_fraction_is_independent_of_n_components(ctx: SkillContext) -> None:
@@ -102,6 +113,45 @@ def test_demo_run_produces_variance_and_projection_artifacts(ctx: SkillContext) 
 
     assert ctx.artifacts.get("pca_variance") is variance
     assert ctx.artifacts.get("pca_projection") is projection
+
+
+def _projection_spans_nm(ctx: SkillContext, result_artifacts: list) -> dict[str, float]:
+    projection = next(
+        artifact for artifact in result_artifacts if artifact.kind == "pca_projection"
+    )
+    payload = json.loads((ctx.run_dir / projection.path).read_text())
+    return {name: max(values) - min(values) for name, values in payload["projection_nm"].items()}
+
+
+def test_rigid_rotation_projects_to_a_single_point(
+    ctx: SkillContext, rigid_rotation_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """A body that only rotates has zero internal variance, so every frame
+    must land on the same spot in PC space once rigid-body motion is removed.
+    """
+    topology, trajectory = rigid_rotation_system()
+    result = PcaSkill().run(ctx, PcaParams(topology=topology, trajectory=trajectory))
+
+    spans = _projection_spans_nm(ctx, result.artifacts)
+    for component, span in spans.items():
+        assert span == pytest.approx(0.0, abs=RIGID_PROJECTION_TOLERANCE_NM), component
+
+
+def test_no_align_escape_hatch_keeps_rigid_body_motion(
+    ctx: SkillContext, rigid_rotation_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """The opt-out has to actually opt out: with alignment disabled the same
+    rigid rotation is the only motion left to describe, so it must dominate.
+    """
+    topology, trajectory = rigid_rotation_system()
+    result = PcaSkill().run(ctx, PcaParams(topology=topology, trajectory=trajectory, align=False))
+
+    spans = _projection_spans_nm(ctx, result.artifacts)
+    assert spans["pc1"] > RIGID_BODY_MOTION_FLOOR_NM
+
+
+def test_alignment_is_on_by_default() -> None:
+    assert PcaParams().align is True
 
 
 def test_request_frame_parallel_emits_warning_and_runs_serially(ctx: SkillContext) -> None:

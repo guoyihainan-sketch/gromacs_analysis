@@ -15,9 +15,44 @@ import numpy as np
 # shortest box edge triggers a warning. Heuristic only -- not a rigorous test.
 COM_JUMP_THRESHOLD_FRACTION = 0.5
 
-# Maximum atom-atom span above this fraction of the shortest box edge triggers
-# a warning. Heuristic only -- not a rigorous test.
+# Span of a single molecule above this fraction of the shortest box edge
+# triggers a warning: a molecule that wide has almost certainly been split by
+# the periodic boundary rather than genuinely stretched. Heuristic only -- not
+# a rigorous test. The span must be measured **per molecule**; the span of a
+# whole selection is the box itself on any solvated system.
 MOLECULE_SPAN_THRESHOLD_FRACTION = 0.9
+
+# Bond records that reach fewer than this fraction of the particles that
+# *could* be bonded do not identify molecules and must not be treated as if
+# they did: an ordinary .pdb carries CONECT for its ligand only, which
+# decomposes a protein into one fragment per atom -- every span zero, every
+# trajectory clean, including the broken ones. Measured over connectable
+# particles rather than all of them, real topologies score 1.0 and impoverished
+# ones under 0.05, so any threshold in between behaves identically; this one
+# carries no load and is not tuned.
+CONNECTIVITY_COVERAGE_THRESHOLD = 0.5
+
+# The selection meaning "the entire system", for skills that analyse all of it
+# and so declare no selection of their own.
+WHOLE_SYSTEM_SELECTION = "all"
+_WHOLE_SYSTEM_SELECTIONS = frozenset({WHOLE_SYSTEM_SELECTION, "*"})
+
+
+def is_whole_system_selection(selection: str) -> bool:
+    """Whether a selection has a bounding box distinct from the box itself."""
+    return selection.strip().lower() in _WHOLE_SYSTEM_SELECTIONS
+
+
+def format_unidentified_molecules_warning(topology: Path) -> str:
+    return (
+        "Limited periodic boundary condition (PBC) molecule-span check: "
+        f"{topology.name} does not carry enough bond information to identify "
+        "individual molecules, and the whole system spans the box by "
+        "definition, so only single residues were checked -- a molecule broken "
+        "across more than one residue would not be reported. Supply a topology "
+        "with complete connectivity (.tpr, .psf, or a .pdb with CONECT records "
+        "for every molecule) to check whole molecules."
+    )
 
 
 def format_pbc_warning(reason: str, topology: Path, trajectory: Path) -> str:
@@ -36,7 +71,13 @@ def check_pbc_heuristic(
     box_lengths: np.ndarray,
     molecule_spans_nm: np.ndarray | None,
 ) -> list[str]:
-    """Return warning strings for heuristic PBC violations; empty when clean."""
+    """Return warning strings for heuristic PBC violations; empty when clean.
+
+    `molecule_spans_nm` is the per-frame span of the widest thing that could
+    be measured -- an individual molecule where connectivity names them, the
+    whole selection or a single residue otherwise -- or `None` where the
+    caller had nothing to measure at all.
+    """
     if com_positions.shape[0] < 2:
         return []
 

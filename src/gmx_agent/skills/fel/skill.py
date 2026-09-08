@@ -150,9 +150,12 @@ class FelSkill(Skill[FelParams]):
         table_rows: list[list[Any]] = []
         pc1_centers = 0.5 * (pc1_edges[:-1] + pc1_edges[1:])
         pc2_centers = 0.5 * (pc2_edges[:-1] + pc2_edges[1:])
-        for row_index, pc2_center in enumerate(pc2_centers):
-            for col_index, pc1_center in enumerate(pc1_centers):
-                energy_value = energy_kj_mol[row_index, col_index]
+        # np.histogram2d's first axis is the first argument's axis, so
+        # energy_kj_mol is indexed [pc1][pc2] -- the same order the JSON grid
+        # and the contour plot use.
+        for pc1_index, pc1_center in enumerate(pc1_centers):
+            for pc2_index, pc2_center in enumerate(pc2_centers):
+                energy_value = energy_kj_mol[pc1_index, pc2_index]
                 if np.isnan(energy_value):
                     continue
                 table_rows.append([float(pc1_center), float(pc2_center), float(energy_value)])

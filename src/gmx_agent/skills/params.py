@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 
 from gmx_agent.core.artifact import InputFile, describe_input_file
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
+from gmx_agent.core.pbc import WHOLE_SYSTEM_SELECTION
+from gmx_agent.core.skill import PbcCheckInputs
 
 _TRAJECTORY_FIELD = Field(
     default=None,
@@ -60,5 +62,19 @@ def describe_trajectory_inputs(
     ]
 
 
-def pbc_check_trajectory_inputs(params: TrajectoryInputParams) -> tuple[Path, Path]:
-    return _resolve_input_paths(params)
+def pbc_check_trajectory_inputs(
+    params: TrajectoryInputParams, *, selection: str = WHOLE_SYSTEM_SELECTION
+) -> PbcCheckInputs:
+    """Default `selection` is the whole system, for skills (like `hbond`) that
+    do not restrict themselves to one group. The span criterion in
+    `core/pbc.py` then measures each molecule separately, so a solvated box
+    reads as its solute plus many small waters rather than one box-wide blob
+    -- but only where the topology's bonds identify molecules, otherwise it
+    drops to single residues. A whole-system selection reports the check as
+    limited whenever coverage is short of every connectable atom, not only
+    when molecules fail the identification gate. A caller that can name a
+    selection should pass it: a named selection's bounding box is what the
+    criterion falls back to instead, on a `.gro` or an ordinary `.pdb`.
+    """
+    topology, trajectory = _resolve_input_paths(params)
+    return PbcCheckInputs(topology=topology, trajectory=trajectory, selection=selection)

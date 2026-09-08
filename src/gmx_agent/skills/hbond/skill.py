@@ -24,7 +24,15 @@ from gmx_agent.core.artifact import (
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_hbond_timeseries
-from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.core.skill import (
+    Metric,
+    MetricKind,
+    PbcCheckInputs,
+    Skill,
+    SkillContext,
+    SkillResult,
+    SkillStatus,
+)
 from gmx_agent.skills.params import (
     TrajectoryInputParams,
     describe_trajectory_inputs,
@@ -88,7 +96,8 @@ class HbondSkill(Skill[HbondParams]):
     def describe_inputs(self, params: HbondParams, *, strict_hash: bool = False) -> list[InputFile]:
         return describe_trajectory_inputs(params, strict_hash=strict_hash)
 
-    def pbc_check_inputs(self, params: HbondParams) -> tuple[Path, Path]:
+    def pbc_check_inputs(self, params: HbondParams) -> PbcCheckInputs:
+        # No --selection: hbond analyses the whole system, so the pre-check does too.
         return pbc_check_trajectory_inputs(params)
 
     def run(self, ctx: SkillContext, params: HbondParams) -> SkillResult:

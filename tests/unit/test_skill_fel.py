@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 
@@ -103,6 +104,60 @@ def test_demo_run_with_pca_artifact_produces_free_energy_grid(ctx: SkillContext)
 def test_skill_declares_pca_dependency_and_produces_grid() -> None:
     assert FelSkill.requires == ("pca",)
     assert FelSkill.produces == ("free_energy_grid", "table", "plot")
+
+
+def _add_projection(ctx: SkillContext, pc1: list[float], pc2: list[float]) -> None:
+    ctx.artifacts.add(
+        write_json_artifact(
+            ctx.run_dir,
+            kind="pca_projection",
+            producer="pca",
+            relative_path=Path("artifacts/pca/pca_projection.json"),
+            payload={
+                "frame_index": list(range(len(pc1))),
+                "projection_nm": {"pc1": pc1, "pc2": pc2},
+            },
+            units="nm",
+        )
+    )
+
+
+def _bin_index(edges: list[float], center: float) -> int:
+    for index in range(len(edges) - 1):
+        if edges[index] <= center <= edges[index + 1]:
+            return index
+    raise AssertionError(f"{center} is outside {edges[0]}..{edges[-1]}")
+
+
+def test_csv_rows_agree_with_the_json_grid_on_an_asymmetric_landscape(
+    ctx: SkillContext,
+) -> None:
+    """The JSON grid and the PNG are indexed `[pc1][pc2]`; the CSV must name
+    the same cell the same way. An occupancy pattern that is not symmetric
+    under swapping the two axes is what makes a transposed CSV detectable.
+    """
+    pc1 = [0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0]
+    pc2 = [0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0]
+    _add_projection(ctx, pc1, pc2)
+
+    result = FelSkill().run(ctx, FelParams(demo=True, bins=4))
+
+    grid_artifact = next(a for a in result.artifacts if a.kind == "free_energy_grid")
+    payload = json.loads((ctx.run_dir / grid_artifact.path).read_text())
+    grid = payload["free_energy_kj_mol"]
+    assert grid != np.transpose(np.array(grid, dtype=object)).tolist(), (
+        "fixture is axis-symmetric, so a transposed CSV would go unnoticed"
+    )
+
+    table_artifact = next(a for a in result.artifacts if a.kind == "table")
+    with (ctx.run_dir / table_artifact.path).open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert rows
+
+    for row in rows:
+        pc1_index = _bin_index(payload["pc1_bin_edges"], float(row["pc1_nm"]))
+        pc2_index = _bin_index(payload["pc2_bin_edges"], float(row["pc2_nm"]))
+        assert float(row["free_energy_kj_mol"]) == pytest.approx(grid[pc1_index][pc2_index])
 
 
 def test_nan_bins_serialize_as_null(ctx: SkillContext) -> None:

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import tracemalloc
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from conftest import LIGAND_MASSLESS_NAME, PROTEIN_ATOMS_PER_RESIDUE
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.pbc import (
     COM_JUMP_THRESHOLD_FRACTION,
@@ -16,6 +19,11 @@ from gmx_agent.core.pbc import (
 )
 
 pytest.importorskip("MDAnalysisTests")
+
+# Small enough to build in well under a second, large enough that an N x N x 3
+# float64 difference array (216 MB here) cannot hide under the limit below.
+PBC_MEMORY_PROBE_ATOMS = 3000
+PBC_MEMORY_PROBE_LIMIT_BYTES = 32 * 1024 * 1024
 
 
 def test_com_jump_above_half_box_edge_triggers_warning() -> None:
@@ -151,6 +159,263 @@ def _write_synthetic_universe(tmp_path: Path) -> tuple[Path, Path]:
             writer.write(u)
 
     return topology, trajectory
+
+
+def test_check_pbc_allocates_no_pairwise_distance_matrix(
+    solvated_system: Callable[..., tuple[Path, Path]],
+) -> None:
+    """The molecule span must cost O(N), not O(N^2).
+
+    An N x N x 3 difference array is 216 MB at 3000 atoms and 60 GB at the
+    50k atoms of a real solvated system, i.e. a MemoryError on every
+    trajectory this tool is meant for. The span itself is a *correct* number
+    either way, so only the allocation is worth asserting on.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(
+        n_frames=2, n_residues=PBC_MEMORY_PROBE_ATOMS // PROTEIN_ATOMS_PER_RESIDUE, n_water=0
+    )
+    backend = MDAnalysisBackend()
+
+    tracemalloc.start()
+    try:
+        backend.check_pbc(topology=topology, trajectory=trajectory, selection="protein")
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak_bytes < PBC_MEMORY_PROBE_LIMIT_BYTES
+
+
+@pytest.mark.parametrize("selection", ["all", "protein"])
+def test_intact_solvated_box_does_not_trigger_the_molecule_span_warning(
+    selection: str, solvated_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """The solvent fills the box by definition, so a span taken over a whole
+    selection is "close to the box size" on every solvated trajectory ever
+    recorded. Only a span taken per molecule can stay quiet here.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system()
+
+    warnings = MDAnalysisBackend().check_pbc(
+        topology=topology, trajectory=trajectory, selection=selection
+    )
+
+    assert warnings == []
+
+
+@pytest.mark.parametrize("selection", ["all", "protein"])
+def test_broken_solute_triggers_the_molecule_span_warning(
+    selection: str, solvated_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """The other side of the criterion, and the reason silence alone is not
+    enough: a per-molecule span that never fires would leave the test above
+    green, as would one measured over the whole selection rather than per
+    molecule. `selection="all"` is the case that matters most -- that is what
+    every whole-system skill (`hbond`) sends through this check.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(broken_protein=True)
+
+    warnings = MDAnalysisBackend().check_pbc(
+        topology=topology, trajectory=trajectory, selection=selection
+    )
+
+    assert any("molecule maximum span" in warning for warning in warnings), warnings
+
+
+@pytest.mark.parametrize("connectivity", ["none", "partial"])
+def test_broken_solute_is_still_flagged_without_usable_bond_records(
+    connectivity: str, solvated_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """Molecules are named from bond topology, and half the formats this tool
+    accepts do not carry it: a bare `.gro` has no bonds, and an ordinary
+    `.pdb` carries CONECT for its ligand only, which leaves the solute -- the
+    thing that breaks -- as unbonded atoms. Neither may cost the user the
+    detection: the bounding box of a named selection answers the same
+    question without needing to know where one molecule ends.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(broken_protein=True, connectivity=connectivity)
+
+    warnings = MDAnalysisBackend().check_pbc(
+        topology=topology, trajectory=trajectory, selection="protein"
+    )
+
+    assert any("molecule maximum span" in warning for warning in warnings), warnings
+    assert any("gmx trjconv" in warning for warning in warnings), warnings
+
+
+@pytest.mark.parametrize("connectivity", ["none", "partial"])
+def test_intact_solute_stays_silent_without_usable_bond_records(
+    connectivity: str, solvated_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """The other side of the fallback: a bounding box over a compact solute is
+    small, so dropping to it must not turn every bond-less topology into a
+    warning the user learns to ignore.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(connectivity=connectivity)
+
+    warnings = MDAnalysisBackend().check_pbc(
+        topology=topology, trajectory=trajectory, selection="protein"
+    )
+
+    assert warnings == []
+
+
+@pytest.mark.parametrize(
+    ("water_atoms", "virtual_sites"),
+    [pytest.param(1, 0, id="coarse-grained"), pytest.param(3, 2, id="tip5p")],
+)
+def test_particles_that_cannot_be_bonded_are_not_read_as_missing_connectivity(
+    water_atoms: int,
+    virtual_sites: int,
+    solvated_system: Callable[..., tuple[Path, Path]],
+) -> None:
+    """Whether connectivity is impoverished must not depend on the water model.
+
+    A one-bead coarse-grained solvent and a TIP5P off-atom site are both
+    unbonded by construction, not by omission: counting them as unexplained
+    drags a flawlessly connected system under any threshold and tells the user
+    to supply the complete topology they already supplied.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(
+        broken_protein=True, water_atoms=water_atoms, virtual_sites=virtual_sites
+    )
+
+    warnings = MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory)
+
+    assert any("molecule maximum span" in warning for warning in warnings), warnings
+    assert not any("identify individual molecules" in warning for warning in warnings), warnings
+
+
+def test_ligand_broken_between_two_residues_reports_a_limited_check(
+    solvated_system: Callable[..., tuple[Path, Path]],
+) -> None:
+    """The residual limit, stated as behaviour rather than as prose.
+
+    A ligand spread over two residues and split between them leaves both
+    residues compact, so residue grouping honestly has nothing to say, and it
+    is unbonded, so molecule grouping cannot see it either. The span criterion
+    is silent and is entitled to be -- but the check was incomplete, and the
+    user has to be told that rather than reading silence as a clean bill of
+    health.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(
+        unbonded_ions=True, ligand_residues=2, broken_ligand=True
+    )
+
+    warnings = MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory)
+
+    assert any("Limited periodic boundary" in warning for warning in warnings), warnings
+
+
+def test_ligand_whose_atoms_have_no_guessable_element_still_counts_as_unexplained(
+    solvated_system: Callable[..., tuple[Path, Path]],
+) -> None:
+    """Mass zero means two different things and only one of them is exempt.
+
+    MDAnalysis guesses mass 0 for any atom name it cannot map to an element,
+    which is exactly what an unparameterised ligand looks like coming back in
+    from a `.pdb`. Excluding it as if it were a virtual site reports flawless
+    connectivity over a topology that does not identify the one molecule that
+    matters. A virtual site shares its residue with atoms that do have mass;
+    an unguessable one does not, and that is the discriminator.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(
+        unbonded_ions=True,
+        ligand_residues=2,
+        ligand_name=LIGAND_MASSLESS_NAME,
+        broken_ligand=True,
+    )
+
+    warnings = MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory)
+
+    assert any("Limited periodic boundary" in warning for warning in warnings), warnings
+
+
+def test_sound_topology_reports_neither_a_warning_nor_a_limited_check(
+    solvated_system: Callable[..., tuple[Path, Path]],
+) -> None:
+    """The complement: complete connectivity over an intact system must stay
+    entirely silent, or the limited-check notice becomes a nag on every run.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(unbonded_ions=True)
+
+    assert MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory) == []
+
+
+def test_broken_ligand_among_unbonded_ions_is_not_passed_as_clean(
+    solvated_system: Callable[..., tuple[Path, Path]],
+) -> None:
+    """Connectivity can be sound over most of a system and still leave the one
+    molecule that breaks unbonded -- a ligand a force field had no parameters
+    for, among counterions that are unbonded for the honest reason that they
+    are single atoms.
+
+    Fragments cannot tell those two apart, but residues can: an ion is one
+    atom and reads as span 0, while the ligand is one residue and reads as the
+    width of the box.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(
+        unbonded_ions=True, ligand_residues=1, broken_ligand=True
+    )
+
+    warnings = MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory)
+
+    assert any("molecule maximum span" in warning for warning in warnings), warnings
+
+
+def test_unbonded_ions_alone_do_not_trigger_the_span_warning(
+    solvated_system: Callable[..., tuple[Path, Path]],
+) -> None:
+    """The other side of the residue grouping: counterions dispersed through
+    the box are the reason a span over all unbonded atoms is unusable, and are
+    exactly what one-atom residues make harmless.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(unbonded_ions=True)
+
+    warnings = MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory)
+
+    assert warnings == []
+
+
+@pytest.mark.parametrize("connectivity", ["none", "partial"])
+def test_whole_system_selection_says_the_span_criterion_was_skipped(
+    connectivity: str, solvated_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """The one case with no fallback available: the bounding box of the whole
+    system is the box. Skipping the criterion is then the honest answer, but
+    only if the user is told -- and "bonds are present" is not the same as
+    "molecules are identifiable", which is why partial CONECT belongs here
+    and not on the trusted path.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    topology, trajectory = solvated_system(broken_protein=True, connectivity=connectivity)
+
+    warnings = MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory)
+
+    assert any("identify individual molecules" in warning for warning in warnings), warnings
 
 
 def test_check_pbc_raises_user_input_error_on_invalid_selection_syntax(tmp_path: Path) -> None:

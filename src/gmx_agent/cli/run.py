@@ -24,14 +24,13 @@ from typing import Any
 
 import typer
 from pydantic import BaseModel
-from pydantic_core import PydanticUndefined
 from rich.console import Console
 from rich.table import Table
 
 from gmx_agent.backends.base import Backend
 from gmx_agent.backends.resolution import resolve_run_backend
 from gmx_agent.cli.errors import report_and_exit
-from gmx_agent.cli.params import build_params_signature
+from gmx_agent.cli.params import build_params_option, build_params_signature
 from gmx_agent.cli.run_group import RunSkillGroup
 from gmx_agent.cli.state import AppState
 from gmx_agent.core.artifact import InputFile
@@ -665,20 +664,9 @@ def _merged_params_signature() -> inspect.Signature:
             if field_name not in seen:
                 seen[field_name] = field_info
 
-    parameters = []
-    for field_name, field_info in seen.items():
-        cli_flag = f"--{field_name.replace('_', '-')}"
-        default = None if field_info.default is PydanticUndefined else field_info.default
-        option = typer.Option(default, cli_flag, help=field_info.description or "")
-        parameters.append(
-            inspect.Parameter(
-                field_name,
-                inspect.Parameter.KEYWORD_ONLY,
-                default=option,
-                annotation=field_info.annotation,
-            )
-        )
-    return inspect.Signature(parameters)
+    return inspect.Signature(
+        [build_params_option(field_name, field_info) for field_name, field_info in seen.items()]
+    )
 
 
 def _build_multi_run_command() -> Any:

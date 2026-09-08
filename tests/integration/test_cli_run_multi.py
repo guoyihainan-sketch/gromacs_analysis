@@ -100,8 +100,8 @@ def test_run_rmsf_demo_regression_anchor() -> None:
     result = runner.invoke(app, ["run", "rmsf", "--demo"])
     assert result.exit_code == 0
     assert "n_residues: 214" in result.stdout
-    assert "rmsf_mean: 0.198534 nm" in result.stdout
-    assert "rmsf_max: 0.555320 nm" in result.stdout
-    assert "rmsf_min: 0.048781 nm" in result.stdout
-    assert "rmsf_std: 0.125598 nm" in result.stdout
-    assert "flexible_regions: 33-59, 124-133, 140-157" in result.stdout
+    assert "rmsf_mean: 0.190457 nm" in result.stdout
+    assert "rmsf_max: 0.573435 nm" in result.stdout
+    assert "rmsf_min: 0.038571 nm" in result.stdout
+    assert "rmsf_std: 0.131096 nm" in result.stdout
+    assert "flexible_regions: 33-58, 124-133, 140-158" in result.stdout

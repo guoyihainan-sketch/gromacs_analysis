@@ -3,6 +3,7 @@ compute_rmsd (selection errors -> UserInputError), plus the Å -> nm
 conversion and per-residue aggregation this method adds.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,11 @@ from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.core.errors import UserInputError
 
 pytest.importorskip("MDAnalysisTests")
+
+# A rigid body's atoms do not fluctuate relative to the structure at all;
+# only single-precision storage and the superposition solver separate the
+# answer from exactly zero.
+RIGID_RMSF_TOLERANCE_NM = 1e-4
 
 
 def test_compute_rmsf_returns_one_value_per_residue_in_nm_range() -> None:
@@ -29,6 +35,21 @@ def test_compute_rmsf_returns_one_value_per_residue_in_nm_range() -> None:
     # this system's CA fluctuations is well under 5 nm (an un-converted
     # angstrom value would be ~10x larger).
     assert all(0.0 <= value < 5.0 for value in result.rmsf_nm)
+
+
+def test_rigid_rotation_has_no_per_residue_fluctuation(
+    rigid_rotation_system: Callable[..., tuple[Path, Path]],
+) -> None:
+    """Rotating a rigid body changes no interatomic distance, so every
+    residue's fluctuation about the superposed structure must be zero.
+    """
+    topology, trajectory = rigid_rotation_system()
+
+    result = MDAnalysisBackend().compute_rmsf(
+        topology=topology, trajectory=trajectory, selection="protein and name CA"
+    )
+
+    assert max(result.rmsf_nm) == pytest.approx(0.0, abs=RIGID_RMSF_TOLERANCE_NM)
 
 
 def test_compute_rmsf_bad_selection_syntax_is_reported_as_actionable_user_input_error() -> None:

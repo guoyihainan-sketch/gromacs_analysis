@@ -80,7 +80,15 @@ from pydantic import BaseModel, Field
 
 from gmx_agent.core.artifact import InputFile, describe_input_file, write_json_artifact
 from gmx_agent.core.errors import UserInputError
-from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.core.skill import (
+    Metric,
+    MetricKind,
+    PbcCheckInputs,
+    Skill,
+    SkillContext,
+    SkillResult,
+    SkillStatus,
+)
 from gmx_agent.core.units import angstrom_to_nm
 from gmx_agent.skills.registry import register
 
@@ -146,8 +154,9 @@ class End2EndSkill(Skill[End2EndParams]):
             describe_input_file(trajectory, strict_hash=strict_hash),
         ]
 
-    def pbc_check_inputs(self, params: End2EndParams) -> tuple[Path, Path]:
-        return _resolve_input_paths(params)
+    def pbc_check_inputs(self, params: End2EndParams) -> PbcCheckInputs:
+        topology, trajectory = _resolve_input_paths(params)
+        return PbcCheckInputs(topology=topology, trajectory=trajectory, selection=params.selection)
 
     def run(self, ctx: SkillContext, params: End2EndParams) -> SkillResult:
         start = time.monotonic()
@@ -192,7 +201,7 @@ class End2EndSkill(Skill[End2EndParams]):
 | Hook | Override when |
 |---|---|
 | `describe_inputs()` | Your skill reads trajectory/topology files — needed for step fingerprints and `--resume`. |
-| `pbc_check_inputs()` | Return `(topology, trajectory)` if **you** load trajectory data. Return default `None` only when the skill **never** loads a trajectory and exclusively consumes upstream artifacts (then `requires` must be non-empty). |
+| `pbc_check_inputs()` | Return `PbcCheckInputs(topology, trajectory, selection)` if **you** load trajectory data — `selection` being the group you actually analyse, so the centre-of-mass heuristic follows the same atoms and the span heuristic can fall back to their bounding box on a topology without usable bonds. Analysing the whole system is fine: pass `WHOLE_SYSTEM_SELECTION` and the span check groups atoms per molecule — but a whole-system selection has no bounding-box fallback, and whenever coverage is **< 1.0** the check is reported as limited (not only when molecules fail the identification gate). Give your `Params` a `selection` field and pass it if your skill can name one; a whole-system skill cannot, and its users have no way to ask for the fuller check short of supplying a `.tpr`. Return default `None` only when the skill **never** loads a trajectory and exclusively consumes upstream artifacts (then `requires` must be non-empty). |
 | `calls_backend = False` | Your `run()` does not call `ctx.backend.compute_*` (direct MDAnalysis / NumPy, like `pca` and `fel`). |
 | `supports_frame_parallel = False` | MDAnalysis cannot safely split your analysis across frames (`rmsf`, `pca`, `fel`). |
 

@@ -27,7 +27,15 @@ from gmx_agent.core.artifact import (
 )
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_end2end_timeseries
-from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.core.skill import (
+    Metric,
+    MetricKind,
+    PbcCheckInputs,
+    Skill,
+    SkillContext,
+    SkillResult,
+    SkillStatus,
+)
 from gmx_agent.core.units import angstrom_to_nm
 from gmx_agent.skills.params import (
     TrajectorySelectionParams,
@@ -91,8 +99,8 @@ class End2EndSkill(Skill[End2EndParams]):
     ) -> list[InputFile]:
         return describe_trajectory_inputs(params, strict_hash=strict_hash)
 
-    def pbc_check_inputs(self, params: End2EndParams) -> tuple[Path, Path]:
-        return pbc_check_trajectory_inputs(params)
+    def pbc_check_inputs(self, params: End2EndParams) -> PbcCheckInputs:
+        return pbc_check_trajectory_inputs(params, selection=params.selection)
 
     def run(self, ctx: SkillContext, params: End2EndParams) -> SkillResult:
         start = time.monotonic()

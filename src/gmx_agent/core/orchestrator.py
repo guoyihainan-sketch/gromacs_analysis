@@ -139,8 +139,11 @@ def _pbc_warnings_before_run(skill: Skill[Any], params: BaseModel, ctx: SkillCon
     check_inputs = skill.pbc_check_inputs(params)
     if check_inputs is None:
         return []
-    topology, trajectory = check_inputs
-    return ctx.backend.check_pbc(topology=topology, trajectory=trajectory)
+    return ctx.backend.check_pbc(
+        topology=check_inputs.topology,
+        trajectory=check_inputs.trajectory,
+        selection=check_inputs.selection,
+    )
 
 
 def _run_skill_worker(payload: WorkerPayload) -> StepExecution:

@@ -1,13 +1,15 @@
 """GROMACS subprocess backend for RMSD and RMSF (ticket 10).
 
 Uses native ``gmx rms`` / ``gmx rmsf`` with index groups resolved by name.
-OpenMP thread count is forwarded via ``-ntomp`` (FR-PAR-4).
+
+Neither tool accepts a thread-count option -- ``-ntomp`` belongs to ``mdrun``
+and a real GROMACS build exits non-zero on it. Set ``OMP_NUM_THREADS`` in the
+subprocess environment if thread control is ever needed here.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import tempfile
 from pathlib import Path
 
@@ -39,12 +41,6 @@ def _warn_approximate_selection(selection: str) -> None:
         _logger.warning(message)
 
 
-def _openmp_threads(*, frame_parallel: bool, n_workers: int | None) -> int:
-    if frame_parallel and n_workers is not None:
-        return max(1, n_workers)
-    return max(1, os.cpu_count() or 1)
-
-
 class GmxBackend(Backend):
     name = "gmx"
     capabilities = frozenset({Capability.RMSD, Capability.RMSF})
@@ -63,7 +59,9 @@ class GmxBackend(Backend):
         groups = load_index_groups(topology)
         fit_index = resolve_group_index(fit_name, groups)
         rmsd_index = resolve_group_index(rmsd_name, groups)
-        n_threads = _openmp_threads(frame_parallel=frame_parallel, n_workers=n_workers)
+        # `gmx rms` is single-threaded and takes no thread-count option; the
+        # frame-parallel request is carried by the MDAnalysis path only.
+        _ = (frame_parallel, n_workers)
 
         with tempfile.TemporaryDirectory(prefix="gmx-agent-rmsd-") as tmp:
             out_xvg = Path(tmp) / "rmsd.xvg"
@@ -78,8 +76,6 @@ class GmxBackend(Backend):
                     str(out_xvg),
                     "-xvg",
                     "none",
-                    "-ntomp",
-                    str(n_threads),
                 ],
                 stdin=f"{fit_index}\n{rmsd_index}\n",
             )
@@ -110,6 +106,11 @@ class GmxBackend(Backend):
                     "-o",
                     str(out_xvg),
                     "-res",
+                    # Superpose each frame on the reference before measuring
+                    # fluctuation, matching the MDAnalysis backend's AlignTraj
+                    # step. Without it the two backends report different
+                    # quantities for the same inputs.
+                    "-fit",
                     "-xvg",
                     "none",
                 ],

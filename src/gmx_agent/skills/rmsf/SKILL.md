@@ -8,9 +8,13 @@ validation: integration-tested
 
 # rmsf
 
-Computes per-residue root-mean-square fluctuation (RMSF) using
-`MDAnalysis.analysis.rms.RMSF` on the given atom selection (default: alpha
-carbons only, one atom per residue). Reports the mean, max, min, and
+Computes per-residue root-mean-square fluctuation (RMSF) on the given atom
+selection (default: alpha carbons only, one atom per residue). Every frame is
+least-squares superposed onto the reference structure over that same selection
+first, so the reported numbers are internal flexibility and not whole-body
+translation and rotation: the MDAnalysis backend runs
+`MDAnalysis.analysis.align.AlignTraj` before `MDAnalysis.analysis.rms.RMSF`,
+and the gmx backend passes `-fit` to `gmx rmsf`. Reports the mean, max, min, and
 standard deviation of the per-residue series (all in nm), the residue
 count, and the contiguous residue ranges whose RMSF sits at or above the
 75th percentile by default -- the "flexible regions" -- using the same

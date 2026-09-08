@@ -9,11 +9,19 @@ validation: integration-tested
 # pca
 
 Computes principal component analysis on a trajectory using
-`MDAnalysis.analysis.pca.PCA`. Aligns coordinates to the mean structure,
-fits the requested number of components, and reports per-component variance
-contribution fractions plus cumulative variance. The first two principal
-component projections are written as machine-readable artifacts for
-downstream free-energy landscape analysis (ticket 15).
+`MDAnalysis.analysis.pca.PCA`. Every frame is first least-squares superposed
+onto the **first frame** over the analysed selection (`gmx covar` fits by
+default too); pass `--no-align` to skip that and let rigid-body translation
+and rotation into the covariance matrix. The requested number of components
+is then fitted and reported as per-component variance contribution fractions
+plus cumulative variance. The first two principal component projections are
+written as machine-readable artifacts for downstream free-energy landscape
+analysis (ticket 15).
+
+The superposition is applied to the coordinates themselves (loaded with
+`in_memory=True`) rather than via `PCA(align=True)`, because
+`PCA.transform` re-reads the trajectory without aligning it: the projection
+artifact would otherwise still carry the rigid-body motion the fit removed.
 
 This analysis requires the full-trajectory mean structure to define the
 covariance matrix, so it cannot be split into independent per-frame chunks

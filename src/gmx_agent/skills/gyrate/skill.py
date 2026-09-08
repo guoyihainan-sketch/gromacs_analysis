@@ -23,7 +23,15 @@ from gmx_agent.core.artifact import (
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_gyrate_timeseries_and_histogram
-from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.core.skill import (
+    Metric,
+    MetricKind,
+    PbcCheckInputs,
+    Skill,
+    SkillContext,
+    SkillResult,
+    SkillStatus,
+)
 from gmx_agent.skills.params import (
     TrajectorySelectionParams,
     describe_trajectory_inputs,
@@ -56,8 +64,8 @@ class GyrateSkill(Skill[GyrateParams]):
     ) -> list[InputFile]:
         return describe_trajectory_inputs(params, strict_hash=strict_hash)
 
-    def pbc_check_inputs(self, params: GyrateParams) -> tuple[Path, Path]:
-        return pbc_check_trajectory_inputs(params)
+    def pbc_check_inputs(self, params: GyrateParams) -> PbcCheckInputs:
+        return pbc_check_trajectory_inputs(params, selection=params.selection)
 
     def run(self, ctx: SkillContext, params: GyrateParams) -> SkillResult:
         start = time.monotonic()

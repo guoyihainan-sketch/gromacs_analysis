@@ -120,11 +120,11 @@ graph TD
 | 技能 / 特性 | 验证状态 | 依据 |
 |---|---|---|
 | `rmsd` | `integration-tested` | 在 `tests/integration/` 里跑 MDAnalysis 演示轨迹；已钉死回归锚点（`rmsd_mean=0.437884 nm`，98 帧，`--demo`）。 |
-| `rmsf` | `integration-tested` | 同上；已钉死回归锚点（214 个残基上 `rmsf_mean=0.198534 nm`，柔性区段 `33-59/124-133/140-157`，`--demo`）。 |
+| `rmsf` | `integration-tested` | 同上；已钉死回归锚点（214 个残基上 `rmsf_mean=0.190457 nm`，柔性区段 `33-58/124-133/140-158`，`--demo`）。 |
 | `hbond` | `integration-tested` | 同上；已钉死回归锚点（每帧平均 `110.795918` 个氢键，榜首供受体对 `ARG71-ASP76(188)`，`--demo`）。 |
 | `gyrate` | `integration-tested` | 同上；已钉死回归锚点（`mean=1.812329 nm`，三主轴分量 `0.781858/0.971337/1.312757 nm`，`--demo`）。 |
-| `pca` | `integration-tested` | 同上；已钉死回归锚点（前三个主成分的 `cumulated_variance` 为 `0.892400/0.950081/0.965196`，`--demo`）。 |
-| `fel` | `integration-tested` | 同上；已钉死回归锚点（`n_basins=4`，`min=0.0`/`max=2.740311 kJ/mol`，`--demo`）。依赖 `pca`（自动跑）。 |
+| `pca` | `integration-tested` | 同上；已钉死回归锚点（前三个主成分的 `cumulated_variance` 为 `0.904496/0.953431/0.966961`，`--demo`）。 |
+| `fel` | `integration-tested` | 同上；已钉死回归锚点（`n_basins=3`，`min=0.0`/`max=1.728944 kJ/mol`，`--demo`）。依赖 `pca`（自动跑）。 |
 | `--react` 模式（`gmxa plan ... --react`） | `experimental` | 自主选择、不预先出计划的编排方式；在本项目面向的本地 7B 级模型上不稳定——见下方[实验特性：ReAct 模式](#实验特性react-模式gmxa-plan---react)。默认关闭。 |
 
 目前没有任何技能达到 `verified-against-gmx` 这一档：与真实 GROMACS 输出比对需要一个真实 MD 体系以及 `gmx` 算出的基准 `.xvg` 文件，两者都卡在外部数据交付上（见项目账本的 17 号票）。MDAnalysis 后端是本项目目前唯一实际交付的后端。

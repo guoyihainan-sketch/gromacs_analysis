@@ -161,11 +161,11 @@ Three tiers, applied honestly rather than aspirationally:
 | Skill / feature | Verification status | Basis |
 |---|---|---|
 | `rmsd` | `integration-tested` | Runs against the MDAnalysis demo trajectory in `tests/integration/`; regression-anchored (`rmsd_mean=0.437884 nm`, 98 frames, `--demo`). |
-| `rmsf` | `integration-tested` | Same as above; regression-anchored (`rmsf_mean=0.198534 nm` over 214 residues, flexible regions `33-59/124-133/140-157`, `--demo`). |
+| `rmsf` | `integration-tested` | Same as above; regression-anchored (`rmsf_mean=0.190457 nm` over 214 residues, flexible regions `33-58/124-133/140-158`, `--demo`). |
 | `hbond` | `integration-tested` | Same as above; regression-anchored (`mean=110.795918` H-bonds/frame, top pair `ARG71-ASP76(188)`, `--demo`). |
 | `gyrate` | `integration-tested` | Same as above; regression-anchored (`mean=1.812329 nm`, three principal-axis components `0.781858/0.971337/1.312757 nm`, `--demo`). |
-| `pca` | `integration-tested` | Same as above; regression-anchored (`cumulated_variance` first three components `0.892400/0.950081/0.965196`, `--demo`). |
-| `fel` | `integration-tested` | Same as above; regression-anchored (`n_basins=4`, `min=0.0`/`max=2.740311 kJ/mol`, `--demo`). Requires `pca` (auto-run). |
+| `pca` | `integration-tested` | Same as above; regression-anchored (`cumulated_variance` first three components `0.904496/0.953431/0.966961`, `--demo`). |
+| `fel` | `integration-tested` | Same as above; regression-anchored (`n_basins=3`, `min=0.0`/`max=1.728944 kJ/mol`, `--demo`). Requires `pca` (auto-run). |
 | `--react` mode (`gmxa plan ... --react`) | `experimental` | Autonomous, no-upfront-plan orchestration; unstable on the local 7B-class models this project targets — see [Experimental: ReAct mode](#experimental-react-mode-gmxa-plan---react) below. Off by default. |
 
 No skill currently holds `verified-against-gmx`: comparing against real GROMACS

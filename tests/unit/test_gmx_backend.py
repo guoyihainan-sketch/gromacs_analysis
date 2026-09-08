@@ -13,7 +13,14 @@ from gmx_agent.core.errors import BackendError, UserInputError
 _FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "gmx"
 
 
-def test_compute_rmsd_builds_argv_with_ntomp_and_group_stdin(monkeypatch, tmp_path: Path) -> None:
+def test_compute_rmsd_builds_argv_without_ntomp_and_with_group_stdin(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """`gmx rms` is a legacy analysis tool; `-ntomp` is an mdrun option and a
+    real GROMACS build rejects it with "Unknown command-line option". The
+    previous version of this test asserted `-ntomp` was present, which kept
+    the bug alive. Thread control belongs in the environment (OMP_NUM_THREADS).
+    """
     # load_index_groups reads a sibling .ndx next to the topology path.
     top = tmp_path / "system.tpr"
     top.write_text("stub")
@@ -44,8 +51,10 @@ def test_compute_rmsd_builds_argv_with_ntomp_and_group_stdin(monkeypatch, tmp_pa
 
     args = captured["args"]
     assert args[0] == "rms"
-    assert "-ntomp" in args
-    assert args[args.index("-ntomp") + 1] == "4"
+    assert "-ntomp" not in args
+    # `gmx rms` mass-weights by default; the MDAnalysis backend was changed to
+    # match, so nothing here may turn it off.
+    assert "-mw" not in args
     assert captured["stdin"] == "2\n3\n"  # Backbone #2, C-alpha #3
     assert result.rmsd_nm == [0.1, 0.2]
 
@@ -65,6 +74,31 @@ def test_compute_rmsd_unknown_group_raises_user_input_error(monkeypatch, tmp_pat
             trajectory=traj,
             selection="protein and name CA",
         )
+
+
+def test_compute_rmsf_requests_least_squares_fit(monkeypatch, tmp_path: Path) -> None:
+    """Without -fit, `gmx rmsf` reports rigid-body motion as flexibility --
+    a different quantity from the MDAnalysis backend's superposed RMSF.
+    """
+    top = tmp_path / "system.tpr"
+    top.write_text("stub")
+    ndx = tmp_path / "system.ndx"
+    ndx.write_text(_FIXTURES.joinpath("sample.ndx").read_text())
+    traj = tmp_path / "traj.xtc"
+    traj.write_text("stub")
+
+    captured: dict[str, object] = {}
+
+    def fake_run(args, *, stdin, timeout_s=None, capture_max_bytes=None, cwd=None):
+        captured["args"] = args
+        Path(args[args.index("-o") + 1]).write_text("1 0.11\n")
+        return GmxCommandResult(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.gmx_backend.run_gmx_command", fake_run)
+
+    GmxBackend().compute_rmsf(topology=top, trajectory=traj, selection="protein")
+
+    assert "-fit" in captured["args"]
 
 
 def test_compute_rmsf_parses_residue_column(monkeypatch, tmp_path: Path) -> None:

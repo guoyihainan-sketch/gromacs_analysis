@@ -30,6 +30,13 @@ def test_run_pca_demo_exits_zero_and_prints_variance_metrics() -> None:
     assert "Traceback" not in result.output
 
 
+def test_run_pca_demo_accepts_the_no_align_escape_hatch() -> None:
+    result = runner.invoke(app, ["run", "pca", "--demo", "--no-align"])
+
+    assert result.exit_code == 0, result.output
+    assert "Traceback" not in result.output
+
+
 def test_run_help_lists_the_pca_subcommand() -> None:
     result = runner.invoke(app, ["run", "--help"])
 

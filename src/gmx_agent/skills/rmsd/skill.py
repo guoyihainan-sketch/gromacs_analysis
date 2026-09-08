@@ -1,4 +1,11 @@
-"""RMSD skill: root-mean-square deviation of a trajectory against its first frame.
+"""RMSD skill: mass-weighted root-mean-square deviation against a reference structure.
+
+Both backends mass-weight (`gmx rms` does so by default; the MDAnalysis
+backend passes ``weights="mass"`` to match). They differ in *reference*: the
+MDAnalysis path fits every frame against **frame 0 of the trajectory**, while
+`gmx rms` fits against the structure named by ``-s``, i.e. the topology. On a
+trajectory whose first frame is that structure the two agree; otherwise the
+absolute values are offset. See ARCHITECTURE.md section 7.
 
 The tracer bullet for the whole framework -- see ticket 03. `--demo` runs
 against MDAnalysis's own bundled AdK test trajectory so the command works
@@ -22,7 +29,15 @@ from gmx_agent.core.artifact import (
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_rmsd_timeseries
-from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.core.skill import (
+    Metric,
+    MetricKind,
+    PbcCheckInputs,
+    Skill,
+    SkillContext,
+    SkillResult,
+    SkillStatus,
+)
 from gmx_agent.skills.params import (
     TrajectorySelectionParams,
     describe_trajectory_inputs,
@@ -62,7 +77,7 @@ def _is_converged(rmsd_nm: list[float]) -> bool:
 @register
 class RmsdSkill(Skill[RmsdParams]):
     name = "rmsd"
-    description = "Root-mean-square deviation of a trajectory against its first frame."
+    description = "Mass-weighted root-mean-square deviation against a reference structure."
     # `produces` is artifact *kinds*, not metric names (the PRD's DAG and
     # ArtifactStore.get(kind, ...) both key on this). rmsd emits exactly one
     # artifact here: the per-frame series as machine-readable JSON. The
@@ -74,8 +89,8 @@ class RmsdSkill(Skill[RmsdParams]):
     def describe_inputs(self, params: RmsdParams, *, strict_hash: bool = False) -> list[InputFile]:
         return describe_trajectory_inputs(params, strict_hash=strict_hash)
 
-    def pbc_check_inputs(self, params: RmsdParams) -> tuple[Path, Path]:
-        return pbc_check_trajectory_inputs(params)
+    def pbc_check_inputs(self, params: RmsdParams) -> PbcCheckInputs:
+        return pbc_check_trajectory_inputs(params, selection=params.selection)
 
     def run(self, ctx: SkillContext, params: RmsdParams) -> SkillResult:
         start = time.monotonic()

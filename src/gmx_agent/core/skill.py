@@ -75,6 +75,25 @@ class Metric:
 
 
 @dataclass(frozen=True)
+class PbcCheckInputs:
+    """What the orchestrator needs to PBC-check a skill's inputs.
+
+    `selection` carries the atom group the skill will actually analyse, so
+    the centre-of-mass criterion in `core/pbc.py` tracks the same atoms the
+    skill's numbers come from, and the span criterion has a bounding box to
+    measure when the topology's bonds cannot name molecules. The whole system
+    is a valid answer here -- the span criterion then groups per molecule --
+    but it is the one selection with no such fallback, so whenever coverage
+    is short of every connectable atom the check is reported as limited. A
+    skill that can name a selection should.
+    """
+
+    topology: Path
+    trajectory: Path
+    selection: str
+
+
+@dataclass(frozen=True)
 class SkillContext:
     """Everything a Skill needs to run that isn't its own parameters.
 
@@ -156,8 +175,8 @@ class Skill(ABC, Generic[ParamsT]):
         """
         return []
 
-    def pbc_check_inputs(self, params: ParamsT) -> tuple[Path, Path] | None:
-        """(topology, trajectory) to heuristically PBC-check before `run()` computes.
+    def pbc_check_inputs(self, params: ParamsT) -> PbcCheckInputs | None:
+        """Inputs to heuristically PBC-check before `run()` computes.
 
         Default is `None`: this skill does not itself load a trajectory into
         a `Backend`/MDAnalysis `Universe` -- it only reads an artifact from a

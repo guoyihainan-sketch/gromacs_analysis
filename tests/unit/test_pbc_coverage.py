@@ -14,6 +14,12 @@ trajectory, or it declares no override and this test demands a non-empty
 `requires` (i.e. a documented, structural reason it delegates the check to
 an upstream skill) rather than accepting the omission on faith.
 
+The `solvated_system` fixture is also where multi-molecule span grouping gets
+exercised against real skills (501 fragments over 1660 atoms). The bundled
+demo `PSF` is a single fragment, so `--demo` never reaches the grouping path
+at integration level; swapping the demo data for a solvated system is the
+only way to close that and is not worth it for a pre-check.
+
 Deliberately not gated on "does `Params` have a `demo` field" or any other
 duck-typed heuristic (see `test_unit_contract.py::_skill_supports_demo` for
 the anti-pattern this test avoids repeating) -- it calls
@@ -23,15 +29,36 @@ contract itself.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
-from gmx_agent.skills.registry import all_skills
+from gmx_agent.core.pbc import WHOLE_SYSTEM_SELECTION
+from gmx_agent.core.skill import Skill
+from gmx_agent.skills.discovery import discover_builtin_skills
+from gmx_agent.skills.registry import all_skills, get_skill
 
 pytest.importorskip("MDAnalysisTests")
+
+# Not any skill's default, so a `PbcCheckInputs` carrying it can only have got
+# it by being threaded through from the params the skill will actually run on.
+PLUMBING_PROBE_SELECTION = "backbone and resid 1-10"
+
+# Parametrisation is resolved at collection time, before any other test module
+# has necessarily imported a skill package.
+discover_builtin_skills()
+
+
+def _skills_overriding_pbc_check_inputs() -> list[str]:
+    return sorted(
+        name
+        for name, skill_cls in all_skills().items()
+        if skill_cls.pbc_check_inputs is not Skill.pbc_check_inputs
+    )
 
 
 @pytest.fixture
@@ -101,8 +128,11 @@ def test_every_skill_checks_pbc_or_explicitly_delegates_to_a_required_upstream_s
             delegated.append(name)
             continue
 
-        resolved_topology, resolved_trajectory = check_inputs
-        warnings = backend.check_pbc(topology=resolved_topology, trajectory=resolved_trajectory)
+        warnings = backend.check_pbc(
+            topology=check_inputs.topology,
+            trajectory=check_inputs.trajectory,
+            selection=check_inputs.selection,
+        )
         assert warnings, (
             f"skill '{name}' declares pbc_check_inputs() but no warning was "
             "produced for a synthetic PBC-violating trajectory -- either the "
@@ -117,3 +147,96 @@ def test_every_skill_checks_pbc_or_explicitly_delegates_to_a_required_upstream_s
     assert checked, "no registered skill exercised pbc_check_inputs(); registry discovery broke"
     assert set(checked) >= {"rmsd", "rmsf", "hbond", "gyrate", "pca"}
     assert "fel" in delegated
+
+
+def test_the_plumbing_guard_below_covers_every_skill_that_checks_pbc() -> None:
+    """Non-vacuity guard: parametrising over an empty list runs zero tests."""
+    assert set(_skills_overriding_pbc_check_inputs()) >= {
+        "rmsd",
+        "rmsf",
+        "hbond",
+        "gyrate",
+        "pca",
+        "end2end",
+    }
+
+
+@pytest.mark.parametrize("skill_name", _skills_overriding_pbc_check_inputs())
+def test_every_pbc_checking_skill_flags_a_solute_broken_across_the_boundary(
+    skill_name: str, solvated_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """A solute split across the periodic boundary corrupts every quantity
+    these skills compute, so no skill may be blind to it -- including one
+    like `hbond` that analyses the whole system and therefore declares no
+    selection of its own.
+    """
+    topology, trajectory = solvated_system(broken_protein=True)
+    skill_cls: type[Skill[Any]] = get_skill(skill_name)
+    params = skill_cls.Params(topology=topology, trajectory=trajectory)
+
+    check_inputs = skill_cls().pbc_check_inputs(params)
+
+    assert check_inputs is not None
+    warnings = MDAnalysisBackend().check_pbc(
+        topology=check_inputs.topology,
+        trajectory=check_inputs.trajectory,
+        selection=check_inputs.selection,
+    )
+    assert any("molecule maximum span" in warning for warning in warnings), warnings
+
+
+@pytest.mark.parametrize("connectivity", ["none", "partial"])
+@pytest.mark.parametrize("skill_name", _skills_overriding_pbc_check_inputs())
+def test_no_skill_silently_passes_a_broken_solute_on_a_topology_without_usable_bonds(
+    skill_name: str, connectivity: str, solvated_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """`--topology` advertises .psf/.gro/.pdb and two of those three carry no
+    usable connectivity: a `.gro` has no bonds at all, and an ordinary `.pdb`
+    has CONECT for its ligand only. Neither may cost a skill its detection.
+
+    A skill that names a selection can still be answered exactly -- the
+    bounding box of the atoms it analyses needs no bond records. A
+    whole-system skill cannot, and must then be told the criterion was
+    skipped rather than handed an all-clear.
+    """
+    topology, trajectory = solvated_system(broken_protein=True, connectivity=connectivity)
+    skill_cls: type[Skill[Any]] = get_skill(skill_name)
+    params = skill_cls.Params(topology=topology, trajectory=trajectory)
+
+    check_inputs = skill_cls().pbc_check_inputs(params)
+
+    assert check_inputs is not None
+    warnings = MDAnalysisBackend().check_pbc(
+        topology=check_inputs.topology,
+        trajectory=check_inputs.trajectory,
+        selection=check_inputs.selection,
+    )
+    expected = (
+        "identify individual molecules"
+        if check_inputs.selection == WHOLE_SYSTEM_SELECTION
+        else "molecule maximum span"
+    )
+    assert any(expected in warning for warning in warnings), warnings
+
+
+@pytest.mark.parametrize("skill_name", _skills_overriding_pbc_check_inputs())
+def test_pbc_check_inputs_carries_the_selection_the_skill_will_analyse(
+    skill_name: str,
+) -> None:
+    """The span heuristic measures whatever group it is handed, so every skill
+    must hand it the group it actually analyses. A skill that quietly falls
+    back to the whole-system default turns its own PBC pre-check into a
+    measurement of the solvent box.
+    """
+    skill_cls: type[Skill[Any]] = get_skill(skill_name)
+    has_selection = "selection" in skill_cls.Params.model_fields
+    params = skill_cls.Params(
+        demo=True,
+        **({"selection": PLUMBING_PROBE_SELECTION} if has_selection else {}),
+    )
+
+    check_inputs = skill_cls().pbc_check_inputs(params)
+
+    assert check_inputs is not None
+    expected = PLUMBING_PROBE_SELECTION if has_selection else WHOLE_SYSTEM_SELECTION
+    assert check_inputs.selection == expected

@@ -16,7 +16,7 @@ def test_skills_list_includes_rmsd_with_summary_and_validation_status() -> None:
 
     assert result.exit_code == 0
     assert "rmsd" in result.stdout
-    assert "Root-mean-square deviation" in result.stdout
+    assert "root-mean-square deviation" in result.stdout
     assert "[integration-tested]" in result.stdout
 
 
