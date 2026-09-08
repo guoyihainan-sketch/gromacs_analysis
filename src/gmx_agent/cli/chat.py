@@ -79,10 +79,6 @@ _WELCOME_TEXT = (
 )
 
 
-class ChatTurnError(UserInputError):
-    """One chat turn's request could not be parsed, validated, or executed."""
-
-
 def _read_previous_trace_steps(run_dir: Path) -> list[TraceStep]:
     if not (run_dir / TRACE_FILENAME).is_file():
         return []
@@ -110,7 +106,7 @@ def resolve_turn_plan(
     raw_text = generate_text(prompt)
     raw_dict = extract_json_from_model_text(raw_text)
     if not isinstance(raw_dict, dict):
-        raise ChatTurnError("model output must be a JSON object")
+        raise UserInputError("model output must be a JSON object")
     user_plan = user_plan_from_model_dict(raw_dict)
     validate_user_plan(user_plan)
     return user_plan, prompt
@@ -358,7 +354,6 @@ def chat_command(ctx: typer.Context) -> None:
 
 
 __all__ = [
-    "ChatTurnError",
     "chat_command",
     "execute_turn",
     "render_status",

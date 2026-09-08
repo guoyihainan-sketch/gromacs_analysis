@@ -47,7 +47,7 @@ def _serialize_input(input_file: InputFile, hash_mode: str) -> dict[str, object]
     }
 
 
-def fingerprint_payload(
+def _fingerprint_payload(
     *,
     input_files: Sequence[InputFile],
     params: BaseModel | Mapping[str, Any],
@@ -84,7 +84,7 @@ def compute_step_fingerprint(
     hash_mode: str = HASH_MODE_IDENTITY,
     upstream_fingerprints: Mapping[str, str] | None = None,
 ) -> str:
-    payload = fingerprint_payload(
+    payload = _fingerprint_payload(
         input_files=input_files,
         params=params,
         skill_version=skill_version,
@@ -133,5 +133,4 @@ __all__ = [
     "HASH_MODE_IDENTITY",
     "compute_step_fingerprint",
     "fingerprint_for_skill_step",
-    "fingerprint_payload",
 ]

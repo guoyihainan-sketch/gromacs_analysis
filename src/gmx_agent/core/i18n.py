@@ -16,6 +16,7 @@ from gmx_agent.core.errors import InternalError
 
 _STRINGS_EN: dict[str, str] = {
     "run.backend_label": "backend",
+    "run.backend_requested": "requested backend: {requested} (using {resolved})",
     "run.cache_hit_suffix": ", cache hit",
     "run.result_line": "{skill} ({backend} {backend_label}, {duration_s:.3f}s{cache_note})",
     "run.metrics_table_column_name": "Metric",
@@ -31,6 +32,7 @@ _STRINGS_EN: dict[str, str] = {
 
 _STRINGS_ZH: dict[str, str] = {
     "run.backend_label": "后端",
+    "run.backend_requested": "请求的后端：{requested}（实际使用 {resolved}）",
     "run.cache_hit_suffix": "，缓存命中",
     "run.result_line": "{skill} ({backend} {backend_label}, {duration_s:.3f}s{cache_note})",
     "run.metrics_table_column_name": "指标",

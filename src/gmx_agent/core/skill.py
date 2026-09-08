@@ -113,8 +113,8 @@ class SkillContext:
     sketch): a skill resolves its own inputs from its own `Params` (rmsd's
     `--demo` resolution lives in the skill, not here). Sharing an input
     across skills that both need it is ticket 08's DAG problem. Likewise, no
-    `n_workers`/`frame_parallel` here -- those belong to the parallel
-    orchestration tickets (08, 16), not to this ticket's run-directory scope.
+    `frame_parallel` and `n_workers` come from CLI `--frame-parallel` and
+    `--workers`; skills forward them to `Backend.compute_*`.
     """
 
     backend: Backend
@@ -124,6 +124,7 @@ class SkillContext:
     artifacts: ArtifactStore
     strict_hash: bool = False
     frame_parallel: bool = False
+    n_workers: int | None = None
 
 
 @dataclass

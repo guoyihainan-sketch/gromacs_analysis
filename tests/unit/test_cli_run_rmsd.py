@@ -20,6 +20,38 @@ def _run_root_under_tmp_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs"))
 
 
+def test_run_rmsd_demo_reports_requested_and_resolved_backend() -> None:
+    result = runner.invoke(app, ["run", "rmsd", "--demo", "--backend", "mdanalysis"])
+
+    assert result.exit_code == 0, result.output
+    assert "requested backend: mdanalysis" in result.stdout
+    assert "using mdanalysis" in result.stdout
+
+
+def test_run_rmsd_workers_reaches_compute_rmsd(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    seen: dict[str, int | None] = {}
+    original = MDAnalysisBackend.compute_rmsd
+
+    def spy(
+        self: MDAnalysisBackend,
+        *args: object,
+        n_workers: int | None = None,
+        **kwargs: object,
+    ) -> object:
+        seen["n_workers"] = n_workers
+        return original(self, *args, n_workers=n_workers, **kwargs)
+
+    monkeypatch.setattr(MDAnalysisBackend, "compute_rmsd", spy)
+    result = runner.invoke(app, ["run", "rmsd", "--demo", "--workers", "3"])
+
+    assert result.exit_code == 0, result.output
+    assert seen["n_workers"] == 3
+
+
 def test_run_rmsd_demo_exits_zero_and_prints_summary_statistics() -> None:
     result = runner.invoke(app, ["run", "rmsd", "--demo"])
 

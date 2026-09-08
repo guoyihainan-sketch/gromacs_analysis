@@ -9,11 +9,9 @@ shipped by earlier tickets:
   sized by its `max_workers` argument.
 * Frame-level parallelism (ticket 16): `Backend.compute_rmsd`/`compute_hbonds`/
   `compute_gyrate`'s own `frame_parallel`/`n_workers` keyword arguments. This
-  benchmark calls the `Backend` directly rather than through a `Skill.run()`
-  (which today always passes `n_workers=None`, i.e. "let MDAnalysis pick"),
-  because `n_workers` is the only lever this axis exposes for a caller who
-  wants a controlled degree of parallelism -- the `Backend` ABC already
-  supports it; no skill or orchestrator code changes to expose it here.
+  benchmark calls the `Backend` directly rather than through a `Skill.run()`.
+  CLI `--workers` fills `SkillContext.n_workers` on the skill path; here the
+  same keyword is the lever for a controlled degree of parallelism.
 
 Every measurement below runs against the bundled MDAnalysis AdK test
 trajectory (the same PSF/DCD every skill's own `--demo` flag resolves to),

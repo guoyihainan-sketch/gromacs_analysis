@@ -10,11 +10,15 @@ from gmx_agent.core.errors import BackendError
 _FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "gmx"
 
 
-def test_parse_normal_xvg_with_metadata_and_multiple_columns() -> None:
+def test_parse_xvg_skips_at_metadata_because_gmx_uses_xvg_none() -> None:
+    """Both production gmx call sites pass `-xvg none`, so `@` headers never
+    arrive. Inventing a unit parse from fixture headers would not see real
+    GROMACS output; keep `-xvg none` and ignore metadata lines.
+    """
     series = parse_xvg_file(_FIXTURES / "normal.xvg")
-    assert series.title == "RMSD"
-    assert series.x_label == "Time (ps)"
-    assert series.y_label == "RMSD (nm)"
+    assert series.title == ""
+    assert series.x_label == "Time"
+    assert series.y_label == "Value"
     assert series.x_values == [0.0, 1.0, 2.0]
     assert series.y_columns == [[0.10, 0.15, 0.12], [0.20, 0.25, 0.22]]
 

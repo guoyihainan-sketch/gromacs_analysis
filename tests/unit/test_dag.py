@@ -81,3 +81,8 @@ def test_build_execution_plan_parallel_layer_for_independent_targets() -> None:
 
     assert plan.layers == (("rmsd", "rmsf"),)
     assert plan.targets == ("rmsd", "rmsf")
+
+
+def test_build_execution_plan_rejects_empty_targets() -> None:
+    with pytest.raises(InternalError, match="at least one target"):
+        build_execution_plan([], get_skill=lambda name: _make_stub(name))

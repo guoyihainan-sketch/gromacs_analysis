@@ -125,7 +125,7 @@ class RmsfSkill(TrajectorySkill[RmsfParams]):
             trajectory=trajectory,
             selection=params.selection,
             frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
-            n_workers=None,
+            n_workers=ctx.n_workers,
         )
         resids = backend_result.resids
         rmsf_nm = backend_result.rmsf_nm

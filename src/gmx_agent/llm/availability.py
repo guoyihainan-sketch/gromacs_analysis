@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from gmx_agent.config.settings import Settings
-from gmx_agent.llm.probe import probe_ollama_available
+from gmx_agent.core.errors import LLMError
+from gmx_agent.llm.probe import fetch_ollama_tags, probe_ollama_available
 
 LLM_UNAVAILABLE_HINT = (
     "LLM features need a local inference service. Optional setup: scripts/setup_ollama.sh"
@@ -31,10 +32,18 @@ def reset_probe_cache() -> None:
     _probe_cache = _ProbeCacheState()
 
 
+def _model_in_tags(model: str, tags: Sequence[str]) -> bool:
+    wanted = model.strip()
+    if not wanted:
+        return False
+    return any(tag == wanted or tag.startswith(f"{wanted}:") for tag in tags)
+
+
 def is_llm_available(
     settings: Settings,
     *,
     probe: Callable[[Settings], bool] = probe_ollama_available,
+    fetch_tags: Callable[[Settings], list[str]] = fetch_ollama_tags,
 ) -> bool:
     now = time.monotonic()
 
@@ -46,6 +55,13 @@ def is_llm_available(
         return _probe_cache.cached_result
 
     result = probe(settings)
+    if result:
+        try:
+            tags = fetch_tags(settings)
+        except LLMError:
+            result = False
+        else:
+            result = _model_in_tags(settings.llm_model, tags)
 
     _probe_cache.cached_result = result
     _probe_cache.cached_at = now

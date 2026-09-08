@@ -83,7 +83,7 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
             trajectory=trajectory,
             selection=params.selection,
             frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
-            n_workers=None,
+            n_workers=ctx.n_workers,
         )
         rmsd_nm = backend_result.rmsd_nm
         n_frames = len(rmsd_nm)

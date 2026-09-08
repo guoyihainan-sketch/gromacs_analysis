@@ -56,7 +56,7 @@ class GyrateSkill(TrajectorySkill[GyrateParams]):
             trajectory=trajectory,
             selection=params.selection,
             frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
-            n_workers=None,
+            n_workers=ctx.n_workers,
         )
         gyrate_nm = backend_result.gyrate_nm
         axis1_nm = backend_result.axis1_nm

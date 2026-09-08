@@ -96,6 +96,8 @@ def _build_run_output_payload(
     resumed_from: str | None,
     trace_steps: list[TraceStep],
     status: str,
+    requested_backend: str | None = None,
+    resolved_backend: str | None = None,
 ) -> dict[str, object]:
     from gmx_agent.core.run_directory import _trace_step_to_json
 
@@ -104,6 +106,8 @@ def _build_run_output_payload(
         "run_dir": str(run_dir) if run_dir is not None else None,
         "status": status,
         "resumed_from": resumed_from,
+        "requested_backend": requested_backend,
+        "resolved_backend": resolved_backend,
         "steps": [_trace_step_to_json(step) for step in trace_steps],
     }
 
@@ -317,6 +321,15 @@ def run_from_targets(
             required_capabilities=_collect_required_capabilities(plan),
         )
         resolved_backend = resolution.backend
+        if not _json_output_mode(output_format):
+            typer.echo(
+                translate(
+                    "run.backend_requested",
+                    locale,
+                    requested=resolution.requested,
+                    resolved=resolved_backend.name,
+                )
+            )
 
         started, previous_trace = prepare_started_run(
             settings=state.settings,
@@ -477,6 +490,8 @@ def run_from_targets(
                 resumed_from=started.resumed_from,
                 trace_steps=trace_steps,
                 status=run_status,
+                requested_backend=resolution.requested,
+                resolved_backend=resolved_backend.name,
             )
         )
     else:
@@ -541,7 +556,8 @@ def _common_run_parameters() -> list[inspect.Parameter]:
                 "--workers",
                 min=1,
                 help=(
-                    "Maximum parallel worker processes for multi-skill runs. "
+                    "L1 process-pool size for multi-skill runs, and L2 "
+                    "`n_workers` forwarded to `Backend.compute_*`. "
                     f"Default: min(CPU cores, step count) ({os.cpu_count() or 1} cores detected)."
                 ),
             ),
@@ -618,13 +634,13 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         output: str = "text",
         **kwargs: Any,
     ) -> None:
-        _ = workers  # single-skill runs stay in-process unless --step-timeout is set
         run_from_targets(
             ctx,
             [skill_cls.name],
             verbose=verbose,
             resume=resume,
             strict_hash=strict_hash,
+            workers=workers,
             step_timeout=step_timeout,
             frame_parallel=frame_parallel,
             backend_choice=backend,

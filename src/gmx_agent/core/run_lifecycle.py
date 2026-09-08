@@ -322,6 +322,7 @@ def execute_plan(
             workers_override=workers,
         ),
         frame_parallel=frame_parallel,
+        n_workers=workers,
         executor_factory=executor_factory,
         step_timeout_s=step_timeout_s,
         step_cache_policy=cache_policy,

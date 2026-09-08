@@ -46,7 +46,7 @@ if hasattr(multiprocessing, "set_forkserver_preload"):
 
 
 @dataclass(frozen=True)
-class WorkerPayload:
+class _WorkerPayload:
     skill_name: str
     params_dict: dict[str, Any]
     trace_id: str
@@ -56,6 +56,7 @@ class WorkerPayload:
     strict_hash: bool
     upstream_artifacts: tuple[Artifact, ...] = ()
     frame_parallel: bool = False
+    n_workers: int | None = None
     # Fingerprints of every step already placed in this run so far, keyed
     # by skill name (not pre-filtered to this skill's own `requires`; the
     # worker does that filtering itself -- mirrors `upstream_artifacts`
@@ -146,7 +147,7 @@ def _pbc_warnings_before_run(skill: Skill[Any], params: BaseModel, ctx: SkillCon
     )
 
 
-def _run_skill_worker(payload: WorkerPayload) -> StepExecution:
+def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
     set_trace_id(payload.trace_id)
     worker_trace_id = get_trace_id()
     start = time.monotonic()
@@ -166,6 +167,7 @@ def _run_skill_worker(payload: WorkerPayload) -> StepExecution:
         artifacts=artifact_store,
         strict_hash=payload.strict_hash,
         frame_parallel=payload.frame_parallel,
+        n_workers=payload.n_workers,
     )
     skill = skill_cls()
     fingerprint, input_files_list = fingerprint_for_skill_step(
@@ -214,6 +216,7 @@ def execute_plan_layer(
     strict_hash: bool,
     max_workers: int,
     frame_parallel: bool = False,
+    n_workers: int | None = None,
     executor_factory: ExecutorFactory | None = None,
     upstream_artifacts: Sequence[Artifact] = (),
     upstream_fingerprints: Mapping[str, str] | None = None,
@@ -223,7 +226,7 @@ def execute_plan_layer(
         return []
     settings_dict = settings.model_dump(mode="json")
     payloads = [
-        WorkerPayload(
+        _WorkerPayload(
             skill_name=name,
             params_dict=params_by_skill[name].model_dump(mode="json"),
             trace_id=trace_id,
@@ -233,6 +236,7 @@ def execute_plan_layer(
             strict_hash=strict_hash,
             upstream_artifacts=tuple(upstream_artifacts),
             frame_parallel=frame_parallel,
+            n_workers=n_workers,
             upstream_fingerprints=dict(upstream_fingerprints or {}),
         )
         for name in layer
@@ -312,6 +316,7 @@ def run_skill_in_process(
         artifacts=skill_ctx.artifacts,
         strict_hash=skill_ctx.strict_hash,
         frame_parallel=frame_parallel,
+        n_workers=skill_ctx.n_workers,
     )
     start = time.monotonic()
     skill = skill_cls()
@@ -361,6 +366,7 @@ def execute_execution_plan(
     strict_hash: bool,
     max_workers: int,
     frame_parallel: bool = False,
+    n_workers: int | None = None,
     executor_factory: ExecutorFactory | None = None,
     step_timeout_s: float | None = None,
     step_cache_policy: StepCachePolicy | None = None,
@@ -472,6 +478,7 @@ def execute_execution_plan(
                 strict_hash=strict_hash,
                 max_workers=max_workers,
                 frame_parallel=frame_parallel,
+                n_workers=n_workers,
                 executor_factory=executor_factory,
                 upstream_artifacts=tuple(artifact_store.all()),
                 upstream_fingerprints=computed_fingerprints,
@@ -488,6 +495,7 @@ def execute_execution_plan(
                 artifacts=artifact_store,
                 strict_hash=strict_hash,
                 frame_parallel=frame_parallel,
+                n_workers=n_workers,
             )
             for skill_name in to_run:
                 if hooks is not None and hooks.on_step_start is not None:
@@ -510,7 +518,6 @@ __all__ = [
     "PlanExecutionHooks",
     "StepCachePolicy",
     "StepExecution",
-    "WorkerPayload",
     "default_worker_count",
     "execute_execution_plan",
     "execute_plan_layer",

@@ -19,6 +19,10 @@ def _clear_probe_cache() -> None:
     reset_probe_cache()
 
 
+def _tags_include_configured_model(settings: Settings) -> list[str]:
+    return [settings.llm_model]
+
+
 def test_is_llm_available_delegates_to_injected_probe() -> None:
     settings = Settings()
     seen: list[Settings] = []
@@ -27,8 +31,37 @@ def test_is_llm_available_delegates_to_injected_probe() -> None:
         seen.append(arg)
         return True
 
-    assert is_llm_available(settings, probe=fake_probe) is True
+    assert (
+        is_llm_available(settings, probe=fake_probe, fetch_tags=_tags_include_configured_model)
+        is True
+    )
     assert seen == [settings]
+
+
+def test_is_llm_available_false_when_configured_model_missing_from_tags() -> None:
+    settings = Settings(llm_model="llama3.2")
+
+    assert (
+        is_llm_available(
+            settings,
+            probe=lambda _settings: True,
+            fetch_tags=lambda _settings: ["mistral:latest"],
+        )
+        is False
+    )
+
+
+def test_is_llm_available_true_when_tags_include_model_tag_suffix() -> None:
+    settings = Settings(llm_model="llama3.2")
+
+    assert (
+        is_llm_available(
+            settings,
+            probe=lambda _settings: True,
+            fetch_tags=lambda _settings: ["llama3.2:latest"],
+        )
+        is True
+    )
 
 
 def test_llm_unavailable_hint_references_optional_install_script() -> None:
@@ -43,8 +76,14 @@ def test_is_llm_available_caches_probe_result_within_ttl() -> None:
         calls.append(1)
         return True
 
-    assert is_llm_available(settings, probe=counting_probe) is True
-    assert is_llm_available(settings, probe=counting_probe) is True
+    assert (
+        is_llm_available(settings, probe=counting_probe, fetch_tags=_tags_include_configured_model)
+        is True
+    )
+    assert (
+        is_llm_available(settings, probe=counting_probe, fetch_tags=_tags_include_configured_model)
+        is True
+    )
     assert len(calls) == 1
 
 
@@ -59,13 +98,22 @@ def test_is_llm_available_refreshes_cache_after_ttl(monkeypatch: pytest.MonkeyPa
         calls.append(1)
         return True
 
-    assert is_llm_available(settings, probe=counting_probe) is True
+    assert (
+        is_llm_available(settings, probe=counting_probe, fetch_tags=_tags_include_configured_model)
+        is True
+    )
     clock["t"] += 5.0
-    assert is_llm_available(settings, probe=counting_probe) is True
+    assert (
+        is_llm_available(settings, probe=counting_probe, fetch_tags=_tags_include_configured_model)
+        is True
+    )
     assert len(calls) == 1
 
     clock["t"] += 6.0
-    assert is_llm_available(settings, probe=counting_probe) is True
+    assert (
+        is_llm_available(settings, probe=counting_probe, fetch_tags=_tags_include_configured_model)
+        is True
+    )
     assert len(calls) == 2
 
 
@@ -102,7 +150,13 @@ def test_reset_probe_cache_clears_cached_state(monkeypatch: pytest.MonkeyPatch) 
         calls.append(1)
         return True
 
-    assert is_llm_available(settings, probe=counting_probe) is True
+    assert (
+        is_llm_available(settings, probe=counting_probe, fetch_tags=_tags_include_configured_model)
+        is True
+    )
     reset_probe_cache()
-    assert is_llm_available(settings, probe=counting_probe) is True
+    assert (
+        is_llm_available(settings, probe=counting_probe, fetch_tags=_tags_include_configured_model)
+        is True
+    )
     assert len(calls) == 2

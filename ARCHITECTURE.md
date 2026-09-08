@@ -119,7 +119,7 @@ MDAnalysis work is **CPU-bound**; Python threads contend on the GIL. Process poo
 | Axis | Mechanism | CLI |
 |---|---|---|
 | **L1 — cross-task** | DAG layers → `ProcessPoolExecutor` | `--workers N` on `gmxa run` |
-| **L2 — frame-level** | `Backend.compute_* (frame_parallel=True, n_workers=…)` | `--frame-parallel` / `--no-frame-parallel` (default **off**) |
+| **L2 — frame-level** | `Backend.compute_* (frame_parallel=True, n_workers=…)` | `--frame-parallel` / `--no-frame-parallel` (default **off**); `--workers N` is forwarded as `SkillContext.n_workers` into `compute_*` |
 
 Skills opt out with `supports_frame_parallel = False` (`rmsf`, `pca`, `fel`, `end2end`). Unsupported requests produce a **warning** and run serially — there is no force/bypass flag. `fel` is included: requesting `--frame-parallel` on a FEL run warns the same way as `pca`/`rmsf`. MDAnalysis `compute_rmsf(..., frame_parallel=True)` also warns, because `rms.RMSF` is not split-apply-combine-safe.
 
@@ -159,7 +159,7 @@ runs/<timestamp>-<trace_id[:8]>/
 └── report.md
 ```
 
-Upstream artifacts accumulate in a single `ArtifactStore` across DAG layers (cache hits and freshly computed steps). Process-pool workers receive `tuple(artifact_store.all())` as `WorkerPayload.upstream_artifacts` so a later in-process layer can still `get()` layer-0 outputs (e.g. `fel` reading `pca_projection` after a pooled `rmsd`+`pca` layer).
+Upstream artifacts accumulate in a single `ArtifactStore` across DAG layers (cache hits and freshly computed steps). Process-pool workers receive `tuple(artifact_store.all())` as `_WorkerPayload.upstream_artifacts` so a later in-process layer can still `get()` layer-0 outputs (e.g. `fel` reading `pca_projection` after a pooled `rmsd`+`pca` layer).
 
 ### Why not in-memory artifact caches?
 
@@ -171,7 +171,7 @@ Disk paths keep runs **diffable**, **resumable**, and inspectable without a long
 
 `backends/base.py` defines `Backend` with one typed method per capability (`compute_rmsd`, `compute_rmsf`, `compute_hbonds`, `compute_gyrate`, …). Results are plain dataclasses with **nm** as the internal unit for spatial quantities.
 
-`gmxa run`, `gmxa plan`, and `gmxa chat` all resolve compute backends through `resolve_run_backend`, which accepts `mdanalysis`, `gmx`, and `auto` (plus `prefer_gmx` fallback warnings). `resolve_backend` is the name-to-instance lookup and does not understand `auto`. Skills call `ctx.backend.compute_*`; they do not spawn subprocesses directly.
+`gmxa run`, `gmxa plan`, and `gmxa chat` all resolve compute backends through `resolve_run_backend`, which accepts `mdanalysis`, `gmx`, and `auto` (plus `prefer_gmx` fallback warnings). `resolve_backend` is the name-to-instance lookup and does not understand `auto`. `gmxa run` prints both `BackendResolution.requested` and the resolved backend name. Skills call `ctx.backend.compute_*`; they do not spawn subprocesses directly.
 
 `Backend.check_pbc()` returns heuristic warnings (empty default on ABC); MDAnalysis backend implements trajectory box checks. GROMACS backend must override this — a no-op there would **silently** skip warnings.
 
@@ -228,7 +228,7 @@ Four user-visible classes in `core/errors.py`:
 | `LLMError` | Reachable LLM service misbehaved | Retriable |
 | `InternalError` | Broken invariant (duplicate skill, cycle, manifest mismatch) | Never |
 
-Everything passes through **`classify(exc)`** before reaching the CLI — one mapping from raw exceptions (`FileNotFoundError` → `UserInputError`, generic `OSError` → `BackendError`, …).
+Everything passes through **`classify(exc)`** before reaching the CLI — one mapping from raw exceptions (`FileNotFoundError` → `UserInputError`, generic `OSError` → `BackendError`, …). `report_and_exit` appends a retry hint when `error.retry_policy` is `RetryPolicy.RETRIABLE`.
 
 `SkillStatus` in results/trace: `OK`, `FAILED`, `SKIPPED` (cache hit), `BLOCKED` (upstream failed).
 
@@ -266,7 +266,7 @@ Language models **never** execute analyses. They may:
 - Drive experimental multi-step `--react` mode.
 - Add narrative paragraphs to reports (clearly separated from computed metrics). A hung or crashing model call is capped by `llm_interpretation_timeout_s` and recorded as a warning; the run still exits 0.
 
-Core commands (`run`, `skills`, `benchmark`, `config`, `plan --from-file`) must succeed with **no** inference service. See [docs/architecture-principles.md](docs/architecture-principles.md).
+Core commands (`run`, `skills`, `benchmark`, `config`, `plan --from-file`) must succeed with **no** inference service. `is_llm_available` requires the tags endpoint **and** that `settings.llm_model` appears in the model list (Ollama up with the model not pulled is unavailable). Planning and chat prompts drop oldest `recent_messages` / previous-output text until `estimate_token_count` is within `SKILL_CATALOG_TOKEN_BUDGET`. See [docs/architecture-principles.md](docs/architecture-principles.md).
 
 ### Why not cloud LLM SDKs or mandatory Ollama?
 

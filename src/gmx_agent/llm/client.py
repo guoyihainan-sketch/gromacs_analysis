@@ -17,7 +17,6 @@ HttpPost = Callable[[str, bytes, float], tuple[int, bytes]]
 Sleep = Callable[[float], None]
 
 GENERATE_PATH = "api/generate"
-DEFAULT_GENERATE_TIMEOUT_S = 60.0
 
 
 def _generate_url(settings: Settings) -> str:
@@ -102,4 +101,4 @@ def generate(
     raise LLMError(f"Cannot reach Ollama at {settings.llm_base_url}")
 
 
-__all__ = ["DEFAULT_GENERATE_TIMEOUT_S", "HttpPost", "Sleep", "generate"]
+__all__ = ["HttpPost", "Sleep", "generate"]

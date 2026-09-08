@@ -52,14 +52,14 @@ def metrics_from_json(raw: dict[str, dict[str, object]]) -> dict[str, Metric]:
     return rebuilt
 
 
-def previous_step_for_skill(record: TraceRecord, skill_name: str) -> TraceStep | None:
+def _previous_step_for_skill(record: TraceRecord, skill_name: str) -> TraceStep | None:
     for step in record.steps:
         if step.skill == skill_name:
             return step
     return None
 
 
-def can_reuse_step(previous: TraceStep | None, fingerprint: str) -> bool:
+def _can_reuse_step(previous: TraceStep | None, fingerprint: str) -> bool:
     if previous is None or not fingerprint:
         return False
     if previous.status not in _REUSABLE_STATUSES:
@@ -73,7 +73,7 @@ def _serialized_backend(skill_name: str, configured: str | None) -> str | None:
     return configured
 
 
-def result_from_cached_step(step: TraceStep, input_files: list[InputFile]) -> SkillResult:
+def _result_from_cached_step(step: TraceStep, input_files: list[InputFile]) -> SkillResult:
     return SkillResult(
         skill=step.skill,
         status=SkillStatus.SKIPPED,
@@ -87,7 +87,7 @@ def result_from_cached_step(step: TraceStep, input_files: list[InputFile]) -> Sk
     )
 
 
-def trace_step_from_result(result: SkillResult, fingerprint: str) -> TraceStep:
+def _trace_step_from_result(result: SkillResult, fingerprint: str) -> TraceStep:
     return TraceStep(
         skill=result.skill,
         status=result.status.value,
@@ -134,13 +134,13 @@ def trace_step_from_execution(
         raise InternalError(
             f"StepExecution for '{execution.skill}' has neither blocked, error, nor result set"
         )
-    return trace_step_from_result(execution.result, execution.fingerprint)
+    return _trace_step_from_result(execution.result, execution.fingerprint)
 
 
-def interrupted_trace_step(skill_name: str, *, backend_name: str) -> TraceStep:
+def _interrupted_trace_step(skill_name: str, *, backend_name: str) -> TraceStep:
     """A step that never got a `StepExecution` record because a
     `KeyboardInterrupt`/`SystemExit` hit before (or while) it ran. Not
-    `FAILED`: the skill did not raise, and `can_reuse_step` must never treat
+    `FAILED`: the skill did not raise, and `_can_reuse_step` must never treat
     it as a cache hit on `--resume`, which the dedicated `INTERRUPTED`
     status (not in `_REUSABLE_STATUSES`) guarantees regardless of what
     `fingerprint` would say.
@@ -173,21 +173,21 @@ def trace_steps_for_interrupted_plan(
     ]
     done_skills = {execution.skill for execution in executions}
     steps.extend(
-        interrupted_trace_step(step.skill, backend_name=backend_name)
+        _interrupted_trace_step(step.skill, backend_name=backend_name)
         for step in plan_steps
         if step.skill not in done_skills
     )
     return steps
 
 
-def cached_execution(
+def _cached_execution(
     skill_name: str,
     *,
     previous_step: TraceStep,
     input_files: list[InputFile],
     fingerprint: str,
 ) -> StepExecution:
-    result = result_from_cached_step(previous_step, input_files)
+    result = _result_from_cached_step(previous_step, input_files)
     return StepExecution(
         skill=skill_name,
         result=result,
@@ -206,10 +206,10 @@ def run_step_cache_policy(
         fingerprint: str,
         input_files: tuple[InputFile, ...],
     ) -> StepExecution | None:
-        previous_step = previous_step_for_skill(previous_trace, skill_name)
-        if previous_step is None or not can_reuse_step(previous_step, fingerprint):
+        previous_step = _previous_step_for_skill(previous_trace, skill_name)
+        if previous_step is None or not _can_reuse_step(previous_step, fingerprint):
             return None
-        return cached_execution(
+        return _cached_execution(
             skill_name,
             previous_step=previous_step,
             input_files=list(input_files),
@@ -220,15 +220,9 @@ def run_step_cache_policy(
 
 
 __all__ = [
-    "can_reuse_step",
-    "cached_execution",
-    "interrupted_trace_step",
     "metrics_from_json",
     "metrics_to_json",
-    "previous_step_for_skill",
-    "result_from_cached_step",
     "run_step_cache_policy",
     "trace_step_from_execution",
-    "trace_step_from_result",
     "trace_steps_for_interrupted_plan",
 ]

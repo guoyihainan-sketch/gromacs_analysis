@@ -6,6 +6,7 @@ from gmx_agent.core.react import build_react_prompt
 from gmx_agent.llm.prompting import (
     REACT_JSON_BOOLEAN_HINT,
     SKILL_CATALOG_TOKEN_BUDGET,
+    build_chat_prompt,
     build_planning_prompt,
     build_skill_catalog_text,
     estimate_token_count,
@@ -60,3 +61,34 @@ def test_build_planning_prompt_omits_previous_raw_output_without_correction() ->
     )
 
     assert "previous" not in prompt.lower()
+
+
+def test_build_chat_prompt_truncates_recent_messages_to_token_budget() -> None:
+    huge = "x" * (SKILL_CATALOG_TOKEN_BUDGET * 4)
+    prompt = build_chat_prompt(
+        "analyze",
+        session_context="session-state",
+        skill_catalog="- rmsd: RMSD",
+        recent_messages=[
+            ("user", huge),
+            ("assistant", huge),
+            ("user", "keep-newest"),
+        ],
+    )
+
+    assert estimate_token_count(prompt) <= SKILL_CATALOG_TOKEN_BUDGET
+    assert "keep-newest" in prompt
+    assert huge not in prompt
+
+
+def test_build_planning_prompt_truncates_previous_output_to_token_budget() -> None:
+    huge = "y" * (SKILL_CATALOG_TOKEN_BUDGET * 4)
+    prompt = build_planning_prompt(
+        "analyze trajectory",
+        skill_catalog="- rmsd: RMSD",
+        correction="skill 'bogus': unknown skill",
+        previous_raw_output=huge,
+    )
+
+    assert estimate_token_count(prompt) <= SKILL_CATALOG_TOKEN_BUDGET
+    assert huge not in prompt

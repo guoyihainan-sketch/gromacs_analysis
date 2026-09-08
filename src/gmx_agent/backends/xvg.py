@@ -43,9 +43,8 @@ def parse_xvg_text(text: str) -> XvgSeries:
         if line.startswith("#"):
             continue
         if line.startswith("@"):
-            title, x_label, y_label = _apply_metadata_line(
-                line[1:].strip(), title, x_label, y_label
-            )
+            # Production `gmx` argv passes `-xvg none`, so these headers never
+            # appear. Parsing them without a live GROMACS sample would fake units.
             continue
         if line.startswith("&"):
             continue
@@ -81,24 +80,6 @@ def parse_xvg_text(text: str) -> XvgSeries:
         x_values=x_values,
         y_columns=y_columns,
     )
-
-
-def _apply_metadata_line(line: str, title: str, x_label: str, y_label: str) -> tuple[str, str, str]:
-    parts = line.split(None, 2)
-    if len(parts) == 3 and parts[1] == "label":
-        key, raw_value = parts[0], parts[2].strip().strip('"')
-    elif len(parts) == 2:
-        key, raw_value = parts[0], parts[1].strip().strip('"')
-    else:
-        return title, x_label, y_label
-
-    if key == "title":
-        return raw_value, x_label, y_label
-    if key in {"xaxis", "xlabel"}:
-        return title, raw_value, y_label
-    if key in {"yaxis", "ylabel"}:
-        return title, x_label, raw_value
-    return title, x_label, y_label
 
 
 def parse_xvg_file(path: Path) -> XvgSeries:

@@ -67,6 +67,31 @@ def build_skill_catalog_text() -> str:
     return "\n".join(sections)
 
 
+def _join_dropping_oversized_optional(
+    required: Sequence[str], optional_blocks: Sequence[Sequence[str]]
+) -> str:
+    """Keep required text; drop leading optional blocks only when those blocks
+    are what push the prompt over `SKILL_CATALOG_TOKEN_BUDGET`.
+
+    The skill catalog alone may already approach the budget, so a small retry
+    correction must not be discarded just to chase a full-prompt ceiling.
+    """
+    blocks = [list(block) for block in optional_blocks]
+    while blocks:
+        parts = [*required]
+        for block in blocks:
+            parts.extend(block)
+        text = "\n".join(parts)
+        optional_text = "\n".join(line for block in blocks for line in block)
+        required_text = "\n".join(required)
+        if estimate_token_count(text) <= SKILL_CATALOG_TOKEN_BUDGET:
+            return text
+        if estimate_token_count(optional_text) <= estimate_token_count(required_text):
+            return text
+        blocks.pop(0)
+    return "\n".join(required)
+
+
 def build_planning_prompt(
     request: str,
     *,
@@ -75,7 +100,7 @@ def build_planning_prompt(
     previous_raw_output: str | None = None,
 ) -> str:
     """Compose the NL planning prompt sent to the model."""
-    parts = [
+    required = [
         "You are a molecular dynamics analysis planner.",
         "Return ONLY valid JSON (no prose) matching this schema:",
         "{",
@@ -96,23 +121,12 @@ def build_planning_prompt(
         "",
         f"User request: {request}",
     ]
+    optional: list[list[str]] = []
+    if previous_raw_output:
+        optional.append(["", "Your previous raw output was:", previous_raw_output])
     if correction:
-        parts.extend(
-            [
-                "",
-                "Your previous output failed validation. Fix it.",
-                correction,
-            ]
-        )
-        if previous_raw_output:
-            parts.extend(
-                [
-                    "",
-                    "Your previous raw output was:",
-                    previous_raw_output,
-                ]
-            )
-    return "\n".join(parts)
+        optional.append(["", "Your previous output failed validation. Fix it.", correction])
+    return _join_dropping_oversized_optional(required, optional)
 
 
 def build_chat_prompt(
@@ -135,7 +149,7 @@ def build_chat_prompt(
     separately bounded window included only to preserve conversational tone;
     it is not what resolves the omitted reference -- `session_context` is.
     """
-    parts = [
+    required_prefix = [
         "You are a molecular dynamics analysis assistant running in an interactive session.",
         "Return ONLY valid JSON (no prose) matching this schema:",
         "{",
@@ -160,13 +174,17 @@ def build_chat_prompt(
         "Registered skills and their parameters:",
         skill_catalog,
     ]
-    if recent_messages:
-        parts.append("")
-        parts.append("Recent conversation (most recent last, kept only for tone):")
-        for role, text in recent_messages:
-            parts.append(f"  {role}: {text}")
-    parts.extend(["", f"User message: {message}"])
-    return "\n".join(parts)
+    kept = list(recent_messages)
+    while True:
+        parts = list(required_prefix)
+        if kept:
+            parts.extend(["", "Recent conversation (most recent last, kept only for tone):"])
+            parts.extend(f"  {role}: {text}" for role, text in kept)
+        parts.extend(["", f"User message: {message}"])
+        text = "\n".join(parts)
+        if estimate_token_count(text) <= SKILL_CATALOG_TOKEN_BUDGET or not kept:
+            return text
+        kept.pop(0)
 
 
 __all__ = [

@@ -91,7 +91,7 @@ class HbondSkill(TrajectorySkill[HbondParams]):
             angle_cutoff_deg=params.angle_cutoff_deg,
             top_n_pairs=params.top_n_pairs,
             frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
-            n_workers=None,
+            n_workers=ctx.n_workers,
         )
         hbond_count = [float(count) for count in backend_result.hbond_count]
         top_pairs = backend_result.top_pairs

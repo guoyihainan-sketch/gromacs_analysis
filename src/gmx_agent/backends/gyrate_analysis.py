@@ -69,9 +69,3 @@ _GYRATE_RESULTS_AGGREGATOR = ResultsGroup(
         "gyration_eigenvalues": ResultsGroup.ndarray_vstack,
     }
 )
-
-
-def merge_gyrate_chunk_results(chunk_results: list[Any]) -> tuple[np.ndarray, np.ndarray]:
-    """Merge per-chunk ``GyrateAnalysis.results`` into full-frame arrays."""
-    merged = _GYRATE_RESULTS_AGGREGATOR.merge(chunk_results)
-    return merged.rg, merged.gyration_eigenvalues

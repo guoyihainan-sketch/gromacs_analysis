@@ -8,7 +8,7 @@ import MDAnalysis as mda  # noqa: N813 -- "mda" is MDAnalysis's own documented i
 import numpy as np
 import pytest
 
-from gmx_agent.backends.gyrate_analysis import GyrateAnalysis, merge_gyrate_chunk_results
+from gmx_agent.backends.gyrate_analysis import _GYRATE_RESULTS_AGGREGATOR, GyrateAnalysis
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.core.errors import UserInputError
 
@@ -21,7 +21,7 @@ def test_gyrate_analysis_declares_multiprocessing_backend_support() -> None:
 
 
 def test_gyrate_analysis_serial_and_chunked_aggregation_match() -> None:
-    """Unit test for `merge_gyrate_chunk_results()`'s own math: manually
+    """Unit test for `_GYRATE_RESULTS_AGGREGATOR.merge()` math: manually
     slicing `start`/`stop` and merging the pieces must reproduce a single
     whole-trajectory serial run. This never calls `.run(backend=...)` --
     see `test_gyrate_analysis_serial_and_multiprocessing_backend_match`
@@ -43,7 +43,8 @@ def test_gyrate_analysis_serial_and_chunked_aggregation_match() -> None:
         chunk.run(start=start, stop=stop)
         chunk_results.append(chunk.results)
 
-    merged_rg, merged_eigenvalues = merge_gyrate_chunk_results(chunk_results)
+    merged = _GYRATE_RESULTS_AGGREGATOR.merge(chunk_results)
+    merged_rg, merged_eigenvalues = merged.rg, merged.gyration_eigenvalues
 
     assert np.allclose(full.results.rg, merged_rg)
     assert np.allclose(full.results.gyration_eigenvalues, merged_eigenvalues)

@@ -19,8 +19,8 @@ from gmx_agent.core.errors import BackendError, RetryPolicy
 from gmx_agent.core.logging_setup import get_trace_id, set_trace_id
 from gmx_agent.core.orchestrator import (
     StepExecution,
-    WorkerPayload,
     _run_skill_worker,
+    _WorkerPayload,
     default_worker_count,
     execute_execution_plan,
     execute_plan_layer,
@@ -567,7 +567,7 @@ def test_execute_execution_plan_blocks_downstream_when_step_times_out(
 def test_run_skill_worker_propagates_trace_id(
     tmp_path: Path, sleep_skill: type[Skill[Any]]
 ) -> None:
-    payload = WorkerPayload(
+    payload = _WorkerPayload(
         skill_name="sleep_stub",
         params_dict={"seconds": 0.0},
         trace_id="trace-abc-999",

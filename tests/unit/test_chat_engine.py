@@ -66,10 +66,14 @@ def test_resolve_turn_plan_rejects_non_json_output() -> None:
     def fake_generate(_prompt: str) -> str:
         return "not json"
 
+    from gmx_agent.cli import chat as chat_mod
     from gmx_agent.core.errors import UserInputError
 
-    with pytest.raises(UserInputError):
+    with pytest.raises(UserInputError) as exc_info:
         resolve_turn_plan("do something", session, fake_generate, "catalog")
+    # Dedicated ChatTurnError had zero importers; raise the taxonomy class.
+    assert type(exc_info.value) is UserInputError
+    assert not hasattr(chat_mod, "ChatTurnError")
 
 
 @pytest.fixture

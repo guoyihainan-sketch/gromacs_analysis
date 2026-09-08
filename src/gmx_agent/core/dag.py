@@ -82,9 +82,6 @@ def _layers_from_requires(
         deps = requires_map.get(name, ())
         depth[name] = 0 if not deps else 1 + max(depth[dep] for dep in deps)
 
-    if not ordered_nodes:
-        return ()
-
     max_depth = max(depth.values())
     layer_buckets: list[list[str]] = [[] for _ in range(max_depth + 1)]
     for name in ordered_nodes:

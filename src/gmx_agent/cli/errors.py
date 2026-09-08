@@ -17,7 +17,9 @@ import traceback
 import typer
 from rich.console import Console
 
-from gmx_agent.core.errors import classify
+from gmx_agent.core.errors import RetryPolicy, classify
+
+_RETRIABLE_HINT = "This error may be transient; retry the same command."
 
 
 def report_and_exit(
@@ -38,11 +40,12 @@ def report_and_exit(
     error = classify(exc)
     if logger is not None:
         logger.error("%s", error, exc_info=exc)
+    hint = f" {_RETRIABLE_HINT}" if error.retry_policy is RetryPolicy.RETRIABLE else ""
     if sys.stderr.isatty() and not isinstance(sys.stderr, io.StringIO):
         console = Console(stderr=True)
-        console.print(f"[red]{error}[/red] (trace_id: {trace_id})", soft_wrap=False)
+        console.print(f"[red]{error}[/red] (trace_id: {trace_id}){hint}", soft_wrap=False)
     else:
-        typer.echo(f"{error} (trace_id: {trace_id})", err=True)
+        typer.echo(f"{error} (trace_id: {trace_id}){hint}", err=True)
     if verbose:
         typer.echo("", err=True)
         traceback.print_exc()
