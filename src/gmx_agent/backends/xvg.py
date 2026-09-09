@@ -53,7 +53,11 @@ def parse_xvg_text(text: str) -> XvgSeries:
         floats: list[float] = []
         for part in parts:
             try:
-                floats.append(float(part))
+                # GROMACS `-xvg none` numeric tables follow LC_NUMERIC; a comma
+                # locale writes 1,234 for 1.234. Dots stay valid floats, so
+                # only commas are rewritten. We do not treat commas as thousands
+                # separators.
+                floats.append(float(part.replace(",", ".")))
             except ValueError as exc:
                 raise BackendError(f"malformed .xvg data line: {raw_line!r}") from exc
 
