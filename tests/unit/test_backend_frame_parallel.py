@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend, _analysis_run_kwargs
 
 
 @pytest.fixture
@@ -108,3 +109,21 @@ def test_compute_rmsd_uses_serial_backend_by_default(
 
     assert captured
     assert captured[-1]["backend"] == "serial"
+
+
+def test_analysis_run_kwargs_defaults_n_workers_when_frame_parallel_and_unset() -> None:
+    kwargs = _analysis_run_kwargs(frame_parallel=True, n_workers=None)
+    expected = os.cpu_count() or 1
+    assert kwargs["n_workers"] == expected
+    assert isinstance(kwargs["n_workers"], int)
+    assert kwargs["n_workers"] >= 1
+
+
+def test_analysis_run_kwargs_preserves_explicit_n_workers() -> None:
+    kwargs = _analysis_run_kwargs(frame_parallel=True, n_workers=3)
+    assert kwargs["n_workers"] == 3
+
+
+def test_analysis_run_kwargs_serial_does_not_set_n_workers() -> None:
+    kwargs = _analysis_run_kwargs(frame_parallel=False, n_workers=None)
+    assert "n_workers" not in kwargs

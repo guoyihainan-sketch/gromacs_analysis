@@ -211,7 +211,7 @@ tier: comparing against real GROMACS output needs a real MD system plus
 
 ## Frame-level parallel execution support matrix
 
-Frame-level parallelism splits trajectory frames across worker processes within a single analysis. It is **opt-in** (`--frame-parallel`) and **off by default**: MDAnalysis provides no universally safe default worker count, and combining high parallelism with large frames can exhaust memory.
+Frame-level parallelism splits trajectory frames across worker processes within a single analysis. It is **opt-in** (`--frame-parallel`) and **off by default**. When `--frame-parallel` is set without `--workers`, the MDAnalysis backend uses `os.cpu_count()` workers (or 1 if the count is unknown). Combining high parallelism with large frames can exhaust memory.
 
 Use `--frame-parallel` / `--no-frame-parallel` on any `gmxa run` command (single-skill or multi-skill) to request frame-level parallel execution where supported.
 

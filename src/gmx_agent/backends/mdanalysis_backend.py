@@ -7,6 +7,7 @@ backend is an alternative, not a replacement.
 
 from __future__ import annotations
 
+import os
 import statistics
 from collections import Counter
 from dataclasses import dataclass
@@ -48,8 +49,8 @@ from gmx_agent.core.units import (
 def _analysis_run_kwargs(*, frame_parallel: bool, n_workers: int | None) -> dict[str, Any]:
     backend_name = "multiprocessing" if frame_parallel else "serial"
     run_kwargs: dict[str, Any] = {"backend": backend_name}
-    if frame_parallel and n_workers is not None:
-        run_kwargs["n_workers"] = n_workers
+    if frame_parallel:
+        run_kwargs["n_workers"] = n_workers if n_workers is not None else (os.cpu_count() or 1)
     return run_kwargs
 
 

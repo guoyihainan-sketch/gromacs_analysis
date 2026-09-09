@@ -120,7 +120,7 @@ MDAnalysis work is **CPU-bound**; Python threads contend on the GIL. Process poo
 | Axis | Mechanism | CLI |
 |---|---|---|
 | **L1 — cross-task** | DAG layers → `ProcessPoolExecutor` | `--workers N` on `gmxa run` |
-| **L2 — frame-level** | `Backend.compute_* (frame_parallel=True, n_workers=…)` | `--frame-parallel` / `--no-frame-parallel` (default **off**); `--workers N` is forwarded as `SkillContext.n_workers` into `compute_*` |
+| **L2 — frame-level** | `Backend.compute_* (frame_parallel=True, n_workers=…)` | `--frame-parallel` / `--no-frame-parallel` (default **off**); `--workers N` is forwarded as `SkillContext.n_workers` into `compute_*`. If `--frame-parallel` is set and `--workers` is omitted, the MDAnalysis backend defaults `n_workers` to `os.cpu_count() or 1` (MDAnalysis 2.10 otherwise uses 1 worker). |
 
 Skills opt out with `supports_frame_parallel = False` (`rmsf`, `pca`, `fel`, `end2end`). Unsupported requests produce a **warning** and run serially — there is no force/bypass flag. `fel` is included: requesting `--frame-parallel` on a FEL run warns the same way as `pca`/`rmsf`. MDAnalysis `compute_rmsf(..., frame_parallel=True)` also warns, because `rms.RMSF` is not split-apply-combine-safe.
 
