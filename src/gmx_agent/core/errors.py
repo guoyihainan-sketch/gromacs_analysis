@@ -12,6 +12,8 @@ from concurrent.futures.process import BrokenProcessPool
 from enum import StrEnum
 from typing import ClassVar
 
+from pydantic import ValidationError
+
 
 class RetryPolicy(StrEnum):
     """Whether a caller may reasonably retry after this error."""
@@ -79,7 +81,9 @@ def classify(exc: BaseException) -> GmxAgentError:
             "lower per-worker memory usage.",
             cause=exc,
         )
-    if isinstance(exc, (FileNotFoundError, IsADirectoryError, NotADirectoryError, ValueError)):
+    if isinstance(exc, (FileNotFoundError, IsADirectoryError, NotADirectoryError)):
+        return UserInputError(str(exc), cause=exc)
+    if isinstance(exc, ValidationError):
         return UserInputError(str(exc), cause=exc)
     if isinstance(exc, OSError):
         return BackendError(str(exc), cause=exc)

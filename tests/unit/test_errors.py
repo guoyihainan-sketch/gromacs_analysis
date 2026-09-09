@@ -2,7 +2,9 @@
 
 from concurrent.futures.process import BrokenProcessPool
 
+import numpy as np
 import pytest
+from pydantic import BaseModel, ValidationError
 
 from gmx_agent.core.errors import (
     BackendError,
@@ -23,9 +25,30 @@ def test_file_not_found_classifies_as_non_retriable_user_input_error() -> None:
     assert "traj.xtc" in str(error)
 
 
-def test_bad_value_classifies_as_non_retriable_user_input_error() -> None:
-    error = classify(ValueError("selection string is empty"))
+def test_bare_value_error_classifies_as_internal_error() -> None:
+    error = classify(ValueError("reshape"))
 
+    assert isinstance(error, InternalError)
+    assert error.retry_policy == RetryPolicy.NEVER
+
+
+def test_numpy_style_value_error_classifies_as_internal_error() -> None:
+    with pytest.raises(ValueError) as exc_info:
+        np.ones(6).reshape(2, 4)
+
+    error = classify(exc_info.value)
+    assert isinstance(error, InternalError)
+    assert error.retry_policy == RetryPolicy.NEVER
+
+
+def test_pydantic_validation_error_classifies_as_user_input_error() -> None:
+    class _Sample(BaseModel):
+        n: int
+
+    with pytest.raises(ValidationError) as exc_info:
+        _Sample.model_validate({"n": "not-an-int"})
+
+    error = classify(exc_info.value)
     assert isinstance(error, UserInputError)
     assert error.retry_policy == RetryPolicy.NEVER
 

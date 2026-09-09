@@ -231,7 +231,7 @@ Four user-visible classes in `core/errors.py`:
 | `LLMError` | Reachable LLM service misbehaved | Retriable |
 | `InternalError` | Broken invariant (duplicate skill, cycle, manifest mismatch) | Never |
 
-Everything passes through **`classify(exc)`** before reaching the CLI — one mapping from raw exceptions (`FileNotFoundError` → `UserInputError`, generic `OSError` → `BackendError`, …). `report_and_exit` appends a retry hint when `error.retry_policy` is `RetryPolicy.RETRIABLE`.
+Everything passes through **`classify(exc)`** before reaching the CLI — one mapping from raw exceptions (`FileNotFoundError` / pydantic `ValidationError` → `UserInputError`, generic `OSError` → `BackendError`, bare `ValueError` → `InternalError`, …). `report_and_exit` appends a retry hint when `error.retry_policy` is `RetryPolicy.RETRIABLE`. User-input sites that raise a bare `ValueError` must wrap it as `UserInputError` themselves; `classify()` must not treat every `ValueError` as the user's fault.
 
 `SkillStatus` in results/trace: `OK`, `FAILED`, `SKIPPED` (cache hit), `BLOCKED` (upstream failed), `INTERRUPTED`. An uncaught exception after some steps finished is appended as a synthetic `"<run>"` failed step; completed steps stay in `trace.json`. The tool-result envelope keeps `blocked` / `interrupted` (no synthetic `error_type`) and still fills `user_actionable_message` so MCP can mark `is_error`.
 
