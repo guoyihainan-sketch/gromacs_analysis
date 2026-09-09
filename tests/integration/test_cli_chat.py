@@ -146,6 +146,26 @@ def test_chat_frame_parallel_flag_reaches_compute(
     assert seen["frame_parallel"] is True
 
 
+def test_chat_backend_flag_is_requested(monkeypatch: pytest.MonkeyPatch) -> None:
+    from gmx_agent.backends.resolution import resolve_run_backend as real_resolve
+
+    monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
+    monkeypatch.setattr(
+        "gmx_agent.cli.chat.generate", lambda _prompt, **_kw: _plan_json(skill="rmsd")
+    )
+    seen: list[str] = []
+
+    def spy(requested: str, **kwargs: object) -> object:
+        seen.append(requested)
+        return real_resolve(requested, **kwargs)
+
+    monkeypatch.setattr("gmx_agent.backends.resolution.resolve_run_backend", spy)
+    result = runner.invoke(app, ["chat", "--backend", "gmx"], input="analyze RMSD\nexit\n")
+
+    assert result.exit_code == 0, result.output
+    assert "gmx" in seen
+
+
 def test_chat_status_command_reports_completed_analyses(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
     monkeypatch.setattr(

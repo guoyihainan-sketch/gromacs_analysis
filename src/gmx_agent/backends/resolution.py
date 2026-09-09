@@ -9,8 +9,15 @@ from gmx_agent.backends.gmx_backend import GmxBackend
 from gmx_agent.backends.gmx_subprocess import probe_gmx_available
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.backends.registry import resolve_backend
-from gmx_agent.core.capability import Capability
+from gmx_agent.config.settings import Settings
+from gmx_agent.core.capability import (
+    Capability,
+    _collect_required_capabilities,
+    validate_skill_capabilities,
+)
+from gmx_agent.core.dag import ExecutionPlan
 from gmx_agent.core.errors import BackendError
+from gmx_agent.skills.registry import get_skill
 
 
 @dataclass(frozen=True)
@@ -71,3 +78,22 @@ def resolve_run_backend(
     reason = _gmx_unavailable_reason(required_capabilities)
     warning = _fallback_warning("gmx", reason=reason, target=mdanalysis.name)
     return BackendResolution(backend=mdanalysis, requested=normalized, warnings=(warning,))
+
+
+def resolve_backend_for_plan(
+    plan: ExecutionPlan,
+    settings: Settings,
+    backend_choice: str | None = None,
+) -> BackendResolution:
+    """Resolve the compute backend for an execution plan.
+
+    Collects required capabilities from `plan`, then calls `resolve_run_backend`.
+    """
+    resolution = resolve_run_backend(
+        backend_choice or settings.default_backend,
+        prefer_gmx=settings.prefer_gmx,
+        required_capabilities=_collect_required_capabilities(plan),
+    )
+    for step in plan.steps:
+        validate_skill_capabilities(get_skill(step.skill), resolution.backend)
+    return resolution

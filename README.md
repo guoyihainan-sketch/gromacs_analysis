@@ -154,6 +154,12 @@ graph TD
 No trajectory data or MD tooling is needed to produce this — it is the same
 `--dry-run` output you get from `uv run gmxa plan --from-file <path> --dry-run`.
 
+`--backend mdanalysis|gmx|auto` selects the compute backend on `gmxa run`,
+`gmxa plan` (including `--from-file`, `--dry-run`, and `--react`), and `gmxa chat`.
+If the requested backend is unavailable, the run falls back and records the
+warning on the skill result (and in `trace.json`) instead of printing a separate
+`WARNING:` line.
+
 ## Capabilities and verification status
 
 Three tiers, applied honestly rather than aspirationally:

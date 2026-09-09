@@ -123,6 +123,8 @@ graph TD
 
 产出这个结果不需要任何轨迹数据或 MD 工具——它就是 `uv run gmxa plan --from-file <path> --dry-run` 的原样输出。
 
+`--backend mdanalysis|gmx|auto` 在 `gmxa run`、`gmxa plan`（含 `--from-file`、`--dry-run`、`--react`）和 `gmxa chat` 上选择计算后端。若请求的后端不可用，运行会回退，并把警告记在技能结果（以及 `trace.json`）里，而不是单独打印一行 `WARNING:`。
+
 ## 能力与验证状态
 
 三档，如实标注，不为了好看虚报：

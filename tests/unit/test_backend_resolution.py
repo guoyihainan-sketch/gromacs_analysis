@@ -6,11 +6,15 @@ import itertools
 
 import pytest
 
+import gmx_agent.skills  # noqa: F401
 from gmx_agent.backends.gmx_backend import GmxBackend
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
-from gmx_agent.backends.resolution import resolve_run_backend
+from gmx_agent.backends.resolution import resolve_backend_for_plan, resolve_run_backend
+from gmx_agent.config.settings import Settings
 from gmx_agent.core.capability import Capability
+from gmx_agent.core.dag import build_execution_plan
 from gmx_agent.core.errors import BackendError
+from gmx_agent.skills.registry import get_skill
 
 
 @pytest.mark.parametrize(
@@ -108,6 +112,13 @@ def test_mdanalysis_explicit_never_falls_back() -> None:
     )
     assert isinstance(resolution.backend, MDAnalysisBackend)
     assert resolution.warnings == ()
+
+
+def test_resolve_backend_for_plan_honors_backend_choice() -> None:
+    plan = build_execution_plan(["rmsd"], get_skill=get_skill)
+    settings = Settings(default_backend="mdanalysis")
+    resolution = resolve_backend_for_plan(plan, settings, "gmx")
+    assert resolution.requested == "gmx"
 
 
 def test_no_third_backend_when_mdanalysis_cannot_satisfy(

@@ -172,6 +172,63 @@ def test_plan_without_dry_run_executes_and_writes_run_directory(tmp_path: Path) 
     assert (run_dir / "trace.json").exists()
 
 
+def test_plan_from_file_honors_backend_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gmx_agent.backends.resolution import resolve_run_backend as real_resolve
+
+    seen: list[str] = []
+
+    def spy(requested: str, **kwargs: object) -> object:
+        seen.append(requested)
+        return real_resolve(requested, **kwargs)
+
+    monkeypatch.setattr("gmx_agent.backends.resolution.resolve_run_backend", spy)
+
+    plan_path = _write_plan_file(
+        tmp_path,
+        steps=[
+            {
+                "skill": "rmsd",
+                "params": {"demo": True},
+                "rationale": "Measure backbone deviation.",
+            }
+        ],
+    )
+    result = runner.invoke(app, ["plan", "--from-file", str(plan_path), "--backend", "gmx"])
+
+    assert result.exit_code == 0, result.output
+    assert "gmx" in seen
+
+
+def test_plan_dry_run_honors_backend_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from gmx_agent.backends.resolution import resolve_run_backend as real_resolve
+
+    seen: list[str] = []
+
+    def spy(requested: str, **kwargs: object) -> object:
+        seen.append(requested)
+        return real_resolve(requested, **kwargs)
+
+    monkeypatch.setattr("gmx_agent.backends.resolution.resolve_run_backend", spy)
+    plan_path = _write_plan_file(
+        tmp_path,
+        steps=[
+            {
+                "skill": "rmsd",
+                "params": {"demo": True},
+                "rationale": "Measure backbone deviation.",
+            }
+        ],
+    )
+    result = runner.invoke(
+        app, ["plan", "--from-file", str(plan_path), "--dry-run", "--backend", "gmx"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "gmx" in seen
+
+
 def test_plan_keeps_per_skill_selection_params(tmp_path: Path) -> None:
     plan_path = _write_plan_file(
         tmp_path,

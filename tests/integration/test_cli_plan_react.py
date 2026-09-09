@@ -95,6 +95,33 @@ def test_react_runs_a_skill_then_stops_on_declared_completion(
     assert trace["step_limit_hit"] is False
 
 
+def test_react_honors_backend_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    from gmx_agent.backends.resolution import resolve_run_backend as real_resolve
+
+    monkeypatch.setattr("gmx_agent.cli.plan.is_llm_available", lambda _settings: True)
+    responses = [_run_rmsd_action(), _done_action("rmsd computed")]
+    calls: list[str] = []
+
+    def fake_generate(_prompt: str, **_kwargs: object) -> str:
+        calls.append(_prompt)
+        return responses[len(calls) - 1]
+
+    monkeypatch.setattr("gmx_agent.cli.plan.generate", fake_generate)
+    seen: list[str] = []
+
+    def spy(requested: str, **kwargs: object) -> object:
+        seen.append(requested)
+        return real_resolve(requested, **kwargs)
+
+    monkeypatch.setattr("gmx_agent.backends.resolution.resolve_run_backend", spy)
+    result = runner.invoke(
+        app, ["plan", "check trajectory stability", "--react", "--backend", "gmx"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "gmx" in seen
+
+
 def test_react_forced_stop_at_step_limit_warns_and_writes_trace(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

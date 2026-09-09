@@ -24,13 +24,12 @@ from pydantic import BaseModel
 from rich.console import Console
 from rich.table import Table
 
-from gmx_agent.backends.resolution import resolve_run_backend
+from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.params import build_params_option, build_params_signature
 from gmx_agent.cli.run_group import RunSkillGroup
 from gmx_agent.cli.state import AppState
 from gmx_agent.core.artifact import InputFile
-from gmx_agent.core.capability import _collect_required_capabilities
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import InternalError, classify
 from gmx_agent.core.i18n import Locale, resolve_locale, translate
@@ -314,12 +313,7 @@ def run_from_targets(
             if params_by_skill is not None
             else build_params_for_skills([step.skill for step in plan.steps], kwargs)
         )
-        requested_backend = backend_choice or state.settings.default_backend
-        resolution = resolve_run_backend(
-            requested_backend,
-            prefer_gmx=state.settings.prefer_gmx,
-            required_capabilities=_collect_required_capabilities(plan),
-        )
+        resolution = resolve_backend_for_plan(plan, state.settings, backend_choice)
         resolved_backend = resolution.backend
         if not _json_output_mode(output_format):
             typer.echo(

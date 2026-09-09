@@ -24,16 +24,12 @@ from typing import Annotated
 
 import typer
 
-from gmx_agent.backends.resolution import resolve_run_backend
+from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run import plan_step_records
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import InputFile
-from gmx_agent.core.capability import (
-    _collect_required_capabilities,
-    validate_skill_capabilities,
-)
 from gmx_agent.core.dag import build_execution_plan
 from gmx_agent.core.errors import UserInputError, classify
 from gmx_agent.core.plan import (
@@ -144,6 +140,7 @@ def execute_turn(
     workers: int | None = None,
     frame_parallel: bool = False,
     step_timeout: float | None = None,
+    backend_choice: str | None = None,
 ) -> list[TraceStep]:
     """Run every skill in `user_plan` (dependency-expanded) against the
     session's single, reused run directory, updating `session` in place.
@@ -154,15 +151,9 @@ def execute_turn(
     """
     targets = [step.skill for step in user_plan.steps]
     plan = build_execution_plan(targets, get_skill=get_skill)
-    resolution = resolve_run_backend(
-        settings.default_backend,
-        prefer_gmx=settings.prefer_gmx,
-        required_capabilities=_collect_required_capabilities(plan),
-    )
+    resolution = resolve_backend_for_plan(plan, settings, backend_choice)
     backend = resolution.backend
     params_by_skill = params_for_execution_plan(user_plan, plan)
-    for step in plan.steps:
-        validate_skill_capabilities(get_skill(step.skill), backend)
 
     session.update_inputs(trajectory=user_plan.trajectory, topology=user_plan.topology)
     previous_trace = (
@@ -262,6 +253,7 @@ def run_chat_loop(
     workers: int | None = None,
     frame_parallel: bool = False,
     step_timeout: float | None = None,
+    backend_choice: str | None = None,
 ) -> None:
     """The interactive REPL. `read_input`/`generate_text` are injectable so
     tests can drive a session without a terminal or a real inference
@@ -303,6 +295,7 @@ def run_chat_loop(
                 workers=workers,
                 frame_parallel=frame_parallel,
                 step_timeout=step_timeout,
+                backend_choice=backend_choice,
             )
         except typer.Exit:
             raise
@@ -351,6 +344,16 @@ def chat_command(
             ),
         ),
     ] = False,
+    backend: Annotated[
+        str | None,
+        typer.Option(
+            "--backend",
+            help=(
+                "Compute backend: mdanalysis (default path), gmx (native GROMACS "
+                "when installed), or auto (respect prefer_gmx in config)."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Start an interactive analysis session."""
     state: AppState = ctx.obj
@@ -363,6 +366,7 @@ def chat_command(
             workers=workers,
             frame_parallel=frame_parallel,
             step_timeout=step_timeout,
+            backend_choice=backend,
         )
     except typer.Exit:
         raise

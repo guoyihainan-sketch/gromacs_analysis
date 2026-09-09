@@ -12,16 +12,12 @@ from pydantic import BaseModel
 from rich.console import Console
 from rich.tree import Tree
 
-from gmx_agent.backends.resolution import resolve_run_backend
+from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run import run_from_targets
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
-from gmx_agent.core.capability import (
-    _collect_required_capabilities,
-    validate_skill_capabilities,
-)
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.fingerprint import fingerprint_for_skill_step
@@ -157,7 +153,11 @@ def _print_dry_run(user_plan: UserPlan, preview_steps: list[_PreviewStep]) -> No
 
 
 def _execute_user_plan(
-    ctx: typer.Context, user_plan: UserPlan, *, generation: PlanGenerationResult
+    ctx: typer.Context,
+    user_plan: UserPlan,
+    *,
+    generation: PlanGenerationResult,
+    backend_choice: str | None = None,
 ) -> None:
     targets = [step.skill for step in user_plan.steps]
     execution_plan = build_execution_plan(targets, get_skill=get_skill)
@@ -169,6 +169,7 @@ def _execute_user_plan(
         use_process_pool=len(targets) > 1,
         generation=generation.to_plan_json_metadata(),
         params_by_skill=params_for_execution_plan(user_plan, execution_plan),
+        backend_choice=backend_choice,
     )
 
 
@@ -207,6 +208,7 @@ def _run_react_mode(
     request: str,
     *,
     max_steps: int,
+    backend_choice: str | None = None,
 ) -> None:
     """Experimental `--react` path: autonomous step-by-step
     skill selection instead of a deterministic plan-then-execute graph.
@@ -219,14 +221,12 @@ def _run_react_mode(
     def _generate(prompt: str) -> str:
         return generate(prompt, settings=state.settings)
 
-    resolution = resolve_run_backend(
-        state.settings.default_backend,
-        prefer_gmx=state.settings.prefer_gmx,
-        required_capabilities=frozenset(),
+    resolution = resolve_backend_for_plan(
+        ExecutionPlan(targets=(), layers=(), steps=()),
+        state.settings,
+        backend_choice,
     )
     backend = resolution.backend
-    for warning in resolution.warnings:
-        typer.echo(f"WARNING: {warning}")
     run_dir, _created_at = create_run_directory(state.settings.run_root, trace_id=state.trace_id)
     skill_ctx = SkillContext(
         backend=backend,
@@ -278,6 +278,16 @@ def plan_command(
             ),
         ),
     ] = DEFAULT_MAX_STEPS,
+    backend: Annotated[
+        str | None,
+        typer.Option(
+            "--backend",
+            help=(
+                "Compute backend: mdanalysis (default path), gmx (native GROMACS "
+                "when installed), or auto (respect prefer_gmx in config)."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Load or generate a plan, expand dependencies, preview or execute."""
     state: AppState = ctx.obj
@@ -294,7 +304,7 @@ def plan_command(
                 raise UserInputError("--react is not compatible with --from-file")
             if dry_run:
                 raise UserInputError("--react is not compatible with --dry-run")
-            _run_react_mode(ctx, request or "", max_steps=max_steps)
+            _run_react_mode(ctx, request or "", max_steps=max_steps, backend_choice=backend)
             return
 
         generation: PlanGenerationResult | None = None
@@ -323,30 +333,21 @@ def plan_command(
 
         targets = [step.skill for step in user_plan.steps]
         execution_plan = build_execution_plan(targets, get_skill=get_skill)
-        resolution = resolve_run_backend(
-            state.settings.default_backend,
-            prefer_gmx=state.settings.prefer_gmx,
-            required_capabilities=_collect_required_capabilities(execution_plan),
-        )
-        backend = resolution.backend
-        for warning in resolution.warnings:
-            typer.echo(f"WARNING: {warning}")
         params_by_skill = params_for_execution_plan(user_plan, execution_plan)
-        for dag_step in execution_plan.steps:
-            validate_skill_capabilities(get_skill(dag_step.skill), backend)
 
         if dry_run:
+            resolution = resolve_backend_for_plan(execution_plan, state.settings, backend)
             preview = _build_preview_steps(
                 user_plan,
                 execution_plan,
-                backend_name=backend.name,
+                backend_name=resolution.backend.name,
                 params_by_skill=params_by_skill,
             )
             _print_dry_run(user_plan, preview)
             return
 
         if generation is not None:
-            _execute_user_plan(ctx, user_plan, generation=generation)
+            _execute_user_plan(ctx, user_plan, generation=generation, backend_choice=backend)
             return
 
         run_from_targets(
@@ -355,7 +356,8 @@ def plan_command(
             thought=user_plan.thought,
             rationales=rationales_by_skill(user_plan),
             use_process_pool=len(targets) > 1,
-            params_by_skill=params_for_execution_plan(user_plan, execution_plan),
+            params_by_skill=params_by_skill,
+            backend_choice=backend,
         )
     except typer.Exit:
         raise
