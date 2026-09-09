@@ -22,6 +22,7 @@ from gmx_agent.core.orchestrator import (
     StepExecution,
     _default_mp_context,
     _run_skill_worker,
+    _step_broke_process_pool,
     _WorkerPayload,
     default_worker_count,
     execute_execution_plan,
@@ -565,6 +566,23 @@ def test_step_timeout_leaves_still_running_sibling_ok(
     assert timed_out.result is None
     assert isinstance(timed_out.error, StepTimeoutError)
     assert not isinstance(timed_out.error.__cause__, BrokenProcessPool)
+
+
+def test_error_message_mentioning_step_timeout_does_not_poison_pool() -> None:
+    """A skill failure that only mentions --step-timeout must not rebuild the pool."""
+    outcome = StepExecution(
+        skill="rmsd",
+        result=None,
+        error=BackendError("could not parse Increase --step-timeout from the report footer"),
+        duration_s=0.1,
+        fingerprint="msg-only-fp",
+        input_files=(),
+    )
+    assert outcome.error is not None
+    assert "--step-timeout" in outcome.error.message
+    assert not isinstance(outcome.error, StepTimeoutError)
+    assert outcome.pool_poisoned is False
+    assert _step_broke_process_pool(outcome) is False
 
 
 def test_timed_out_step_records_the_computed_fingerprint(

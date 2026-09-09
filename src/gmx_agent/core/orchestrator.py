@@ -97,6 +97,7 @@ class StepExecution:
     worker_trace_id: str | None = None
     blocked: bool = False
     worker_pid: int | None = None
+    pool_poisoned: bool = False
 
 
 @dataclass(frozen=True)
@@ -166,10 +167,13 @@ def _worker_step_timeout(skill_name: str, timeout_s: float | None) -> Iterator[N
 
 def _step_broke_process_pool(outcome: StepExecution) -> bool:
     """True when this step left the shared ProcessPoolExecutor unusable."""
+    if outcome.pool_poisoned:
+        return True
     if outcome.error is None:
         return False
-    if "--step-timeout" in outcome.error.message:
-        return True
+    # SIGALRM timeouts stay in-process; they do not poison the pool.
+    if isinstance(outcome.error, StepTimeoutError):
+        return False
     return isinstance(outcome.error.__cause__, BrokenProcessPool)
 
 
