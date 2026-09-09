@@ -78,7 +78,9 @@ uv run gmxa-mcp                 # or: uv run python -m gmx_agent.mcp
 ```
 
 An optional local LLM (Ollama) unlocks `gmxa chat` and natural-language
-`gmxa plan "<request>"`. Every command above works without it:
+`gmxa plan "<request>"`. `gmxa chat --resume-session <run-dir-or-id>` reloads
+the saved `session.json` and continues in that run directory. Every command
+above works without an LLM:
 
 ```bash
 bash scripts/setup_ollama.sh   # optional, never run automatically

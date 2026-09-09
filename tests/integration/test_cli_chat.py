@@ -183,6 +183,37 @@ def test_chat_status_command_reports_completed_analyses(monkeypatch: pytest.Monk
     assert "rmsd_timeseries.json" in result.output
 
 
+def test_chat_resume_session_reuses_run_directory_and_completed_capabilities(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
+    responses = iter([_plan_json(skill="rmsd"), _plan_json(skill="rmsf")])
+    monkeypatch.setattr("gmx_agent.cli.chat.generate", lambda _prompt, **_kw: next(responses))
+
+    first = runner.invoke(
+        app,
+        ["chat"],
+        input="analyze the RMSD of this trajectory\nexit\n",
+    )
+    assert first.exit_code == 0, first.output
+    run_dirs = list((Path.cwd() / "runs").iterdir())
+    assert len(run_dirs) == 1
+    run_dir = run_dirs[0]
+    assert (run_dir / "session.json").is_file()
+
+    second = runner.invoke(
+        app,
+        ["chat", "--resume-session", str(run_dir)],
+        input="status\nnow also compute RMSF\nexit\n",
+    )
+    assert second.exit_code == 0, second.output
+    assert "completed analyses: rmsd" in second.output
+    assert "rmsf: ok" in second.output
+    assert list((Path.cwd() / "runs").iterdir()) == [run_dir]
+    trace = json.loads((run_dir / "trace.json").read_text())
+    assert [step["skill"] for step in trace["steps"]] == ["rmsd", "rmsf"]
+
+
 def test_chat_reports_model_error_without_crashing_session(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
     monkeypatch.setattr("gmx_agent.cli.chat.generate", lambda _prompt, **_kw: "not valid json")

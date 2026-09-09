@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import readline  # noqa: F401 -- import side effect: gives input() history + line editing (Unix)
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -39,7 +40,13 @@ from gmx_agent.core.plan import (
     user_plan_from_model_dict,
     validate_user_plan,
 )
-from gmx_agent.core.run_directory import TraceRecord, TraceStep, plan_step_records
+from gmx_agent.core.run_directory import (
+    TRACE_FILENAME,
+    TraceRecord,
+    TraceStep,
+    plan_step_records,
+    read_trace,
+)
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
     StartedRun,
@@ -244,6 +251,44 @@ def _summarize_trace_steps(trace_steps: list[TraceStep]) -> str:
     return "\n".join(lines) if lines else "(no steps executed)"
 
 
+def resolve_resume_session_directory(value: Path, run_root: Path) -> Path:
+    expanded = value.expanduser()
+    if expanded.is_dir():
+        run_dir = expanded.resolve()
+    else:
+        token = str(value)
+        matches = [
+            path
+            for path in run_root.iterdir()
+            if path.is_dir() and (path.name == token or path.name.endswith(f"-{token}"))
+        ]
+        if not matches:
+            raise UserInputError(
+                f"--resume-session is not an existing run directory or session id: {value}. "
+                "Pass a run directory produced by a previous `gmxa chat`."
+            )
+        if len(matches) > 1:
+            names = ", ".join(path.name for path in matches)
+            raise UserInputError(
+                f"--resume-session {value} matches multiple run directories: {names}"
+            )
+        run_dir = matches[0]
+    if not (run_dir / SESSION_FILENAME).is_file():
+        raise UserInputError(
+            f"--resume-session directory has no {SESSION_FILENAME}: {run_dir}. "
+            "Pass a run directory produced by a previous `gmxa chat`."
+        )
+    return run_dir
+
+
+def load_resumed_chat_session(run_dir: Path) -> ChatSession:
+    session = ChatSession.load(run_dir / SESSION_FILENAME)
+    session.run_dir = run_dir
+    if (run_dir / TRACE_FILENAME).is_file():
+        session.trace_steps = list(read_trace(run_dir).steps)
+    return session
+
+
 def run_chat_loop(
     ctx: typer.Context,
     *,
@@ -253,6 +298,7 @@ def run_chat_loop(
     frame_parallel: bool = False,
     step_timeout: float | None = None,
     backend_choice: str | None = None,
+    resume_session: Path | None = None,
 ) -> None:
     """The interactive REPL. `read_input`/`generate_text` are injectable so
     tests can drive a session without a terminal or a real inference
@@ -260,7 +306,12 @@ def run_chat_loop(
     and `generate_user_plan_from_nl` already use.
     """
     state: AppState = ctx.obj
-    session = ChatSession()
+    if resume_session is not None:
+        session = load_resumed_chat_session(
+            resolve_resume_session_directory(resume_session, state.settings.run_root)
+        )
+    else:
+        session = ChatSession()
     catalog = build_skill_catalog_text()
     text_generator = generate_text or (lambda prompt: generate(prompt, settings=state.settings))
 
@@ -353,6 +404,17 @@ def chat_command(
             ),
         ),
     ] = None,
+    resume_session: Annotated[
+        Path | None,
+        typer.Option(
+            "--resume-session",
+            help=(
+                "Continue a previous `gmxa chat` session from its run directory "
+                "(or the directory name / short id under the run root). Reloads "
+                "session.json and reuses that run directory."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Start an interactive analysis session."""
     state: AppState = ctx.obj
@@ -366,6 +428,7 @@ def chat_command(
             frame_parallel=frame_parallel,
             step_timeout=step_timeout,
             backend_choice=backend,
+            resume_session=resume_session,
         )
     except typer.Exit:
         raise

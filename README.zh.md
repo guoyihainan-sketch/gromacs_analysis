@@ -72,7 +72,8 @@ uv run gmxa-mcp                 # 或者：uv run python -m gmx_agent.mcp
 ```
 
 可选的本地 LLM（Ollama）会解锁 `gmxa chat` 与自然语言形式的
-`gmxa plan "<请求>"`。上面所有命令在没有它时都能正常工作：
+`gmxa plan "<请求>"`。`gmxa chat --resume-session <运行目录或 id>` 会加载已保存的
+`session.json`，并在同一运行目录里继续。上面所有命令在没有它时都能正常工作：
 
 ```bash
 bash scripts/setup_ollama.sh   # 可选，绝不会被自动执行
