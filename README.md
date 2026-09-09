@@ -127,7 +127,9 @@ graph TD
   MCP extra advertises.
 - **MCP** (optional extra): each registered Skill is a tool. Input schema is
   `Params.model_json_schema()`; the return value is the result envelope. Execution uses
-  `core/run_lifecycle.execute_plan` — not a fourth handwritten loop. Default
+  `core/run_lifecycle.execute_plan` — not a fourth handwritten loop. The stdio
+  handler offloads that sync call with `anyio.to_thread.run_sync` so the event
+  loop stays free. Default
   `uv sync` (no extras) does not install the MCP SDK and still runs `gmxa run rmsd --demo`.
 - **DAG orchestration**: expands the requested skill set into a dependency-resolved
   execution graph (`requires=("pca",)` on `fel` auto-adds a `pca` step), runs

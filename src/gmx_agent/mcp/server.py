@@ -49,7 +49,7 @@ async def _call_tool(
     params: CallToolRequestParams,
 ) -> CallToolResult:
     arguments = dict(params.arguments or {})
-    envelope = execute_skill_tool(params.name, arguments)
+    envelope = await anyio.to_thread.run_sync(execute_skill_tool, params.name, arguments)
     text = json.dumps(envelope, ensure_ascii=False)
     return CallToolResult(
         content=[TextContent(type="text", text=text)],

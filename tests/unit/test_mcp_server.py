@@ -86,6 +86,34 @@ def test_call_tool_sets_is_error_for_blocked_and_interrupted(
     assert interrupted.is_error is True
 
 
+def test_call_tool_awaits_execute_skill_tool_in_a_worker_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("mcp")
+    import anyio
+
+    from gmx_agent.mcp import server
+    from gmx_agent.mcp.tools import execute_skill_tool
+
+    seen: list[tuple[object, ...]] = []
+
+    async def fake_run_sync(func: object, *args: object) -> dict[str, object]:
+        seen.append((func, *args))
+        return {"status": "blocked", "user_actionable_message": "upstream failed"}
+
+    monkeypatch.setattr(anyio.to_thread, "run_sync", fake_run_sync)
+
+    async def _run() -> object:
+        return await server._call_tool(
+            None,  # type: ignore[arg-type]
+            SimpleNamespace(name="fel", arguments={"demo": True}),  # type: ignore[arg-type]
+        )
+
+    result = anyio.run(_run)
+    assert seen == [(execute_skill_tool, "fel", {"demo": True})]
+    assert result.is_error is True
+
+
 def test_mcp_main_configures_logging_before_stdio(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
