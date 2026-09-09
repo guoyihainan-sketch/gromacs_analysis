@@ -69,3 +69,22 @@ def test_run_rmsf_demo_regression_anchor() -> None:
     assert "rmsf_min: 0.038571 nm" in result.stdout
     assert "rmsf_std: 0.131096 nm" in result.stdout
     assert "flexible_regions: 33-58, 124-133, 140-158" in result.stdout
+
+
+def test_run_rmsd_rmsf_rejects_mode_owned_by_other_skill() -> None:
+    result = runner.invoke(app, ["run", "rmsd", "rmsf", "--demo", "--mode", "termini"])
+
+    assert result.exit_code == 1, result.output
+    assert "mode" in result.output.lower()
+    assert "Traceback" not in result.output
+
+
+def test_run_rmsd_accepts_owned_selection_on_multi_run() -> None:
+    result = runner.invoke(
+        app,
+        ["run", "rmsd", "rmsf", "--demo", "--selection", "protein and name CA"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "rmsd_mean" in result.stdout
+    assert "rmsf_mean" in result.stdout

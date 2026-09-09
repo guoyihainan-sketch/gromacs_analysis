@@ -15,8 +15,12 @@ from gmx_agent.core.capability import (
 )
 from gmx_agent.core.dag import build_execution_plan
 from gmx_agent.core.errors import BackendError
-from gmx_agent.core.params import build_params_for_skills
+from gmx_agent.core.params import build_params_for_skills, unowned_param_names
 from gmx_agent.skills.registry import get_skill
+
+
+def test_unowned_param_names_lists_keys_no_target_skill_declares() -> None:
+    assert unowned_param_names(["rmsd", "rmsf"], ["mode", "selection", "demo"]) == ["mode"]
 
 
 def test_build_params_for_skills_filters_to_each_model() -> None:

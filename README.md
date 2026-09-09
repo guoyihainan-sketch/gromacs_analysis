@@ -67,8 +67,11 @@ uv run gmxa skills list          # every registered skill + verification status
 uv run gmxa skills show fel      # one skill's SKILL.md and parameters
 uv run gmxa skills show fel --output json  # tool schema for one skill
 uv run gmxa run fel --demo       # auto-runs pca first, then fel (see Architecture)
+uv run gmxa run rmsd rmsf --demo # multi-skill; flags must belong to a skill in this run
 uv run gmxa config show          # effective config + which layer each value came from
 ```
+
+Multi-skill `gmxa run rmsd rmsf` accepts the union of every registered skill's flags so Typer can parse them, but only flags **owned by a skill in that run** (including auto-added dependencies) are applied. An explicit flag owned by none of them — for example `gmxa run rmsd rmsf --mode termini` (`mode` belongs to `end2end`) — is a user-input error instead of being silently dropped.
 
 An optional MCP extra exposes the same skills as tools (not required for the commands above):
 

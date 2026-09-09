@@ -27,10 +27,10 @@ from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.dag import build_execution_plan
-from gmx_agent.core.errors import GmxAgentError, InternalError, classify
+from gmx_agent.core.errors import GmxAgentError, InternalError, UserInputError, classify
 from gmx_agent.core.i18n import Locale, resolve_locale, translate
 from gmx_agent.core.orchestrator import StepExecution
-from gmx_agent.core.params import build_params_for_skills
+from gmx_agent.core.params import build_params_for_skills, unowned_param_names
 from gmx_agent.core.run_directory import TraceStep, plan_step_records
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
@@ -136,6 +136,7 @@ def run_from_targets(
     backend_choice: str | None = None,
     output_format: str = "text",
     params_by_skill: dict[str, BaseModel] | None = None,
+    explicit_param_names: list[str] | None = None,
     **kwargs: Any,
 ) -> None:
     state: AppState = ctx.obj
@@ -147,6 +148,11 @@ def run_from_targets(
 
     try:
         plan = build_execution_plan(targets, get_skill=get_skill)
+        if explicit_param_names:
+            unowned = unowned_param_names([step.skill for step in plan.steps], explicit_param_names)
+            if unowned:
+                flagged = ", ".join(f"--{name.replace('_', '-')}" for name in unowned)
+                raise UserInputError(f"option(s) not applicable to this run: {flagged}")
         resolved_params = (
             params_by_skill
             if params_by_skill is not None

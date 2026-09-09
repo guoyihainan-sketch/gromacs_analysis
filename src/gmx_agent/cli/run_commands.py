@@ -176,6 +176,16 @@ def _merged_params_signature() -> inspect.Signature:
     )
 
 
+def _explicit_param_names(ctx: typer.Context, kwargs: dict[str, Any]) -> list[str]:
+    explicit: list[str] = []
+    for key in kwargs:
+        source = ctx.get_parameter_source(key)
+        source_name = getattr(source, "name", None)
+        if source_name is not None and source_name not in {"DEFAULT", "DEFAULT_MAP"}:
+            explicit.append(key)
+    return explicit
+
+
 def _build_multi_run_command() -> Any:
     params_signature = _merged_params_signature()
 
@@ -204,6 +214,7 @@ def _build_multi_run_command() -> Any:
             backend_choice=backend,
             use_process_pool=True,
             output_format=output.value,
+            explicit_param_names=_explicit_param_names(ctx, kwargs),
             **kwargs,
         )
 

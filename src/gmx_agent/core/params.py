@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from pydantic import BaseModel
 
 from gmx_agent.skills.registry import get_skill
+
+
+def unowned_param_names(skill_names: list[str], names: Iterable[str]) -> list[str]:
+    """Param names that none of `skill_names` declare on their Params model."""
+    owned: set[str] = set()
+    for skill_name in skill_names:
+        owned.update(get_skill(skill_name).Params.model_fields)
+    return sorted({name for name in names if name not in owned})
 
 
 def build_params_for_skills(

@@ -61,8 +61,11 @@ uv run gmxa skills list          # 所有已注册技能及其验证状态
 uv run gmxa skills show fel      # 单个技能的 SKILL.md 与参数表
 uv run gmxa skills show fel --output json  # 单个技能的工具 schema
 uv run gmxa run fel --demo       # 自动先跑 pca，再跑 fel（见下方「架构」）
+uv run gmxa run rmsd rmsf --demo # 多技能；选项必须属于本次运行中的某个技能
 uv run gmxa config show          # 生效配置，及每项值来自哪一层
 ```
+
+多技能 `gmxa run rmsd rmsf` 会接受已注册技能的选项并集以便 Typer 解析，但只有**本次运行中的技能**（含自动补上的依赖）拥有的选项才会生效。显式传入且不属于其中任何一个的选项——例如 `gmxa run rmsd rmsf --mode termini`（`mode` 属于 `end2end`）——会报用户输入错误，而不是被静默丢弃。
 
 可选的 MCP extra 把同一批技能暴露成工具（上面这些命令不需要它）：
 
