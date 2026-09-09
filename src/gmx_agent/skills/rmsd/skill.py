@@ -19,16 +19,11 @@ from typing import ClassVar
 
 from pydantic import Field
 
-from gmx_agent.core.artifact import (
-    Artifact,
-    write_csv_artifact,
-    write_figure_artifact,
-    write_json_artifact,
-)
+from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_rmsd_timeseries
-from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext
 from gmx_agent.skills.base import TrajectorySkill
 from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
@@ -89,38 +84,26 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
         )
         rmsd_nm = backend_result.rmsd_nm
         n_frames = len(rmsd_nm)
-
-        artifact = write_json_artifact(
-            ctx.run_dir,
-            kind="timeseries",
-            producer=self.name,
-            relative_path=self._artifact_path("rmsd_timeseries.json"),
-            payload={"rmsd_nm": rmsd_nm},
-            units="nm",
-            meta={"n_frames": n_frames, "selection": params.selection},
-        )
-        table_artifact = write_csv_artifact(
-            ctx.run_dir,
-            kind="table",
-            producer=self.name,
-            relative_path=self._artifact_path("rmsd_timeseries.csv"),
-            header=["frame_index", "rmsd_nm"],
-            rows=[[index, value] for index, value in enumerate(rmsd_nm)],
-            units="nm",
-            meta={"n_frames": n_frames, "selection": params.selection},
-        )
         converged = _is_converged(rmsd_nm)
-        plot_artifact = write_figure_artifact(
-            ctx.run_dir,
-            kind="plot",
-            producer=self.name,
-            relative_path=self._artifact_path("rmsd_timeseries.png"),
-            figure=plot_rmsd_timeseries(rmsd_nm, converged=converged),
-            meta={"n_frames": n_frames, "converged": converged},
+        artifacts, metrics = self._emit_timeseries_bundle(
+            ctx,
+            payload={"rmsd_nm": rmsd_nm},
+            csv_header=["frame_index", "rmsd_nm"],
+            rows=[[index, value] for index, value in enumerate(rmsd_nm)],
+            plot_fn=lambda: plot_rmsd_timeseries(rmsd_nm, converged=converged),
+            metrics_prefix="rmsd",
+            unit="nm",
+            json_filename="rmsd_timeseries.json",
+            json_meta={"n_frames": n_frames, "selection": params.selection},
+            csv_meta={"n_frames": n_frames, "selection": params.selection},
+            plot_meta={"n_frames": n_frames, "converged": converged},
+            json_units="nm",
+            csv_units="nm",
+            series=rmsd_nm,
+            count_name="n_frames",
+            count_value=n_frames,
+            extra_metrics={
+                "converged": Metric(1.0 if converged else 0.0, kind=MetricKind.BOOLEAN),
+            },
         )
-        metrics = {
-            **summary_metrics("rmsd", rmsd_nm, unit="nm"),
-            "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
-            "converged": Metric(1.0 if converged else 0.0, kind=MetricKind.BOOLEAN),
-        }
-        return [artifact, table_artifact, plot_artifact], metrics, []
+        return artifacts, metrics, []

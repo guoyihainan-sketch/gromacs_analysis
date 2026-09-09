@@ -15,15 +15,10 @@ from MDAnalysis.lib import distances
 from pydantic import Field
 
 from gmx_agent.backends.mdanalysis_backend import _select_atoms_or_raise
-from gmx_agent.core.artifact import (
-    Artifact,
-    write_csv_artifact,
-    write_figure_artifact,
-    write_json_artifact,
-)
+from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_end2end_timeseries
-from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
+from gmx_agent.core.skill import Metric, SkillContext
 from gmx_agent.core.units import angstrom_to_nm
 from gmx_agent.skills.base import TrajectorySkill
 from gmx_agent.skills.params import TrajectorySelectionParams
@@ -137,35 +132,22 @@ class End2EndSkill(TrajectorySkill[End2EndParams]):
         ]
 
         n_frames = len(distances_nm)
-        artifact = write_json_artifact(
-            ctx.run_dir,
-            kind="timeseries",
-            producer=self.name,
-            relative_path=self._artifact_path("end2end_timeseries.json"),
+        artifacts, metrics = self._emit_timeseries_bundle(
+            ctx,
             payload={"distance_nm": distances_nm},
-            units="nm",
-            meta={"n_frames": n_frames, "selection": params.selection},
-        )
-        table_artifact = write_csv_artifact(
-            ctx.run_dir,
-            kind="table",
-            producer=self.name,
-            relative_path=self._artifact_path("end2end_timeseries.csv"),
-            header=["frame_index", "distance_nm"],
+            csv_header=["frame_index", "distance_nm"],
             rows=[[index, value] for index, value in enumerate(distances_nm)],
-            units="nm",
-            meta={"n_frames": n_frames, "selection": params.selection},
+            plot_fn=lambda: plot_end2end_timeseries(distances_nm),
+            metrics_prefix="distance",
+            unit="nm",
+            json_filename="end2end_timeseries.json",
+            json_meta={"n_frames": n_frames, "selection": params.selection},
+            csv_meta={"n_frames": n_frames, "selection": params.selection},
+            plot_meta={"n_frames": n_frames, "selection": params.selection},
+            json_units="nm",
+            csv_units="nm",
+            series=distances_nm,
+            count_name="n_frames",
+            count_value=n_frames,
         )
-        plot_artifact = write_figure_artifact(
-            ctx.run_dir,
-            kind="plot",
-            producer=self.name,
-            relative_path=self._artifact_path("end2end_timeseries.png"),
-            figure=plot_end2end_timeseries(distances_nm),
-            meta={"n_frames": n_frames, "selection": params.selection},
-        )
-        metrics = {
-            **summary_metrics("distance", distances_nm, unit="nm"),
-            "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
-        }
-        return [artifact, table_artifact, plot_artifact], metrics, warnings
+        return artifacts, metrics, warnings

@@ -4,18 +4,28 @@ from __future__ import annotations
 
 import time
 from abc import abstractmethod
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
-from gmx_agent.core.artifact import Artifact, InputFile
+from gmx_agent.core.artifact import (
+    Artifact,
+    InputFile,
+    write_csv_artifact,
+    write_figure_artifact,
+    write_json_artifact,
+)
+from gmx_agent.core.errors import InternalError
 from gmx_agent.core.skill import (
     Metric,
+    MetricKind,
     ParamsT,
     PbcCheckInputs,
     Skill,
     SkillContext,
     SkillResult,
     SkillStatus,
+    summary_metrics,
 )
 from gmx_agent.skills.params import (
     TrajectoryInputParams,
@@ -42,6 +52,77 @@ class TrajectorySkill(Skill[ParamsT]):
 
     def _artifact_path(self, filename: str) -> Path:
         return Path("artifacts") / self.name / filename
+
+    def _emit_timeseries_bundle(
+        self,
+        ctx: SkillContext,
+        *,
+        payload: dict[str, Any],
+        csv_header: Sequence[str],
+        rows: Sequence[Sequence[Any]],
+        plot_fn: Callable[[], Any],
+        metrics_prefix: str | None = None,
+        unit: str | None = None,
+        json_kind: str = "timeseries",
+        json_filename: str,
+        csv_filename: str | None = None,
+        plot_filename: str | None = None,
+        json_meta: dict[str, Any] | None = None,
+        csv_meta: dict[str, Any] | None = None,
+        plot_meta: dict[str, Any] | None = None,
+        json_units: str | None = None,
+        csv_units: str | None = None,
+        plot_units: str | None = None,
+        series: Sequence[float] | None = None,
+        count_name: str | None = None,
+        count_value: int | None = None,
+        extra_metrics: dict[str, Metric] | None = None,
+    ) -> tuple[list[Artifact], dict[str, Metric]]:
+        stem = json_filename.rsplit(".", 1)[0]
+        csv_name = csv_filename if csv_filename is not None else f"{stem}.csv"
+        plot_name = plot_filename if plot_filename is not None else f"{stem}.png"
+        artifacts = [
+            write_json_artifact(
+                ctx.run_dir,
+                kind=json_kind,
+                producer=self.name,
+                relative_path=self._artifact_path(json_filename),
+                payload=payload,
+                units=json_units,
+                meta=json_meta,
+            ),
+            write_csv_artifact(
+                ctx.run_dir,
+                kind="table",
+                producer=self.name,
+                relative_path=self._artifact_path(csv_name),
+                header=list(csv_header),
+                rows=rows,
+                units=csv_units,
+                meta=csv_meta,
+            ),
+            write_figure_artifact(
+                ctx.run_dir,
+                kind="plot",
+                producer=self.name,
+                relative_path=self._artifact_path(plot_name),
+                figure=plot_fn(),
+                units=plot_units,
+                meta=plot_meta,
+            ),
+        ]
+        metrics: dict[str, Metric] = {}
+        if metrics_prefix is not None:
+            if series is None:
+                raise InternalError("metrics_prefix requires series")
+            metrics.update(summary_metrics(metrics_prefix, series, unit=unit or ""))
+        if count_name is not None:
+            if count_value is None:
+                raise InternalError("count_name requires count_value")
+            metrics[count_name] = Metric(float(count_value), kind=MetricKind.COUNT)
+        if extra_metrics:
+            metrics.update(extra_metrics)
+        return artifacts, metrics
 
     def _emit(self, ctx: SkillContext, *artifacts: Artifact) -> list[Artifact]:
         for artifact in artifacts:

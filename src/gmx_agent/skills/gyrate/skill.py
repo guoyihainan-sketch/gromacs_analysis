@@ -13,16 +13,11 @@ from typing import ClassVar
 
 from pydantic import Field
 
-from gmx_agent.core.artifact import (
-    Artifact,
-    write_csv_artifact,
-    write_figure_artifact,
-    write_json_artifact,
-)
+from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_gyrate_timeseries_and_histogram
-from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext
 from gmx_agent.skills.base import TrajectorySkill
 from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
@@ -65,47 +60,35 @@ class GyrateSkill(TrajectorySkill[GyrateParams]):
         axis2_nm = backend_result.axis2_nm
         axis3_nm = backend_result.axis3_nm
         n_frames = len(gyrate_nm)
-
-        artifact = write_json_artifact(
-            ctx.run_dir,
-            kind="timeseries",
-            producer=self.name,
-            relative_path=self._artifact_path("gyrate_timeseries.json"),
+        artifacts, metrics = self._emit_timeseries_bundle(
+            ctx,
             payload={
                 "gyrate_nm": gyrate_nm,
                 "axis1_nm": axis1_nm,
                 "axis2_nm": axis2_nm,
                 "axis3_nm": axis3_nm,
             },
-            units="nm",
-            meta={"n_frames": n_frames, "selection": params.selection},
-        )
-        table_artifact = write_csv_artifact(
-            ctx.run_dir,
-            kind="table",
-            producer=self.name,
-            relative_path=self._artifact_path("gyrate_timeseries.csv"),
-            header=["frame_index", "gyrate_nm", "axis1_nm", "axis2_nm", "axis3_nm"],
+            csv_header=["frame_index", "gyrate_nm", "axis1_nm", "axis2_nm", "axis3_nm"],
             rows=[
                 [index, gyrate_nm[index], axis1_nm[index], axis2_nm[index], axis3_nm[index]]
                 for index in range(n_frames)
             ],
-            units="nm",
-            meta={"n_frames": n_frames, "selection": params.selection},
+            plot_fn=lambda: plot_gyrate_timeseries_and_histogram(gyrate_nm),
+            metrics_prefix="gyrate",
+            unit="nm",
+            json_filename="gyrate_timeseries.json",
+            plot_filename="gyrate_plot.png",
+            json_meta={"n_frames": n_frames, "selection": params.selection},
+            csv_meta={"n_frames": n_frames, "selection": params.selection},
+            plot_meta={"n_frames": n_frames, "selection": params.selection},
+            json_units="nm",
+            csv_units="nm",
+            series=gyrate_nm,
+            extra_metrics={
+                "axis1_mean": Metric(statistics.fmean(axis1_nm), unit="nm"),
+                "axis2_mean": Metric(statistics.fmean(axis2_nm), unit="nm"),
+                "axis3_mean": Metric(statistics.fmean(axis3_nm), unit="nm"),
+                "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
+            },
         )
-        plot_artifact = write_figure_artifact(
-            ctx.run_dir,
-            kind="plot",
-            producer=self.name,
-            relative_path=self._artifact_path("gyrate_plot.png"),
-            figure=plot_gyrate_timeseries_and_histogram(gyrate_nm),
-            meta={"n_frames": n_frames, "selection": params.selection},
-        )
-        metrics = {
-            **summary_metrics("gyrate", gyrate_nm, unit="nm"),
-            "axis1_mean": Metric(statistics.fmean(axis1_nm), unit="nm"),
-            "axis2_mean": Metric(statistics.fmean(axis2_nm), unit="nm"),
-            "axis3_mean": Metric(statistics.fmean(axis3_nm), unit="nm"),
-            "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
-        }
-        return [artifact, table_artifact, plot_artifact], metrics, []
+        return artifacts, metrics, []

@@ -15,16 +15,11 @@ from typing import ClassVar
 
 from pydantic import Field
 
-from gmx_agent.core.artifact import (
-    Artifact,
-    write_csv_artifact,
-    write_figure_artifact,
-    write_json_artifact,
-)
+from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_rmsf_per_residue
-from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext
 from gmx_agent.skills.base import TrajectorySkill
 from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
@@ -131,48 +126,37 @@ class RmsfSkill(TrajectorySkill[RmsfParams]):
         flexible_regions = find_flexible_regions(
             resids, rmsf_nm, threshold_percentile=params.threshold_percentile
         )
-
-        artifact = write_json_artifact(
-            ctx.run_dir,
-            kind="per_residue",
-            producer=self.name,
-            relative_path=self._artifact_path("rmsf_per_residue.json"),
+        artifacts, metrics = self._emit_timeseries_bundle(
+            ctx,
             payload={"resids": resids, "rmsf_nm": rmsf_nm},
-            units="nm",
-            meta={
+            csv_header=["resid", "rmsf_nm"],
+            rows=[[resid, value] for resid, value in zip(resids, rmsf_nm, strict=True)],
+            plot_fn=lambda: plot_rmsf_per_residue(resids, rmsf_nm, flexible_regions),
+            metrics_prefix="rmsf",
+            unit="nm",
+            json_kind="per_residue",
+            json_filename="rmsf_per_residue.json",
+            json_meta={
                 "n_residues": n_residues,
                 "selection": params.selection,
                 "threshold_percentile": params.threshold_percentile,
                 "flexible_regions": [list(region) for region in flexible_regions],
             },
-        )
-        table_artifact = write_csv_artifact(
-            ctx.run_dir,
-            kind="table",
-            producer=self.name,
-            relative_path=self._artifact_path("rmsf_per_residue.csv"),
-            header=["resid", "rmsf_nm"],
-            rows=[[resid, value] for resid, value in zip(resids, rmsf_nm, strict=True)],
-            units="nm",
-            meta={"n_residues": n_residues, "selection": params.selection},
-        )
-        plot_artifact = write_figure_artifact(
-            ctx.run_dir,
-            kind="plot",
-            producer=self.name,
-            relative_path=self._artifact_path("rmsf_per_residue.png"),
-            figure=plot_rmsf_per_residue(resids, rmsf_nm, flexible_regions),
-            meta={
+            csv_meta={"n_residues": n_residues, "selection": params.selection},
+            plot_meta={
                 "n_residues": n_residues,
                 "flexible_regions": [list(region) for region in flexible_regions],
             },
+            json_units="nm",
+            csv_units="nm",
+            series=rmsf_nm,
+            count_name="n_residues",
+            count_value=n_residues,
+            extra_metrics={
+                "n_flexible_regions": Metric(float(len(flexible_regions)), kind=MetricKind.COUNT),
+                "flexible_regions": Metric(
+                    _format_flexible_regions(flexible_regions), kind=MetricKind.TEXT
+                ),
+            },
         )
-        metrics = {
-            **summary_metrics("rmsf", rmsf_nm, unit="nm"),
-            "n_residues": Metric(float(n_residues), kind=MetricKind.COUNT),
-            "n_flexible_regions": Metric(float(len(flexible_regions)), kind=MetricKind.COUNT),
-            "flexible_regions": Metric(
-                _format_flexible_regions(flexible_regions), kind=MetricKind.TEXT
-            ),
-        }
-        return [artifact, table_artifact, plot_artifact], metrics, list(backend_result.warnings)
+        return artifacts, metrics, list(backend_result.warnings)

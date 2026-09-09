@@ -12,16 +12,11 @@ from typing import ClassVar
 from pydantic import Field
 
 from gmx_agent.backends.base import HbondPairRanking
-from gmx_agent.core.artifact import (
-    Artifact,
-    write_csv_artifact,
-    write_figure_artifact,
-    write_json_artifact,
-)
+from gmx_agent.core.artifact import Artifact, write_json_artifact
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_hbond_timeseries
-from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext
 from gmx_agent.skills.base import TrajectorySkill
 from gmx_agent.skills.params import TrajectoryInputParams
 from gmx_agent.skills.registry import register
@@ -97,19 +92,6 @@ class HbondSkill(TrajectorySkill[HbondParams]):
         top_pairs = backend_result.top_pairs
         n_frames = len(hbond_count)
 
-        timeseries_artifact = write_json_artifact(
-            ctx.run_dir,
-            kind="timeseries",
-            producer=self.name,
-            relative_path=self._artifact_path("hbond_timeseries.json"),
-            payload={"hbond_count": backend_result.hbond_count},
-            units=None,
-            meta={
-                "n_frames": n_frames,
-                "distance_cutoff_nm": params.distance_cutoff_nm,
-                "angle_cutoff_deg": params.angle_cutoff_deg,
-            },
-        )
         pair_rankings_artifact = write_json_artifact(
             ctx.run_dir,
             kind="pair_rankings",
@@ -130,28 +112,30 @@ class HbondSkill(TrajectorySkill[HbondParams]):
             units=None,
             meta={"top_n_pairs": params.top_n_pairs},
         )
-        table_artifact = write_csv_artifact(
-            ctx.run_dir,
-            kind="table",
-            producer=self.name,
-            relative_path=self._artifact_path("hbond_timeseries.csv"),
-            header=["frame_index", "hbond_count"],
+        artifacts, metrics = self._emit_timeseries_bundle(
+            ctx,
+            payload={"hbond_count": backend_result.hbond_count},
+            csv_header=["frame_index", "hbond_count"],
             rows=[[index, count] for index, count in enumerate(backend_result.hbond_count)],
-            meta={"n_frames": n_frames},
+            plot_fn=lambda: plot_hbond_timeseries(backend_result.hbond_count),
+            metrics_prefix="hbond",
+            unit="",
+            json_filename="hbond_timeseries.json",
+            json_meta={
+                "n_frames": n_frames,
+                "distance_cutoff_nm": params.distance_cutoff_nm,
+                "angle_cutoff_deg": params.angle_cutoff_deg,
+            },
+            csv_meta={"n_frames": n_frames},
+            plot_meta={"n_frames": n_frames},
+            series=hbond_count,
+            count_name="n_frames",
+            count_value=n_frames,
+            extra_metrics={
+                "top_pairs": Metric(_format_top_pairs(top_pairs), kind=MetricKind.TEXT),
+            },
         )
-        plot_artifact = write_figure_artifact(
-            ctx.run_dir,
-            kind="plot",
-            producer=self.name,
-            relative_path=self._artifact_path("hbond_timeseries.png"),
-            figure=plot_hbond_timeseries(backend_result.hbond_count),
-            meta={"n_frames": n_frames},
-        )
-        metrics = {
-            **summary_metrics("hbond", hbond_count, unit=""),
-            "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
-            "top_pairs": Metric(_format_top_pairs(top_pairs), kind=MetricKind.TEXT),
-        }
+        timeseries_artifact, table_artifact, plot_artifact = artifacts
         return (
             [timeseries_artifact, pair_rankings_artifact, table_artifact, plot_artifact],
             metrics,
