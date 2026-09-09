@@ -229,7 +229,11 @@ class MDAnalysisBackend(Backend):
         analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
 
         gyrate_nm = angstrom_to_nm_series(list(analysis.results.rg[:, 0]))
-        axis_components_angstrom = np.sqrt(analysis.results.gyration_eigenvalues)
+        # eigvalsh can return tiny negatives on rank-deficient tensors
+        # (collinear selections); clip so sqrt stays real.
+        axis_components_angstrom = np.sqrt(
+            np.clip(analysis.results.gyration_eigenvalues, 0.0, None)
+        )
         axis1_nm = angstrom_to_nm_series(list(axis_components_angstrom[:, 0]))
         axis2_nm = angstrom_to_nm_series(list(axis_components_angstrom[:, 1]))
         axis3_nm = angstrom_to_nm_series(list(axis_components_angstrom[:, 2]))

@@ -151,3 +151,25 @@ def test_compute_gyrate_zero_total_mass_is_user_input_error(tmp_path: Path) -> N
             trajectory=trajectory,
             selection="all",
         )
+
+
+def test_compute_gyrate_two_atom_selection_has_finite_axis_components() -> None:
+    """A two-atom selection makes the gyration tensor rank-deficient.
+
+    eigvalsh then returns a tiny negative eigenvalue (~1e-16). Taking sqrt
+    without clipping produces NaN axis components and a silent NaN mean.
+    The smallest principal axis must clip to 0; the others stay finite.
+    """
+    from MDAnalysis.tests.datafiles import DCD, PSF
+
+    result = MDAnalysisBackend().compute_gyrate(
+        topology=Path(PSF),
+        trajectory=Path(DCD),
+        selection="bynum 1-2",
+    )
+
+    for axis in (result.axis1_nm, result.axis2_nm, result.axis3_nm):
+        assert np.isfinite(axis).all()
+    # Rank-1 tensor: the unused principal axis is numerical zero after clip.
+    assert max(result.axis1_nm) == pytest.approx(0.0, abs=1e-8)
+    assert all(value > 0.0 for value in result.axis3_nm)

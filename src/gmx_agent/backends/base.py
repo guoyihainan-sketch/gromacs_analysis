@@ -64,7 +64,8 @@ class GyrateBackendResult:
     """Per-frame radius of gyration and principal-axis components in nm.
 
     ``axis1_nm`` <= ``axis2_nm`` <= ``axis3_nm`` at every frame (sorted
-    eigenvalue square roots of the gyration tensor).
+    square roots of the gyration-tensor eigenvalues, after clipping
+    numerical negatives to zero so a rank-deficient tensor stays finite).
     """
 
     gyrate_nm: list[float]
