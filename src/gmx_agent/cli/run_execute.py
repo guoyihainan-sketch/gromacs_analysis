@@ -185,11 +185,21 @@ def run_from_targets(
         effective_step_timeout = (
             step_timeout if step_timeout is not None else state.settings.step_timeout_s
         )
-        status_ctx = (
+        status = (
             _status_console(output_format).status(status_message)
             if _status_spinner_enabled(output_format)
-            else nullcontext()
+            else None
         )
+        status_ctx = status if status is not None else nullcontext()
+
+        def _on_step_start(skill_name: str) -> None:
+            if status is not None:
+                status.update(translate("run.status_step_running", locale, skill=skill_name))
+
+        def _on_step_done(execution: StepExecution) -> None:
+            if status is not None:
+                status.update(translate("run.status_step_done", locale, skill=execution.skill))
+
         with status_ctx:
             execute_plan(
                 plan,
@@ -210,6 +220,8 @@ def run_from_targets(
                     execution.skill,
                     execution.fingerprint,
                 ),
+                on_step_start=_on_step_start,
+                on_step_done=_on_step_done,
             )
     except BaseException as exc:
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):

@@ -206,6 +206,37 @@ def test_read_trace_round_trips_fingerprint_and_resumed_from(tmp_path: Path) -> 
     assert record.steps[0].artifacts[0].fingerprint == "deadbeef"
 
 
+def test_trace_step_from_execution_records_worker_trace_id_for_log_join(
+    tmp_path: Path,
+) -> None:
+    from gmx_agent.core.orchestrator import StepExecution
+    from gmx_agent.core.run_serialization import trace_step_from_execution
+    from gmx_agent.core.skill import SkillResult, SkillStatus
+
+    execution = StepExecution(
+        skill="rmsd",
+        result=SkillResult(
+            skill="rmsd",
+            status=SkillStatus.OK,
+            metrics={},
+            backend_used="mdanalysis",
+        ),
+        error=None,
+        duration_s=0.05,
+        fingerprint="join-fp",
+        input_files=(),
+        worker_trace_id="trace-join-001",
+        worker_pid=4242,
+    )
+    step = trace_step_from_execution(execution, backend_name="mdanalysis")
+    assert step.worker_trace_id == "trace-join-001"
+
+    write_trace(tmp_path, trace_id="trace-join-001", steps=[step])
+    record = read_trace(tmp_path)
+    assert record.steps[0].worker_trace_id == "trace-join-001"
+    assert record.steps[0].worker_pid == 4242
+
+
 def test_write_trace_contains_per_step_timing_backend_and_artifacts(tmp_path: Path) -> None:
     artifact = Artifact(
         kind="timeseries",

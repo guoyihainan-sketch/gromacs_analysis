@@ -12,7 +12,12 @@ from gmx_agent.core.dag import ExecutionPlan, PlanStep
 from gmx_agent.core.errors import BackendError
 from gmx_agent.core.orchestrator import StepExecution
 from gmx_agent.core.run_directory import MANIFEST_FILENAME, TRACE_FILENAME
-from gmx_agent.core.run_lifecycle import StartedRun, persist_exception_failure
+from gmx_agent.core.run_lifecycle import (
+    RunOutcome,
+    StartedRun,
+    execute_plan,
+    persist_exception_failure,
+)
 from gmx_agent.core.skill import SkillResult, SkillStatus
 
 
@@ -101,3 +106,40 @@ def test_persist_exception_failure_keeps_completed_steps(tmp_path: Path) -> None
     assert steps[1]["skill"] == "<run>"
     assert steps[1]["status"] == "failed"
     assert steps[1]["error"] == {"type": "BackendError", "message": "uncaught boom"}
+
+
+def test_execute_plan_fires_start_and_done_without_cache(tmp_path: Path) -> None:
+    from gmx_agent.config.settings import Settings
+    from gmx_agent.core.dag import build_execution_plan
+    from gmx_agent.skills.registry import get_skill
+    from gmx_agent.skills.rmsd.skill import RmsdParams
+
+    plan = build_execution_plan(["rmsd"], get_skill=get_skill)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    started = StartedRun(
+        run_dir=run_dir,
+        created_at="2026-01-01T00:00:00+00:00",
+        backend=resolve_backend("mdanalysis"),
+        backend_warnings=(),
+        resumed_from=None,
+        plan=plan,
+    )
+    events: list[str] = []
+    outcome = RunOutcome(executions=[], all_input_files=[])
+    execute_plan(
+        plan,
+        params_by_skill={"rmsd": RmsdParams(demo=True)},
+        trace_id="hook-wire-trace",
+        started=started,
+        strict_hash=False,
+        workers=None,
+        frame_parallel=False,
+        previous_trace=None,
+        use_process_pool=False,
+        outcome=outcome,
+        settings=Settings(),
+        on_step_start=lambda name: events.append(f"start:{name}"),
+        on_step_done=lambda ex: events.append(f"done:{ex.skill}"),
+    )
+    assert events == ["start:rmsd", "done:rmsd"]

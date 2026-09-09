@@ -74,21 +74,25 @@ def _merged_params_for_step(plan: UserPlan, step: UserPlanStep) -> dict[str, Any
     return merged
 
 
-def validate_user_plan(plan: UserPlan) -> dict[str, BaseModel]:
-    """Validate skills and params; return validated Params models keyed by skill."""
-    validated: dict[str, BaseModel] = {}
+def validate_user_plan(plan: UserPlan) -> None:
+    """Reject unknown skills, duplicates, and invalid params.
+
+    Execution Params come from ``params_for_execution_plan``; this function
+    does not return a params dict.
+    """
+    seen: set[str] = set()
     for step in plan.steps:
-        if step.skill in validated:
+        if step.skill in seen:
             raise UserInputError(
                 f"duplicate skill '{step.skill}' in plan; each skill may appear at most once"
             )
+        seen.add(step.skill)
         skill_cls = get_skill(step.skill)
         merged = _merged_params_for_step(plan, step)
         try:
-            validated[step.skill] = skill_cls.Params(**merged)
+            skill_cls.Params(**merged)
         except ValidationError as exc:
             raise UserInputError(_describe_skill_params_error(step.skill, exc)) from exc
-    return validated
 
 
 def _requires_closure(skill_name: str) -> frozenset[str]:

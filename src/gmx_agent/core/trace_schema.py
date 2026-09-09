@@ -37,6 +37,9 @@ class TraceStep:
     metrics: dict[str, dict[str, object]] | None = None
     # OS pid of the process that ran the step (process-pool worker or parent).
     worker_pid: int | None = None
+    # Worker-side trace_id (re-established after IPC) so log lines can join
+    # a step without relying on worker_pid alone.
+    worker_trace_id: str | None = None
 
 
 @dataclass(frozen=True)

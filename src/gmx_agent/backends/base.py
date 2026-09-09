@@ -125,7 +125,11 @@ class Backend(ABC):
         n_workers: int | None = None,
     ) -> GyrateBackendResult: ...
 
+    @abstractmethod
     def check_pbc(self, topology: Path, trajectory: Path, selection: str = "all") -> list[str]:
-        """Return heuristic PBC warnings for a trajectory; empty by default."""
-        _ = (topology, trajectory, selection)
-        return []
+        """Return heuristic PBC warnings for a trajectory.
+
+        A missing override cannot ship: an empty default would silently skip
+        warnings (ARCHITECTURE.md).
+        """
+        ...

@@ -132,42 +132,7 @@ def _trace_step_from_result(result: SkillResult, fingerprint: str) -> TraceStep:
     )
 
 
-def trace_step_from_execution(
-    execution: StepExecution,
-    *,
-    backend_name: str,
-) -> TraceStep:
-    recorded_backend = serialized_backend(execution.skill, backend_name)
-    if execution.blocked:
-        return TraceStep(
-            skill=execution.skill,
-            status=SkillStatus.BLOCKED.value,
-            backend=recorded_backend,
-            duration_s=0.0,
-            cache_hit=False,
-            warnings=[],
-            artifacts=[],
-            fingerprint="",
-            worker_pid=execution.worker_pid,
-        )
-    if execution.error is not None:
-        return TraceStep(
-            skill=execution.skill,
-            status=SkillStatus.FAILED.value,
-            backend=recorded_backend,
-            duration_s=execution.duration_s,
-            cache_hit=False,
-            warnings=[],
-            artifacts=[],
-            error={"type": type(execution.error).__name__, "message": execution.error.message},
-            fingerprint=execution.fingerprint,
-            worker_pid=execution.worker_pid,
-        )
-    if execution.result is None:
-        raise InternalError(
-            f"StepExecution for '{execution.skill}' has neither blocked, error, nor result set"
-        )
-    step = _trace_step_from_result(execution.result, execution.fingerprint)
+def _with_worker_identity(step: TraceStep, execution: StepExecution) -> TraceStep:
     return TraceStep(
         skill=step.skill,
         status=step.status,
@@ -180,6 +145,52 @@ def trace_step_from_execution(
         fingerprint=step.fingerprint,
         metrics=step.metrics,
         worker_pid=execution.worker_pid,
+        worker_trace_id=execution.worker_trace_id,
+    )
+
+
+def trace_step_from_execution(
+    execution: StepExecution,
+    *,
+    backend_name: str,
+) -> TraceStep:
+    recorded_backend = serialized_backend(execution.skill, backend_name)
+    if execution.blocked:
+        return _with_worker_identity(
+            TraceStep(
+                skill=execution.skill,
+                status=SkillStatus.BLOCKED.value,
+                backend=recorded_backend,
+                duration_s=0.0,
+                cache_hit=False,
+                warnings=[],
+                artifacts=[],
+                fingerprint="",
+            ),
+            execution,
+        )
+    if execution.error is not None:
+        return _with_worker_identity(
+            TraceStep(
+                skill=execution.skill,
+                status=SkillStatus.FAILED.value,
+                backend=recorded_backend,
+                duration_s=execution.duration_s,
+                cache_hit=False,
+                warnings=[],
+                artifacts=[],
+                error={"type": type(execution.error).__name__, "message": execution.error.message},
+                fingerprint=execution.fingerprint,
+            ),
+            execution,
+        )
+    if execution.result is None:
+        raise InternalError(
+            f"StepExecution for '{execution.skill}' has neither blocked, error, nor result set"
+        )
+    return _with_worker_identity(
+        _trace_step_from_result(execution.result, execution.fingerprint),
+        execution,
     )
 
 

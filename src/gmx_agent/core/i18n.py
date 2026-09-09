@@ -27,6 +27,8 @@ _STRINGS_EN: dict[str, str] = {
     "run.blocked_steps": "blocked step(s): {steps}",
     "run.ok_steps": "ok step(s): {steps}",
     "run.status_running": "Running {n} step(s)...",
+    "run.status_step_running": "Running {skill}...",
+    "run.status_step_done": "Finished {skill}",
     "run.interrupted": ("Interrupted. Resume with: gmxa run ... --resume {run_dir}"),
 }
 
@@ -43,6 +45,8 @@ _STRINGS_ZH: dict[str, str] = {
     "run.blocked_steps": "阻塞步骤：{steps}",
     "run.ok_steps": "成功步骤：{steps}",
     "run.status_running": "正在运行 {n} 个步骤...",
+    "run.status_step_running": "正在运行 {skill}...",
+    "run.status_step_done": "已完成 {skill}",
     "run.interrupted": "已中断。可执行 gmxa run ... --resume {run_dir} 继续。",
 }
 

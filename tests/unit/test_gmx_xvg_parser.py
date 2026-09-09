@@ -16,9 +16,6 @@ def test_parse_xvg_skips_at_metadata_because_gmx_uses_xvg_none() -> None:
     GROMACS output; keep `-xvg none` and ignore metadata lines.
     """
     series = parse_xvg_file(_FIXTURES / "normal.xvg")
-    assert series.title == ""
-    assert series.x_label == "Time"
-    assert series.y_label == "Value"
     assert series.x_values == [0.0, 1.0, 2.0]
     assert series.y_columns == [[0.10, 0.15, 0.12], [0.20, 0.25, 0.22]]
 

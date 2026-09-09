@@ -307,6 +307,8 @@ def execute_plan(
     executor_factory: Any | None = None,
     step_timeout_s: float | None = None,
     on_step_cached: Any | None = None,
+    on_step_start: Any | None = None,
+    on_step_done: Any | None = None,
 ) -> None:
     """Runs `plan` layer by layer, appending into `outcome` as steps finish.
 
@@ -318,11 +320,13 @@ def execute_plan(
     cache_policy = (
         run_step_cache_policy(previous_trace, run_dir=started.run_dir) if previous_trace else None
     )
-    hooks = (
-        PlanExecutionHooks(on_step_cached=on_step_cached)
-        if cache_policy is not None and on_step_cached is not None
-        else None
-    )
+    hooks = None
+    if any(callback is not None for callback in (on_step_cached, on_step_start, on_step_done)):
+        hooks = PlanExecutionHooks(
+            on_step_cached=on_step_cached,
+            on_step_start=on_step_start,
+            on_step_done=on_step_done,
+        )
     execute_execution_plan(
         plan,
         params_by_skill=params_by_skill,

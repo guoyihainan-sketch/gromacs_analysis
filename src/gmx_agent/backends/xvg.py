@@ -1,8 +1,9 @@
 """GROMACS ``.xvg`` parser (FR-BE-7).
 
-Reads metadata lines (``@`` / ``#``) and numeric data columns. Malformed rows
-with inconsistent column counts raise ``BackendError`` instead of silently
-truncating.
+Reads numeric data columns. ``@`` / ``#`` metadata lines are skipped:
+production ``gmx`` argv passes ``-xvg none``, so headers never arrive.
+Malformed rows with inconsistent column counts raise ``BackendError``
+instead of silently truncating.
 """
 
 from __future__ import annotations
@@ -15,9 +16,6 @@ from gmx_agent.core.errors import BackendError
 
 @dataclass(frozen=True)
 class XvgSeries:
-    title: str = ""
-    x_label: str = "Time"
-    y_label: str = "Value"
     x_values: list[float] = field(default_factory=list)
     y_columns: list[list[float]] = field(default_factory=list)
 
@@ -29,9 +27,6 @@ class XvgSeries:
 
 
 def parse_xvg_text(text: str) -> XvgSeries:
-    title = ""
-    x_label = "Time"
-    y_label = "Value"
     x_values: list[float] = []
     y_columns: list[list[float]] = []
     expected_columns: int | None = None
@@ -78,9 +73,6 @@ def parse_xvg_text(text: str) -> XvgSeries:
             y_columns[column_index].append(value)
 
     return XvgSeries(
-        title=title,
-        x_label=x_label,
-        y_label=y_label,
         x_values=x_values,
         y_columns=y_columns,
     )

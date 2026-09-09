@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -75,11 +75,6 @@ class _WorkerPayload:
     upstream_artifacts: tuple[Artifact, ...] = ()
     frame_parallel: bool = False
     n_workers: int | None = None
-    # Fingerprints of every step already placed in this run so far, keyed
-    # by skill name (not pre-filtered to this skill's own `requires`; the
-    # worker does that filtering itself -- mirrors `upstream_artifacts`
-    # above, which is likewise the whole accumulated set, not per-skill).
-    upstream_fingerprints: dict[str, str] = field(default_factory=dict)
     fingerprint: str = ""
     input_files: tuple[InputFile, ...] = ()
     pbc_warnings: tuple[str, ...] | None = None
@@ -362,7 +357,6 @@ def execute_plan_layer(
                 upstream_artifacts=tuple(upstream_artifacts),
                 frame_parallel=frame_parallel,
                 n_workers=n_workers,
-                upstream_fingerprints=dict(upstream_fingerprints or {}),
                 fingerprint=fingerprint,
                 input_files=input_files,
                 pbc_warnings=pbc_warnings,

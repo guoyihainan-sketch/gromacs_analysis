@@ -220,6 +220,7 @@ def _execution_from_trace_step(step: TraceStep) -> StepExecution:
         input_files=(),
         blocked=step.status == SkillStatus.BLOCKED.value,
         worker_pid=step.worker_pid,
+        worker_trace_id=step.worker_trace_id,
     )
 
 

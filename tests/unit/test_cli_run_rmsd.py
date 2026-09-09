@@ -206,3 +206,30 @@ def test_root_set_gmx_timeout_reaches_run_gmx_command(
 
     assert result.exit_code == 0, result.output
     assert captured["timeout_s"] == 120
+
+
+def test_run_updates_spinner_with_each_skill_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    updates: list[str] = []
+
+    class FakeStatus:
+        def __enter__(self) -> object:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def update(self, message: str) -> None:
+            updates.append(message)
+
+    class FakeConsole:
+        def status(self, message: str) -> FakeStatus:
+            updates.append(message)
+            return FakeStatus()
+
+    monkeypatch.setattr("gmx_agent.cli.run_execute._status_spinner_enabled", lambda _fmt: True)
+    monkeypatch.setattr("gmx_agent.cli.run_execute._status_console", lambda _fmt: FakeConsole())
+
+    result = runner.invoke(app, ["run", "rmsd", "--demo"])
+
+    assert result.exit_code == 0, result.output
+    assert any("rmsd" in message for message in updates)
