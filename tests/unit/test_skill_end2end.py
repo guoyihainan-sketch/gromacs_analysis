@@ -233,3 +233,63 @@ def test_fingerprint_changes_when_end2end_trajectory_file_changes(tmp_path: Path
     )
 
     assert fingerprint_a != fingerprint_b
+
+
+def _write_selection_order_vs_termini_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    """Three CA atoms: selection order is not resid order (3-4-5 triangle).
+
+    Atom index order (selection): resid 5 at origin, resid 1 at 30 Å x,
+    resid 10 at 40 Å y. Selection endpoints are 40 Å (4.0 nm). Termini
+    (resid 1 to resid 10) are 50 Å (5.0 nm).
+    """
+    import MDAnalysis as mda  # noqa: N813
+    from MDAnalysis.coordinates.DCD import DCDWriter
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    topology = tmp_path / "reordered.pdb"
+    trajectory = tmp_path / "reordered.dcd"
+    positions = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [30.0, 0.0, 0.0],
+            [0.0, 40.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    universe = mda.Universe.empty(
+        n_atoms=3,
+        n_residues=3,
+        n_segments=1,
+        atom_resindex=[0, 1, 2],
+        residue_segindex=[0, 0, 0],
+    )
+    universe.add_TopologyAttr("name", ["CA", "CA", "CA"])
+    universe.add_TopologyAttr("resname", ["ALA", "ALA", "ALA"])
+    universe.add_TopologyAttr("resid", [5, 1, 10])
+    universe.add_TopologyAttr("segid", ["A"])
+    universe.load_new(positions.reshape(1, 3, 3), format=MemoryReader)
+    universe.atoms.write(topology)
+    with DCDWriter(str(trajectory), universe.atoms.n_atoms) as writer:
+        for _ts in universe.trajectory:
+            writer.write(universe)
+    return topology, trajectory
+
+
+def test_termini_mode_uses_resid_order_not_selection_order(
+    ctx: SkillContext, tmp_path: Path
+) -> None:
+    topology, trajectory = _write_selection_order_vs_termini_fixture(tmp_path)
+    params = {
+        "topology": topology,
+        "trajectory": trajectory,
+        "selection": "name CA",
+    }
+
+    default = End2EndSkill().run(ctx, End2EndParams(**params))
+    termini = End2EndSkill().run(
+        ctx,
+        End2EndParams(**params, mode="termini"),
+    )
+
+    assert default.metrics["distance_mean"].value == pytest.approx(4.0, abs=1e-5)
+    assert termini.metrics["distance_mean"].value == pytest.approx(5.0, abs=1e-5)

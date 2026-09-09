@@ -1,13 +1,13 @@
-"""End-to-end distance skill: per-frame distance between the first and last
-atom in an MDAnalysis selection.
+"""End-to-end distance skill: per-frame distance between two selected atoms.
 
-Uses MDAnalysis directly inside the skill (no `Backend.compute_*` seam),
-following the same pattern as `pca`. Frame-level parallel execution is
-unsupported because each frame's distance depends on the full atom positions
-at that timestep.
+Default `mode=selection_endpoints` uses the first and last atom in MDAnalysis
+selection order (the historical demo path). `mode=termini` sorts by segid
+then resid and takes those chain ends instead.
 """
 
 from __future__ import annotations
+
+from typing import Literal
 
 import MDAnalysis as mda  # noqa: N813
 import numpy as np
@@ -35,11 +35,26 @@ class End2EndParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
         description=(
-            "MDAnalysis atom selection string; the first and last matched atoms "
-            "define the endpoints. Default: 'protein and name CA', matching the "
-            "alpha-carbon convention used by the other bundled-demo skills."
+            "MDAnalysis atom selection string. Together with --mode, this chooses "
+            "the two atoms whose distance is measured. Default: 'protein and name CA'."
         ),
     )
+    mode: Literal["selection_endpoints", "termini"] = Field(
+        default="selection_endpoints",
+        description=(
+            "How to pick the two endpoints. 'selection_endpoints' (default) uses the "
+            "first and last atom in selection order, matching the bundled AdK demo. "
+            "'termini' sorts selected atoms by segid then resid and takes the first "
+            "and last of that order (true chain ends)."
+        ),
+    )
+
+
+def _endpoint_atoms(atoms: mda.AtomGroup, mode: str) -> tuple[mda.Atom, mda.Atom]:
+    if mode == "termini":
+        order = np.lexsort((atoms.resids, atoms.segids))
+        return atoms[int(order[0])], atoms[int(order[-1])]
+    return atoms[0], atoms[-1]
 
 
 def _endpoint_distance_angstrom(
@@ -90,7 +105,10 @@ def _endpoint_distances_angstrom(
 @register
 class End2EndSkill(TrajectorySkill[End2EndParams]):
     name = "end2end"
-    description = "End-to-end distance between first and last selected atom."
+    description = (
+        "End-to-end distance between two selected atoms (selection-order endpoints "
+        "or true chain termini)."
+    )
     produces = ("timeseries", "table", "plot")
     Params = End2EndParams
     supports_frame_parallel = False
@@ -109,7 +127,7 @@ class End2EndSkill(TrajectorySkill[End2EndParams]):
 
         universe = mda.Universe(str(topology), str(trajectory))
         atoms = _select_atoms_or_raise(universe, params.selection, min_atoms=2)
-        first, last = atoms[0], atoms[-1]
+        first, last = _endpoint_atoms(atoms, params.mode)
 
         no_box_warning_added = False
         first_positions: list[np.ndarray] = []
@@ -141,8 +159,8 @@ class End2EndSkill(TrajectorySkill[End2EndParams]):
             metrics_prefix="distance",
             unit="nm",
             json_filename="end2end_timeseries.json",
-            json_meta={"n_frames": n_frames, "selection": params.selection},
-            csv_meta={"n_frames": n_frames, "selection": params.selection},
+            json_meta={"n_frames": n_frames, "selection": params.selection, "mode": params.mode},
+            csv_meta={"n_frames": n_frames, "selection": params.selection, "mode": params.mode},
             plot_meta={"n_frames": n_frames, "selection": params.selection},
             json_units="nm",
             csv_units="nm",
