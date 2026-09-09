@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import pytest
 
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
@@ -41,3 +44,16 @@ def test_collect_required_capabilities_unions_plan_steps() -> None:
     assert Capability.RMSD in required
     assert Capability.RMSF in required
     validate_skill_capabilities(get_skill("rmsd"), MDAnalysisBackend())
+
+
+def test_cli_package_does_not_import_private_collect_required_capabilities() -> None:
+    cli_root = Path(__file__).resolve().parents[2] / "src" / "gmx_agent" / "cli"
+    imported: list[str] = []
+    for path in sorted(cli_root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name == "_collect_required_capabilities":
+                        imported.append(f"{path.as_posix()}:{node.lineno}")
+    assert imported == []
