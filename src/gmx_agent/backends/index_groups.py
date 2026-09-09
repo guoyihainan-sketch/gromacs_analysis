@@ -1,7 +1,7 @@
 """GROMACS index-group name resolution (FR-BE-6).
 
 Resolves group *names* (``Protein``, ``Backbone``, ``C-alpha``, …) to the
-1-based indices GROMACS interactive tools expect. Hard-coded group numbers
+0-based indices GROMACS interactive tools expect. Hard-coded group numbers
 are forbidden — they silently compute the wrong atoms when the system changes.
 """
 
@@ -19,7 +19,7 @@ _GROUP_HEADER = re.compile(r"^\[\s*(.+?)\s*\]\s*$")
 
 
 def parse_ndx_text(text: str) -> dict[str, int]:
-    """Parse ``.ndx`` file contents into group name -> 1-based index."""
+    """Parse ``.ndx`` file contents into group name -> 0-based index."""
     groups: dict[str, int] = {}
     index = 0
     current_name: str | None = None
@@ -30,9 +30,9 @@ def parse_ndx_text(text: str) -> dict[str, int]:
             continue
         header = _GROUP_HEADER.match(line)
         if header is not None:
-            index += 1
             current_name = header.group(1)
             groups[current_name] = index
+            index += 1
             continue
         if current_name is None:
             continue
@@ -52,7 +52,7 @@ def format_available_groups(groups: dict[str, int]) -> str:
 
 
 def resolve_group_index(group_name: str, groups: dict[str, int]) -> int:
-    """Return the 1-based GROMACS index for ``group_name``."""
+    """Return the 0-based GROMACS index for ``group_name``."""
     if not groups:
         raise BackendError("no index groups available to resolve")
 
