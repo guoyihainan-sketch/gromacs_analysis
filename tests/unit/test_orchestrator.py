@@ -65,6 +65,10 @@ class _EmptyParams(BaseModel):
     pass
 
 
+class _RanFlagParams(BaseModel):
+    ran_flag: Path
+
+
 class _OrderParams(BaseModel):
     role: str
     sentinel: Path
@@ -1169,3 +1173,125 @@ def test_interrupted_pca_blocks_fel_instead_of_failing_it(
     assert fel_outcome.blocked is True
     assert fel_outcome.result is None
     assert fel_outcome.error is None
+
+
+@pytest.fixture
+def three_level_fail_chain_skills(monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, str]:
+    """A→B→C stubs: A fails; B and C must stay blocked without running."""
+    from gmx_agent.skills import registry
+
+    original = dict(registry._REGISTRY)
+
+    class FailAncestorStub(Skill[_EmptyParams]):
+        name = "fail_ancestor_stub"
+        description = "fails so dependents must block"
+        produces = ("thing",)
+        Params = _EmptyParams
+
+        def run(self, ctx: SkillContext, params: _EmptyParams) -> SkillResult:
+            raise ValueError("ancestor failed on purpose")
+
+    class MidStub(Skill[_EmptyParams]):
+        name = "mid_stub"
+        description = "depends on fail_ancestor_stub"
+        produces = ("mid",)
+        requires = ("fail_ancestor_stub",)
+        Params = _EmptyParams
+
+        def run(self, ctx: SkillContext, params: _EmptyParams) -> SkillResult:
+            ctx.artifacts.get("thing", producer="fail_ancestor_stub")
+            artifact = Artifact(
+                kind="mid",
+                path=Path("artifacts/mid_stub/mid.json"),
+                producer=self.name,
+                units=None,
+                meta={},
+                fingerprint="cafebabe",
+            )
+            ctx.artifacts.add(artifact)
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+                artifacts=[artifact],
+            )
+
+    class GrandchildStub(Skill[_RanFlagParams]):
+        name = "grandchild_stub"
+        description = "depends on mid_stub"
+        produces = ()
+        requires = ("mid_stub",)
+        Params = _RanFlagParams
+
+        def run(self, ctx: SkillContext, params: _RanFlagParams) -> SkillResult:
+            params.ran_flag.write_text("ran")
+            ctx.artifacts.get("mid", producer="mid_stub")
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+            )
+
+    registry._REGISTRY["fail_ancestor_stub"] = FailAncestorStub
+    registry._REGISTRY["mid_stub"] = MidStub
+    registry._REGISTRY["grandchild_stub"] = GrandchildStub
+    yield "fail_ancestor_stub", "mid_stub", "grandchild_stub"
+    registry._REGISTRY.clear()
+    registry._REGISTRY.update(original)
+
+
+def test_execute_execution_plan_blocks_grandchild_when_ancestor_fails(
+    tmp_path: Path,
+    three_level_fail_chain_skills: tuple[str, str, str],
+) -> None:
+    """A failed ancestor must block every descendant, not just the next hop.
+
+    Existing two-level tests miss this: B is blocked but never recorded as
+    failed, so C's deps & failed is empty and C actually runs.
+    """
+    ancestor, mid, grandchild = three_level_fail_chain_skills
+    ran_flag = tmp_path / "grandchild-ran"
+    plan = ExecutionPlan(
+        targets=(grandchild,),
+        layers=((ancestor,), (mid,), (grandchild,)),
+        steps=(
+            PlanStep(skill=ancestor, requires=(), auto_added=True),
+            PlanStep(skill=mid, requires=(ancestor,), auto_added=True),
+            PlanStep(skill=grandchild, requires=(mid,), auto_added=False),
+        ),
+    )
+    outcomes = execute_execution_plan(
+        plan,
+        params_by_skill={
+            ancestor: _EmptyParams(),
+            mid: _EmptyParams(),
+            grandchild: _RanFlagParams(ran_flag=ran_flag),
+        },
+        trace_id="grandchild-blocked-trace",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=1,
+    )
+
+    by_skill = {outcome.skill: outcome for outcome in outcomes}
+    ancestor_outcome = by_skill[ancestor]
+    assert ancestor_outcome.error is not None
+    assert ancestor_outcome.blocked is False
+
+    mid_outcome = by_skill[mid]
+    assert mid_outcome.blocked is True
+    assert mid_outcome.result is None
+    assert mid_outcome.error is None
+    assert mid_outcome.fingerprint == ""
+
+    grandchild_outcome = by_skill[grandchild]
+    assert grandchild_outcome.blocked is True
+    assert grandchild_outcome.result is None
+    assert grandchild_outcome.error is None
+    assert grandchild_outcome.fingerprint == ""
+    assert grandchild_outcome.input_files == ()
+    assert not ran_flag.is_file()

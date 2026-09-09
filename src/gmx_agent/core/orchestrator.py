@@ -567,6 +567,9 @@ def execute_execution_plan(
                         input_files=(),
                         blocked=True,
                     )
+                    # Scheduling treats blocked as failed so grandchildren
+                    # (C depending on B) do not run after B was skipped.
+                    failed.add(name)
                     sink.append(blocked)
                     if hooks is not None and hooks.on_step_done is not None:
                         hooks.on_step_done(blocked)
