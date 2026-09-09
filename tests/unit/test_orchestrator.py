@@ -27,7 +27,7 @@ from gmx_agent.core.orchestrator import (
     execute_execution_plan,
     execute_plan_layer,
 )
-from gmx_agent.core.skill import Skill, SkillContext, SkillResult, SkillStatus
+from gmx_agent.core.skill import Metric, Skill, SkillContext, SkillResult, SkillStatus
 
 
 class _SleepParams(BaseModel):
@@ -912,3 +912,168 @@ def test_execute_execution_plan_absorbs_layer_before_ctrl_c(
         )
     assert len(sink) == 1
     assert sink[0] is completed
+
+
+@pytest.fixture
+def three_layer_timeout_chain_skills(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[str, str, str, str]:
+    """Independent producer chain plus a layer-0 timeout sibling.
+
+    Layer 0 runs the producer first, then a step that will exceed --step-timeout.
+    Layers 1 and 2 depend only on the producer, so they must still run after
+    the pool workers are killed.
+    """
+    from gmx_agent.skills import registry
+
+    original = dict(registry._REGISTRY)
+
+    class TimeoutStub(Skill[_SleepParams]):
+        name = "timeout_stub"
+        description = "sleeps past the step timeout"
+        produces = ()
+        Params = _SleepParams
+
+        def run(self, ctx: SkillContext, params: _SleepParams) -> SkillResult:
+            time.sleep(params.seconds)
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+            )
+
+    class ProducerStub(Skill[_EmptyParams]):
+        name = "producer_stub"
+        description = "fast producer"
+        produces = ("thing",)
+        Params = _EmptyParams
+
+        def run(self, ctx: SkillContext, params: _EmptyParams) -> SkillResult:
+            artifact = Artifact(
+                kind="thing",
+                path=Path("artifacts/producer_stub/thing.json"),
+                producer=self.name,
+                units=None,
+                meta={},
+                fingerprint="deadbeef",
+            )
+            ctx.artifacts.add(artifact)
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+                artifacts=[artifact],
+            )
+
+    class MidStub(Skill[_EmptyParams]):
+        name = "mid_stub"
+        description = "layer 1 consumer"
+        produces = ("mid",)
+        requires = ("producer_stub",)
+        Params = _EmptyParams
+
+        def run(self, ctx: SkillContext, params: _EmptyParams) -> SkillResult:
+            ctx.artifacts.get("thing", producer="producer_stub")
+            artifact = Artifact(
+                kind="mid",
+                path=Path("artifacts/mid_stub/mid.json"),
+                producer=self.name,
+                units=None,
+                meta={},
+                fingerprint="cafebabe",
+            )
+            ctx.artifacts.add(artifact)
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+                artifacts=[artifact],
+            )
+
+    class FinalStub(Skill[_EmptyParams]):
+        name = "final_stub"
+        description = "layer 2 consumer"
+        produces = ()
+        requires = ("mid_stub",)
+        Params = _EmptyParams
+
+        def run(self, ctx: SkillContext, params: _EmptyParams) -> SkillResult:
+            ctx.artifacts.get("mid", producer="mid_stub")
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={"completed": Metric(1.0)},
+                backend_used=ctx.backend.name,
+            )
+
+    registry._REGISTRY["timeout_stub"] = TimeoutStub
+    registry._REGISTRY["producer_stub"] = ProducerStub
+    registry._REGISTRY["mid_stub"] = MidStub
+    registry._REGISTRY["final_stub"] = FinalStub
+    yield "timeout_stub", "producer_stub", "mid_stub", "final_stub"
+    registry._REGISTRY.clear()
+    registry._REGISTRY.update(original)
+
+
+def test_later_layer_still_runs_after_unrelated_step_timeout(
+    tmp_path: Path,
+    three_layer_timeout_chain_skills: tuple[str, str, str, str],
+) -> None:
+    """A timed-out layer must not poison the reused process pool.
+
+    Layer 0 times out one step after its independent producer has finished.
+    Layers 1 and 2 depend only on that producer. They must still complete
+    instead of raising BrokenProcessPool on the killed workers.
+    """
+    timeout_name, producer_name, mid_name, final_name = three_layer_timeout_chain_skills
+    plan = ExecutionPlan(
+        targets=(final_name, timeout_name),
+        layers=((producer_name, timeout_name), (mid_name,), (final_name,)),
+        steps=(
+            PlanStep(skill=producer_name, requires=(), auto_added=True),
+            PlanStep(skill=timeout_name, requires=(), auto_added=False),
+            PlanStep(skill=mid_name, requires=(producer_name,), auto_added=True),
+            PlanStep(skill=final_name, requires=(mid_name,), auto_added=False),
+        ),
+    )
+    outcomes = execute_execution_plan(
+        plan,
+        params_by_skill={
+            timeout_name: _SleepParams(seconds=2.0),
+            producer_name: _EmptyParams(),
+            mid_name: _EmptyParams(),
+            final_name: _EmptyParams(),
+        },
+        trace_id="pool-recycle-trace",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=2,
+        step_timeout_s=0.05,
+        executor_factory=lambda workers: ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("fork")
+        ),
+    )
+
+    by_skill = {outcome.skill: outcome for outcome in outcomes}
+    assert set(by_skill) == {timeout_name, producer_name, mid_name, final_name}
+
+    timeout_outcome = by_skill[timeout_name]
+    assert timeout_outcome.result is None
+    assert isinstance(timeout_outcome.error, BackendError)
+    assert "--step-timeout" in str(timeout_outcome.error)
+
+    producer_outcome = by_skill[producer_name]
+    assert producer_outcome.error is None
+    assert producer_outcome.result is not None
+    assert producer_outcome.result.status == SkillStatus.OK
+
+    final_outcome = by_skill[final_name]
+    assert final_outcome.error is None, final_outcome.error
+    assert final_outcome.result is not None
+    assert final_outcome.result.status == SkillStatus.OK
+    assert final_outcome.result.metrics["completed"].value == 1.0
