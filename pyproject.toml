@@ -179,7 +179,6 @@ module = [
     "test_pbc",
     "test_pbc_coverage",
     "test_phase6_perf",
-    "test_placeholder",
     "test_plan_file",
     "test_plotting",
     "test_react",
@@ -308,7 +307,6 @@ module = [
     "tests.unit.test_skills_registry",
     "tests.unit.test_unit_contract",
     "tests.unit.test_units",
-    "tests.validation.test_placeholder",
 ]
 disallow_untyped_defs = true
 disable_error_code = [

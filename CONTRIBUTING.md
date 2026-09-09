@@ -134,7 +134,7 @@ Optional: third-party pip packages register via the `gmx_agent.skills` entry poi
 |---|---|---|
 | `tests/unit/` | Fast, isolated seams — constructed `SkillContext`, pure functions, `CliRunner` | `test_dag.py`, `test_skill_rmsf.py`, `test_errors.py` |
 | `tests/integration/` | Full CLI subprocess paths, run-directory contracts | `test_cli_run_fel.py`, `test_cache_and_resume.py`, `test_cli_plan.py` |
-| `tests/validation/` | Real-trajectory checks (future) | `test_placeholder.py` — `@pytest.mark.requires_data` |
+| `tests/validation/` | Real-trajectory checks (future) | (none yet; use `@pytest.mark.requires_data`) |
 | `tests/fixtures/` | Fake third-party skills, boundary-guard fixtures | `fake_third_party_skill/` |
 
 **Markers:** `@pytest.mark.requires_data` needs files under `tests/data/` and is **deselected by default** in `pyproject.toml` `addopts`.
