@@ -15,7 +15,6 @@ from gmx_agent.cli.run_execute import _persist_interrupted_and_exit, run_from_ta
 from gmx_agent.cli.run_group import RunSkillGroup
 from gmx_agent.cli.run_output import (
     _announce_interrupted,
-    _build_run_output_payload,
     _emit_json_output,
     _json_output_mode,
     _print_result,
@@ -35,7 +34,6 @@ run_app = typer.Typer(
 
 __all__ = [
     "_announce_interrupted",
-    "_build_run_output_payload",
     "_emit_json_output",
     "_json_output_mode",
     "_persist_interrupted_and_exit",

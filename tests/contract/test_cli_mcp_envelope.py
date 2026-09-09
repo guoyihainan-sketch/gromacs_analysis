@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,6 @@ from gmx_agent.core.logging_setup import set_trace_id
 
 pytest.importorskip("mcp")
 
-from gmx_agent.core.tool_result import project_tool_result_from_run_dir  # noqa: E402
 from gmx_agent.mcp.tools import execute_skill_tool  # noqa: E402
 
 runner = CliRunner()
@@ -41,12 +41,6 @@ def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
         monkeypatch.delenv(key, raising=False)
 
 
-def _single_run_directory(run_root: Path) -> Path:
-    children = [path for path in run_root.iterdir() if path.is_dir()]
-    assert len(children) == 1, f"expected one run dir under {run_root}, got {children}"
-    return children[0]
-
-
 def _comparable(envelope: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in envelope.items() if key not in _EXCLUDED}
 
@@ -56,9 +50,11 @@ def test_cli_and_mcp_demo_rmsd_envelopes_match(
 ) -> None:
     cli_root = tmp_path / "via_cli"
     monkeypatch.setenv("GMXA_RUN_ROOT", str(cli_root))
-    cli_result = runner.invoke(app, ["run", "rmsd", "--demo", "--backend", "mdanalysis"])
+    cli_result = runner.invoke(
+        app, ["run", "rmsd", "--demo", "--backend", "mdanalysis", "--output", "json"]
+    )
     assert cli_result.exit_code == 0, cli_result.output
-    cli_envelope = project_tool_result_from_run_dir(_single_run_directory(cli_root), target="rmsd")
+    cli_envelope = json.loads(cli_result.stdout)
 
     mcp_root = tmp_path / "via_mcp"
     set_trace_id("mcp-contract")

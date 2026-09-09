@@ -26,6 +26,7 @@ from gmx_agent.core.run_directory import read_trace
 from gmx_agent.core.run_serialization import metrics_from_json, metrics_to_json, serialized_backend
 from gmx_agent.core.skill import SkillResult, SkillStatus
 from gmx_agent.core.trace_schema import TraceStep
+from gmx_agent.skills.registry import all_skills
 
 
 def _target_execution(executions: Sequence[StepExecution], target: str) -> StepExecution | None:
@@ -162,6 +163,7 @@ def project_tool_result(
     backend_name = (result.backend_used if result is not None else None) or configured_backend
     limit = max_bytes if max_bytes is not None else TOOL_RESULT_MAX_BYTES_DEFAULT
     status = _status_for(execution)
+    backend = serialized_backend(target, backend_name) if target in all_skills() else backend_name
     envelope = {
         "status": status,
         "retriable": error.retry_policy is RetryPolicy.RETRIABLE if error is not None else False,
@@ -174,7 +176,7 @@ def project_tool_result(
         "warnings": _warnings(executions),
         "trace_id": trace_id,
         "run_dir": str(run_dir) if run_dir is not None else None,
-        "backend": serialized_backend(target, backend_name),
+        "backend": backend,
         "duration_s": (
             result.duration_s
             if result is not None

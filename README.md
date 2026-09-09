@@ -46,7 +46,7 @@ uv run gmxa skills list --output json
 uv run gmxa skills show rmsd --output json
 ```
 
-`gmxa run --output json` is a single JSON object aligned with `trace.json` (`trace_id`, `run_dir`, `status`, `steps`). Rich progress and warnings go to stderr.
+`gmxa run --output json` prints the same tool-result envelope MCP returns (`status`, `retriable`, `error_type`, `user_actionable_message`, metrics, artifact refs, `run_dir`, …). Rich progress and warnings go to stderr. The full step list stays in `run_dir/trace.json`.
 
 `gmxa skills … --output json` is the **tool schema**: `name`, `description`, `parameters` from `Params.model_json_schema()`, plus `requires`, `produces`, `required_capabilities`, `supports_frame_parallel`, `calls_backend`, and SKILL.md `validation`. The same schema is what the optional MCP server advertises.
 

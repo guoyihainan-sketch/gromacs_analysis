@@ -40,11 +40,11 @@ uv run gmxa skills list --output json
 uv run gmxa skills show rmsd --output json
 ```
 
-`gmxa run --output json` 是一份与 `trace.json` 对齐的单个 JSON 对象（`trace_id`、`run_dir`、`status`、`steps`）。Rich 进度条和警告走 stderr。
+`gmxa run --output json` 打印与 MCP 相同的工具结果信封（`status`、`retriable`、`error_type`、`user_actionable_message`、metrics、产物路径引用、`run_dir` ……）。Rich 进度条和警告走 stderr。完整步骤列表仍在 `run_dir/trace.json`。
 
 `gmxa skills … --output json` 是**工具 schema**：`name`、`description`、来自 `Params.model_json_schema()` 的 `parameters`，以及 `requires`、`produces`、`required_capabilities`、`supports_frame_parallel`、`calls_backend` 和 SKILL.md 的 `validation`。可选 MCP 服务器广告的就是同一份 schema。
 
-同一批技能也是 MCP 工具（`uv sync --extra mcp`，然后 `gmxa-mcp` 或 `python -m gmx_agent.mcp`）。工具调用走 `execute_plan`，返回一份**结果信封**（`status`、`retriable`、`error_type`、metrics、产物路径引用、`run_dir` ……）。CLI 与 MCP 共用这份 schema 和信封；`tests/contract/` 把二者锁在一起（排除 `trace_id`、时间戳和 duration）。
+同一批技能也是 MCP 工具（`uv sync --extra mcp`，然后 `gmxa-mcp` 或 `python -m gmx_agent.mcp`）。工具调用走 `execute_plan`，返回一份**结果信封**（`status`、`retriable`、`error_type`、`user_actionable_message`、metrics、产物路径引用、`run_dir` ……）。`CallToolResult.is_error` 对除 `ok` 和 `skipped` 以外的状态为真。CLI 与 MCP 共用这份 schema 和信封；`tests/contract/` 通过 `gmxa run --output json` 的 stdout 把二者锁在一起（排除 `trace_id`、时间戳和 duration）。
 
 ### 退出码
 

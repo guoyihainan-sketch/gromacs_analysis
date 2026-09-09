@@ -62,4 +62,5 @@ def test_interrupt_output_json_exits_130_with_interrupted_status(
     captured = capsys.readouterr()
     payload = json.loads(captured.out)
     assert payload["status"] == "interrupted"
-    assert payload["steps"][0]["status"] == "interrupted"
+    assert payload["user_actionable_message"]
+    assert "steps" not in payload

@@ -15,8 +15,8 @@ from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run_output import (
     _announce_interrupted,
-    _build_run_output_payload,
-    _emit_json_output,
+    _emit_tool_result_json,
+    _emit_tool_result_json_from_run_dir,
     _json_output_mode,
     _print_result,
     _status_console,
@@ -26,8 +26,9 @@ from gmx_agent.cli.run_output import (
 from gmx_agent.cli.state import AppState
 from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.dag import build_execution_plan
-from gmx_agent.core.errors import InternalError, classify
+from gmx_agent.core.errors import GmxAgentError, InternalError, classify
 from gmx_agent.core.i18n import Locale, resolve_locale, translate
+from gmx_agent.core.orchestrator import StepExecution
 from gmx_agent.core.params import build_params_for_skills
 from gmx_agent.core.run_directory import TraceStep, plan_step_records
 from gmx_agent.core.run_lifecycle import (
@@ -46,6 +47,17 @@ from gmx_agent.skills.registry import get_skill
 _logger = logging.getLogger("gmx_agent.cli.run")
 
 
+def _failed_step(skill: str, error: GmxAgentError, *, duration_s: float = 0.0) -> StepExecution:
+    return StepExecution(
+        skill=skill,
+        result=None,
+        error=error,
+        duration_s=duration_s,
+        fingerprint="",
+        input_files=(),
+    )
+
+
 def _persist_interrupted_and_exit(
     *,
     started: StartedRun,
@@ -54,6 +66,7 @@ def _persist_interrupted_and_exit(
     trace_steps: list[TraceStep],
     input_files: list[InputFile],
     output_format: str = "text",
+    target: str,
 ) -> None:
     """Finish the run directory for a `KeyboardInterrupt`/`SystemExit` (SIGINT's
     standard exit code): all four metadata files complete and parsable, then
@@ -67,14 +80,10 @@ def _persist_interrupted_and_exit(
         input_files=input_files,
     )
     if _json_output_mode(output_format):
-        _emit_json_output(
-            _build_run_output_payload(
-                trace_id=state.trace_id,
-                run_dir=started.run_dir,
-                resumed_from=started.resumed_from,
-                trace_steps=trace_steps,
-                status="interrupted",
-            )
+        _emit_tool_result_json_from_run_dir(
+            started.run_dir,
+            target=target,
+            max_bytes=state.settings.tool_result_max_bytes,
         )
     else:
         _announce_interrupted(started.run_dir, locale)
@@ -185,40 +194,34 @@ def run_from_targets(
                 trace_steps=trace_steps,
                 input_files=outcome.all_input_files if outcome is not None else [],
                 output_format=output_format,
+                target=targets[-1],
             )
             return
         if not isinstance(exc, Exception):
             raise
         if started is not None:
-            error = classify(exc)
-            failed_trace_steps = persist_exception_failure(
+            persist_exception_failure(
                 started,
                 trace_id=state.trace_id,
                 settings=state.settings,
                 duration_s=time.monotonic() - start,
-                error=error,
+                error=classify(exc),
                 input_files=outcome.all_input_files if outcome is not None else [],
                 executions=outcome.executions if outcome is not None else None,
             )
             if _json_output_mode(output_format):
-                _emit_json_output(
-                    _build_run_output_payload(
-                        trace_id=state.trace_id,
-                        run_dir=started.run_dir,
-                        resumed_from=started.resumed_from,
-                        trace_steps=failed_trace_steps,
-                        status="failed",
-                    )
+                _emit_tool_result_json_from_run_dir(
+                    started.run_dir,
+                    target="<run>",
+                    max_bytes=state.settings.tool_result_max_bytes,
                 )
         elif _json_output_mode(output_format):
-            _emit_json_output(
-                _build_run_output_payload(
-                    trace_id=state.trace_id,
-                    run_dir=None,
-                    resumed_from=None,
-                    trace_steps=[],
-                    status="failed",
-                )
+            _emit_tool_result_json(
+                target=targets[-1],
+                executions=[_failed_step(targets[-1], classify(exc))],
+                trace_id=state.trace_id,
+                run_dir=None,
+                max_bytes=state.settings.tool_result_max_bytes,
             )
         report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
         return
@@ -263,35 +266,31 @@ def run_from_targets(
                 trace_steps=trace_steps,
                 input_files=deduped_inputs,
                 output_format=output_format,
+                target=targets[-1],
             )
             return
         if not isinstance(exc, Exception):
             raise
         if _json_output_mode(output_format):
-            _emit_json_output(
-                _build_run_output_payload(
-                    trace_id=state.trace_id,
-                    run_dir=started.run_dir,
-                    resumed_from=started.resumed_from,
-                    trace_steps=trace_steps,
-                    status="failed",
-                )
+            _emit_tool_result_json(
+                target="<run>",
+                executions=[*outcome.executions, _failed_step("<run>", classify(exc))],
+                trace_id=state.trace_id,
+                run_dir=started.run_dir,
+                configured_backend=started.backend.name,
+                max_bytes=state.settings.tool_result_max_bytes,
             )
         report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
         return
 
     if _json_output_mode(output_format):
-        run_status = "failed" if any(e.error is not None for e in outcome.executions) else "ok"
-        _emit_json_output(
-            _build_run_output_payload(
-                trace_id=state.trace_id,
-                run_dir=started.run_dir,
-                resumed_from=started.resumed_from,
-                trace_steps=trace_steps,
-                status=run_status,
-                requested_backend=resolution.requested,
-                resolved_backend=resolved_backend.name,
-            )
+        _emit_tool_result_json(
+            target=targets[-1],
+            executions=outcome.executions,
+            trace_id=state.trace_id,
+            run_dir=started.run_dir,
+            configured_backend=resolved_backend.name,
+            max_bytes=state.settings.tool_result_max_bytes,
         )
     else:
         for execution in outcome.executions:

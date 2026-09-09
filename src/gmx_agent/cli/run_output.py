@@ -15,9 +15,9 @@ from rich.table import Table
 from gmx_agent.core.i18n import Locale, translate
 from gmx_agent.core.orchestrator import StepExecution
 from gmx_agent.core.report import IN_SKILL_BACKEND_LABEL
-from gmx_agent.core.run_directory import TraceStep
 from gmx_agent.core.run_serialization import serialized_backend
 from gmx_agent.core.skill import SkillResult, SkillStatus
+from gmx_agent.core.tool_result import project_tool_result, project_tool_result_from_run_dir
 
 
 class RunOutputFormat(StrEnum):
@@ -50,31 +50,38 @@ def _status_console(output_format: str) -> Console:
     return _console()
 
 
-def _build_run_output_payload(
-    *,
-    trace_id: str,
-    run_dir: Path | None,
-    resumed_from: str | None,
-    trace_steps: list[TraceStep],
-    status: str,
-    requested_backend: str | None = None,
-    resolved_backend: str | None = None,
-) -> dict[str, object]:
-    from gmx_agent.core.run_directory import _trace_step_to_json
-
-    return {
-        "trace_id": trace_id,
-        "run_dir": str(run_dir) if run_dir is not None else None,
-        "status": status,
-        "resumed_from": resumed_from,
-        "requested_backend": requested_backend,
-        "resolved_backend": resolved_backend,
-        "steps": [_trace_step_to_json(step) for step in trace_steps],
-    }
-
-
 def _emit_json_output(payload: dict[str, object]) -> None:
     typer.echo(json.dumps(payload, indent=2))
+
+
+def _emit_tool_result_json(
+    *,
+    target: str,
+    executions: list[StepExecution],
+    trace_id: str,
+    run_dir: Path | None,
+    configured_backend: str | None = None,
+    max_bytes: int | None = None,
+) -> None:
+    _emit_json_output(
+        project_tool_result(
+            target=target,
+            executions=executions,
+            trace_id=trace_id,
+            run_dir=run_dir,
+            configured_backend=configured_backend,
+            max_bytes=max_bytes,
+        )
+    )
+
+
+def _emit_tool_result_json_from_run_dir(
+    run_dir: Path,
+    *,
+    target: str,
+    max_bytes: int | None = None,
+) -> None:
+    _emit_json_output(project_tool_result_from_run_dir(run_dir, target=target, max_bytes=max_bytes))
 
 
 def _print_result(result: SkillResult, run_dir: Path, locale: Locale) -> None:

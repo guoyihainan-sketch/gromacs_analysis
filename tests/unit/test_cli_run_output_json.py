@@ -1,4 +1,4 @@
-"""CLI stdout seam: `gmxa run --output json` emits trace-aligned JSON (ticket 05)."""
+"""CLI stdout seam: `gmxa run --output json` emits the shared tool-result envelope."""
 
 from __future__ import annotations
 
@@ -41,11 +41,9 @@ def test_run_demo_output_json_stdout_is_pure_json() -> None:
     assert payload["status"] == "ok"
     assert payload["trace_id"]
     assert payload["run_dir"]
-    assert len(payload["steps"]) == 1
-    step = payload["steps"][0]
-    assert step["skill"] == "rmsd"
-    assert step["status"] == "ok"
-    assert step["metrics"]
+    assert payload["backend"] == "mdanalysis"
+    assert "rmsd_mean" in payload["metrics"]
+    assert "steps" not in payload
 
 
 def test_run_output_json_metrics_match_trace_json_file() -> None:
@@ -56,7 +54,9 @@ def test_run_output_json_metrics_match_trace_json_file() -> None:
     run_dir = Path(payload["run_dir"])
     trace = json.loads((run_dir / "trace.json").read_text())
     assert payload["trace_id"] == trace["trace_id"]
-    assert payload["steps"] == trace["steps"]
+    step = next(item for item in trace["steps"] if item["skill"] == "rmsd")
+    assert payload["status"] == step["status"]
+    assert payload["metrics"] == step["metrics"]
 
 
 def test_run_output_json_failure_exits_one_with_valid_json() -> None:
@@ -74,8 +74,9 @@ def test_run_output_json_failure_exits_one_with_valid_json() -> None:
     assert payload["status"] == "failed"
     assert payload["trace_id"]
     assert payload["run_dir"]
-    assert payload["steps"]
-    assert any(step.get("error") for step in payload["steps"])
+    assert payload["error_type"]
+    assert payload["user_actionable_message"]
+    assert "steps" not in payload
 
 
 def test_run_output_json_pre_start_failure_has_minimal_payload(
@@ -92,7 +93,9 @@ def test_run_output_json_pre_start_failure_has_minimal_payload(
     assert payload["status"] == "failed"
     assert payload["trace_id"] == "pre-start"
     assert payload["run_dir"] is None
-    assert payload["steps"] == []
+    assert payload["error_type"] == "UserInputError"
+    assert payload["user_actionable_message"]
+    assert "steps" not in payload
 
 
 def test_run_text_output_unchanged_without_output_flag() -> None:
