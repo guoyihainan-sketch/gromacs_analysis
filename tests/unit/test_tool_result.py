@@ -1,0 +1,89 @@
+"""Tool-result envelope is a projection of SkillResult plus the error taxonomy."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import gmx_agent.skills  # noqa: F401 -- register built-in skills for serialized_backend
+from gmx_agent.core.errors import BackendError, UserInputError
+from gmx_agent.core.orchestrator import StepExecution
+from gmx_agent.core.skill import Metric, MetricKind, SkillResult, SkillStatus
+from gmx_agent.core.tool_result import project_tool_result
+
+
+def _ok_execution(skill: str, *, backend_used: str = "mdanalysis") -> StepExecution:
+    return StepExecution(
+        skill=skill,
+        result=SkillResult(
+            skill=skill,
+            status=SkillStatus.OK,
+            metrics={"n_frames": Metric(1.0, kind=MetricKind.COUNT)},
+            backend_used=backend_used,
+        ),
+        error=None,
+        duration_s=0.1,
+        fingerprint="fp",
+        input_files=(),
+    )
+
+
+def _failed_execution(skill: str, error: UserInputError | BackendError) -> StepExecution:
+    return StepExecution(
+        skill=skill,
+        result=None,
+        error=error,
+        duration_s=0.05,
+        fingerprint="fp",
+        input_files=(),
+    )
+
+
+def test_envelope_backend_is_null_for_in_skill_compute() -> None:
+    run_dir = Path("runs/demo")
+    for skill in ("pca", "fel", "end2end"):
+        envelope = project_tool_result(
+            target=skill,
+            executions=[_ok_execution(skill)],
+            trace_id="trace-in-skill",
+            run_dir=run_dir,
+        )
+        assert envelope["backend"] is None, skill
+        assert envelope["status"] == SkillStatus.OK.value
+        assert envelope["retriable"] is False
+        assert envelope["error_type"] is None
+
+
+def test_envelope_backend_uses_serialized_backend_for_compute_skills() -> None:
+    envelope = project_tool_result(
+        target="rmsd",
+        executions=[_ok_execution("rmsd", backend_used="mdanalysis")],
+        trace_id="trace-rmsd",
+        run_dir=Path("runs/demo"),
+    )
+    assert envelope["backend"] == "mdanalysis"
+
+
+def test_user_input_error_envelope_is_not_retriable() -> None:
+    envelope = project_tool_result(
+        target="rmsd",
+        executions=[_failed_execution("rmsd", UserInputError("bad selection"))],
+        trace_id="trace-user",
+        run_dir=Path("runs/failed"),
+    )
+    assert envelope["status"] == SkillStatus.FAILED.value
+    assert envelope["retriable"] is False
+    assert envelope["error_type"] == "UserInputError"
+    assert envelope["user_actionable_message"] == "bad selection"
+
+
+def test_backend_error_envelope_is_retriable() -> None:
+    envelope = project_tool_result(
+        target="rmsd",
+        executions=[_failed_execution("rmsd", BackendError("gmx exited 1"))],
+        trace_id="trace-backend",
+        run_dir=Path("runs/failed"),
+    )
+    assert envelope["status"] == SkillStatus.FAILED.value
+    assert envelope["retriable"] is True
+    assert envelope["error_type"] == "BackendError"
+    assert envelope["user_actionable_message"] == "gmx exited 1"
