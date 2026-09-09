@@ -73,7 +73,7 @@ CLI resolves Params
 
 Key hooks skills must implement for correctness:
 
-- **`describe_inputs(params)`** — input file identity for fingerprints (`InputFile`: path, size, mtime; or content hash with `--strict-hash`).
+- **`describe_inputs(params)`** — input file identity for fingerprints (`InputFile`: path, size, mtime, plus `content_sha256` for topology/trajectory; `--strict-hash` hashes every input and drops mtime from the key).
 - **`pbc_check_inputs(params)`** — return `PbcCheckInputs(topology, trajectory, selection)` if this skill loads trajectory data; return `None` only when the skill consumes upstream artifacts exclusively (`requires` non-empty). `selection` must be the group the skill actually analyses: the centre-of-mass criterion follows it, and the span criterion falls back to its bounding box when molecules cannot be named. Skills without a `--selection` (e.g. `hbond`) pass the whole-system default, which the span criterion handles by grouping atoms **per molecule** (`AtomGroup.fragindices`) where connectivity allows and per residue where it does not — a whole-system selection has no bounding box to fall back to, so whenever coverage is **< 1.0** its check is reported as limited. The orchestrator is the **only** caller of `check_pbc()` — skills must not call it themselves.
 - **`run(ctx, params)`** — returns `SkillResult` with typed `Metric` values, artifact list, warnings, `input_files` for `manifest.json`.
 
@@ -139,7 +139,7 @@ Two fingerprint concepts (do not conflate):
 
 | Fingerprint | Inputs | Used for |
 |---|---|---|
-| **Step fingerprint** | `describe_inputs`, serialized params, `skill.version`, backend name, hash mode | `--resume` skip (`SKIPPED` + `cache_hit=True`) |
+| **Step fingerprint** | `describe_inputs`, serialized params, `skill.version`, backend name, hash mode, `tool_version()`, MDAnalysis/GROMACS versions; topology/trajectory content sha256 | `--resume` skip (`SKIPPED` + `cache_hit=True`) |
 | **Artifact fingerprint** | File content sha256 | Diffing artifact files between runs |
 
 `--strict-hash` hashes input files in 1 MiB chunks; it must not `read_bytes()` an entire trajectory into memory.

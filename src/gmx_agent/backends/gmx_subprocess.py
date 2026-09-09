@@ -10,6 +10,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
+from gmx_agent.config.settings import Settings
 from gmx_agent.core.errors import BackendError
 
 DEFAULT_GMX_TIMEOUT_S = 600
@@ -46,20 +47,20 @@ def truncate_captured_output(text: str, *, max_bytes: int) -> str:
     return f"{head}\n... [{omitted} bytes truncated] ...\n{tail}"
 
 
-def _resolve_timeout_s(timeout_s: int | None) -> int:
+def _resolve_timeout_s(timeout_s: int | None, settings: Settings | None) -> int:
     if timeout_s is not None:
         return timeout_s
-    from gmx_agent.config.settings import load_settings
+    if settings is not None:
+        return settings.gmx_timeout_s
+    return DEFAULT_GMX_TIMEOUT_S
 
-    return load_settings().gmx_timeout_s
 
-
-def _resolve_capture_max_bytes(capture_max_bytes: int | None) -> int:
+def _resolve_capture_max_bytes(capture_max_bytes: int | None, settings: Settings | None) -> int:
     if capture_max_bytes is not None:
         return capture_max_bytes
-    from gmx_agent.config.settings import load_settings
-
-    return load_settings().gmx_capture_max_bytes
+    if settings is not None:
+        return settings.gmx_capture_max_bytes
+    return DEFAULT_GMX_CAPTURE_MAX_BYTES
 
 
 @functools.lru_cache(maxsize=1)
@@ -85,6 +86,33 @@ def probe_gmx_available() -> bool:
     return completed.returncode == 0
 
 
+@functools.lru_cache(maxsize=1)
+def gmx_version() -> str | None:
+    """Installed GROMACS version string, or None when gmx is unavailable."""
+    try:
+        executable = gmx_executable()
+    except OSError:
+        return None
+    if executable is None:
+        return None
+    try:
+        completed = subprocess.run(
+            [executable, "--version"],
+            check=False,
+            capture_output=True,
+            timeout=5,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in completed.stdout.splitlines():
+        stripped = line.strip()
+        if stripped.lower().startswith("gromacs version:"):
+            return stripped.split(":", 1)[1].strip() or None
+    return None
+
+
 def run_gmx_command(
     args: list[str],
     *,
@@ -92,13 +120,14 @@ def run_gmx_command(
     timeout_s: int | None = None,
     capture_max_bytes: int | None = None,
     cwd: str | None = None,
+    settings: Settings | None = None,
 ) -> GmxCommandResult:
     executable = gmx_executable()
     if executable is None:
         raise BackendError("GROMACS (gmx) is not installed or not on PATH")
 
-    resolved_timeout_s = _resolve_timeout_s(timeout_s)
-    resolved_capture_max_bytes = _resolve_capture_max_bytes(capture_max_bytes)
+    resolved_timeout_s = _resolve_timeout_s(timeout_s, settings)
+    resolved_capture_max_bytes = _resolve_capture_max_bytes(capture_max_bytes, settings)
 
     try:
         completed = subprocess.run(

@@ -222,6 +222,7 @@ def persist_exception_failure(
     skill_name: str,
     duration_s: float,
     error: GmxAgentError,
+    input_files: list[InputFile] | None = None,
 ) -> list[TraceStep]:
     failed_trace_steps = [
         failed_trace_step(
@@ -236,7 +237,7 @@ def persist_exception_failure(
         trace_id=trace_id,
         tool_version=tool_version(),
         settings=settings,
-        input_files=[],
+        input_files=input_files or [],
         created_at=started.created_at,
     )
     write_trace(
@@ -303,7 +304,9 @@ def execute_plan(
     leaves the caller with every step completed so far -- the caller's
     `outcome` reference survives the exception unwinding this function.
     """
-    cache_policy = run_step_cache_policy(previous_trace) if previous_trace else None
+    cache_policy = (
+        run_step_cache_policy(previous_trace, run_dir=started.run_dir) if previous_trace else None
+    )
     hooks = (
         PlanExecutionHooks(on_step_cached=on_step_cached)
         if cache_policy is not None and on_step_cached is not None

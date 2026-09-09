@@ -173,3 +173,41 @@ def test_bad_settings_env_var_message_names_the_env_var_with_no_pydantic_interna
     assert "NOT_A_LEVEL" in result.output
     assert "input_type=" not in result.output
     assert "errors.pydantic.dev" not in result.output
+
+
+def test_root_set_gmx_timeout_reaches_run_gmx_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`gmxa --set gmx_timeout_s=...` must reach the gmx subprocess timeout."""
+    from gmx_agent.backends.gmx_subprocess import GmxCommandResult
+
+    captured: dict[str, object] = {}
+
+    def fake_run(
+        args: list[str],
+        *,
+        stdin: str | None = None,
+        timeout_s: int | None = None,
+        capture_max_bytes: int | None = None,
+        cwd: str | None = None,
+        settings: object = None,
+    ) -> GmxCommandResult:
+        captured["timeout_s"] = timeout_s
+        out_xvg = Path(args[args.index("-o") + 1])
+        out_xvg.write_text("0.0 0.1\n1.0 0.2\n")
+        return GmxCommandResult(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.resolution.probe_gmx_available", lambda: True)
+    monkeypatch.setattr(
+        "gmx_agent.backends.gmx_backend.load_index_groups",
+        lambda topology: {"Protein": 1, "Backbone": 2, "C-alpha": 3},
+    )
+    monkeypatch.setattr("gmx_agent.backends.gmx_backend.run_gmx_command", fake_run)
+
+    result = runner.invoke(
+        app,
+        ["--set", "gmx_timeout_s=120", "run", "rmsd", "--demo", "--backend", "gmx"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["timeout_s"] == 120

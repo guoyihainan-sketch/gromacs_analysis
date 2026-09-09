@@ -7,6 +7,7 @@ import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -139,6 +140,15 @@ def _terminate_timed_out_pool_workers(executor: ProcessPoolExecutor) -> None:
             process.terminate()
 
 
+def _step_broke_process_pool(outcome: StepExecution) -> bool:
+    """True when this step left the shared ProcessPoolExecutor unusable."""
+    if outcome.error is None:
+        return False
+    if "--step-timeout" in outcome.error.message:
+        return True
+    return isinstance(outcome.error.__cause__, BrokenProcessPool)
+
+
 def default_worker_count(*, step_count: int, workers_override: int | None) -> int:
     cpu = os.cpu_count() or 1
     if workers_override is not None:
@@ -197,7 +207,7 @@ def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
     worker_trace_id = get_trace_id()
     start = time.monotonic()
     settings = Settings.model_validate(payload.settings_dict)
-    backend = resolve_backend(payload.backend_name)
+    backend = resolve_backend(payload.backend_name, settings=settings)
     skill_cls = get_skill(payload.skill_name)
     params = skill_cls.Params.model_validate(payload.params_dict)
     run_dir = Path(payload.run_dir)
@@ -348,7 +358,7 @@ def execute_plan_layer(
         # already-completed sibling results in this layer are lost.
         outcomes: list[StepExecution] = []
         try:
-            for name, future in zip(layer, futures, strict=True):
+            for name, future, payload in zip(layer, futures, payloads, strict=True):
                 try:
                     if step_timeout_s is not None:
                         outcomes.append(future.result(timeout=step_timeout_s))
@@ -367,8 +377,8 @@ def execute_plan_layer(
                                 cause=exc,
                             ),
                             duration_s=time.monotonic() - layer_start,
-                            fingerprint="",
-                            input_files=(),
+                            fingerprint=payload.fingerprint,
+                            input_files=payload.input_files,
                         )
                     )
                 except Exception as exc:
@@ -378,8 +388,8 @@ def execute_plan_layer(
                             result=None,
                             error=classify(exc),
                             duration_s=time.monotonic() - layer_start,
-                            fingerprint="",
-                            input_files=(),
+                            fingerprint=payload.fingerprint,
+                            input_files=payload.input_files,
                         )
                     )
         except KeyboardInterrupt as exc:
@@ -530,7 +540,7 @@ def execute_execution_plan(
     artifact_store = ArtifactStore()
     computed_fingerprints: dict[str, str] = {}
     computed_input_files: dict[str, tuple[InputFile, ...]] = {}
-    backend = resolve_backend(backend_name)
+    backend = resolve_backend(backend_name, settings=settings)
     pbc_cache: dict[tuple[str, str, str], list[str]] = {}
     pbc_warnings_by_skill: dict[str, list[str]] = {}
     for step in plan.steps:
@@ -607,7 +617,7 @@ def execute_execution_plan(
                     return
                 if step_outcome.error is not None or (
                     step_outcome.result is not None
-                    and step_outcome.result.status == SkillStatus.FAILED
+                    and step_outcome.result.status in {SkillStatus.FAILED, SkillStatus.INTERRUPTED}
                 ):
                     failed.add(step_outcome.skill)
                 if step_outcome.result is not None:
@@ -625,16 +635,27 @@ def execute_execution_plan(
                 for skill_name in to_run:
                     if hooks is not None and hooks.on_step_start is not None:
                         hooks.on_step_start(skill_name)
-                if pool is None:
-                    factory = executor_factory or (
-                        lambda workers: ProcessPoolExecutor(
-                            max_workers=workers, mp_context=_default_mp_context()
-                        )
+                factory = executor_factory or (
+                    lambda workers: ProcessPoolExecutor(
+                        max_workers=workers, mp_context=_default_mp_context()
                     )
-                    pool = factory(max_workers)
-                try:
-                    layer_outcomes = execute_plan_layer(
-                        to_run,
+                )
+
+                def _drop_pool() -> None:
+                    # Only rebuild after timeout/BrokenProcessPool so a healthy
+                    # plan still keeps one pool (and forkserver preload) for
+                    # every remaining layer.
+                    nonlocal pool
+                    if pool is None:
+                        return
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    pool = None
+
+                def _run_pooled_layer(
+                    active: ProcessPoolExecutor, layer_skills: list[str]
+                ) -> list[StepExecution]:
+                    return execute_plan_layer(
+                        layer_skills,
                         params_by_skill=params_by_skill,
                         trace_id=trace_id,
                         run_dir=run_dir,
@@ -644,7 +665,7 @@ def execute_execution_plan(
                         max_workers=max_workers,
                         frame_parallel=frame_parallel,
                         n_workers=n_workers,
-                        executor=pool,
+                        executor=active,
                         upstream_artifacts=tuple(artifact_store.all()),
                         upstream_fingerprints=computed_fingerprints,
                         fingerprints_by_skill=computed_fingerprints,
@@ -652,12 +673,24 @@ def execute_execution_plan(
                         pbc_warnings_by_skill=pbc_warnings_by_skill,
                         step_timeout_s=step_timeout_s,
                     )
+
+                if pool is None:
+                    pool = factory(max_workers)
+                try:
+                    try:
+                        layer_outcomes = _run_pooled_layer(pool, to_run)
+                    except BrokenProcessPool:
+                        _drop_pool()
+                        pool = factory(max_workers)
+                        layer_outcomes = _run_pooled_layer(pool, to_run)
                 except LayerInterrupted as exc:
                     for step_outcome in exc.outcomes:
                         _absorb_step_outcome(step_outcome)
                     raise KeyboardInterrupt from exc
                 for step_outcome in layer_outcomes:
                     _absorb_step_outcome(step_outcome)
+                if any(_step_broke_process_pool(step_outcome) for step_outcome in layer_outcomes):
+                    _drop_pool()
             else:
                 skill_ctx = SkillContext(
                     backend=backend,

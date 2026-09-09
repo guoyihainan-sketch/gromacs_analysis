@@ -58,6 +58,23 @@ def test_resume_corrupt_duration_uses_resume_metadata_message(tmp_path: Path) ->
     assert "trace.json" in second.output
 
 
+def test_resume_corrupt_numeric_metric_uses_resume_metadata_message(tmp_path: Path) -> None:
+    first = runner.invoke(app, ["run", "rmsd", "--demo"])
+    assert first.exit_code == 0, first.output
+    run_dir = _single_run_directory(tmp_path / "runs")
+    trace_path = run_dir / "trace.json"
+    payload = json.loads(trace_path.read_text(encoding="utf-8"))
+    payload["steps"][0]["metrics"]["rmsd_mean"]["value"] = True
+    trace_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    second = runner.invoke(app, ["run", "rmsd", "--demo", "--resume", str(run_dir)])
+
+    assert second.exit_code == 1
+    assert "not complete enough to use with --resume" in second.output
+    assert "rmsd_mean" in second.output
+    assert "0.437884" not in second.stdout
+
+
 def test_resume_same_command_marks_step_skipped_cache_hit_without_recompute(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -326,6 +343,38 @@ def test_resume_after_upstream_failure_unblocks_downstream(
     assert second_by_skill["pca"]["status"] == "ok"
     assert second_by_skill["fel"]["status"] == "ok"
     assert second_by_skill["fel"]["status"] != "blocked"
+
+
+def test_resume_reruns_when_cached_artifact_bytes_do_not_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fingerprint match is not enough: a tampered artifact must force a re-run."""
+    calls = _spy_compute_rmsd(monkeypatch)
+
+    first = runner.invoke(app, ["run", "rmsd", "--demo"])
+    assert first.exit_code == 0, first.output
+    run_dir = _single_run_directory(tmp_path / "runs")
+    first_trace = json.loads((run_dir / "trace.json").read_text(encoding="utf-8"))
+    artifacts = first_trace["steps"][0]["artifacts"]
+    assert artifacts
+    artifact_path = run_dir / artifacts[0]["path"]
+    original = artifact_path.read_bytes()
+    assert original
+    flipped = bytes(byte ^ 0xFF for byte in original)
+    assert len(flipped) == len(original)
+    assert flipped != original
+    artifact_path.write_bytes(flipped)
+
+    second = runner.invoke(app, ["run", "rmsd", "--demo", "--resume", str(run_dir)])
+
+    assert second.exit_code == 0, second.output
+    assert "cache hit" not in second.stdout
+    assert calls == [1, 1]
+    second_trace = json.loads((run_dir / "trace.json").read_text(encoding="utf-8"))
+    assert second_trace["steps"][0]["status"] == "ok"
+    assert second_trace["steps"][0]["cache_hit"] is False
+    assert "artifact" in second.output.lower()
+    assert "re-running" in second.output.lower()
 
 
 def test_resume_missing_directory_does_not_create_a_run_dir(tmp_path: Path) -> None:

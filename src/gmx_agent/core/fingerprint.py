@@ -3,12 +3,15 @@
 This is not `Artifact.fingerprint` (sha256 of an artifact file's own
 bytes). A step fingerprint is:
 
-    sha256(input file identity + serialized params + skill.version + backend.name)
+    sha256(input file identity + serialized params + skill.version + backend.name
+    + tool_version + MDAnalysis/GROMACS versions)
 
 Default input identity is `InputFile`'s `(path, size_bytes, mtime_ns)`
-triple. `--strict-hash` switches to `(path, content_sha256)` and a
-different `hash_mode` tag so the two modes can never reuse each other's
-cache entries (FR-ART-3).
+triple. Topology and trajectory files also fold in `content_sha256` even
+without `--strict-hash`, so a same-size `cp -p` replacement cannot reuse a
+cached step. `--strict-hash` switches every input to `(path, content_sha256)`
+and a different `hash_mode` tag so the two modes can never reuse each
+other's cache entries (FR-ART-3).
 """
 
 from __future__ import annotations
@@ -22,9 +25,23 @@ from pydantic import BaseModel
 
 from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.skill import Skill
+from gmx_agent.core.version import tool_version
 
 HASH_MODE_IDENTITY = "identity"
 HASH_MODE_CONTENT = "content"
+
+
+def fingerprint_runtime_versions() -> dict[str, str | None]:
+    """Package and backend-library versions folded into the step fingerprint."""
+    import MDAnalysis
+
+    from gmx_agent.backends.gmx_subprocess import gmx_version
+
+    return {
+        "tool_version": tool_version(),
+        "MDAnalysis": str(MDAnalysis.__version__),
+        "GROMACS": gmx_version(),
+    }
 
 
 def _dump_params(params: BaseModel | Mapping[str, Any]) -> dict[str, Any]:
@@ -40,11 +57,14 @@ def _serialize_input(input_file: InputFile, hash_mode: str) -> dict[str, object]
     path = str(input_file.path)
     if hash_mode == HASH_MODE_CONTENT:
         return {"content_sha256": input_file.content_sha256, "path": path}
-    return {
+    payload: dict[str, object] = {
         "mtime_ns": input_file.mtime_ns,
         "path": path,
         "size_bytes": input_file.size_bytes,
     }
+    if input_file.content_sha256 is not None:
+        payload["content_sha256"] = input_file.content_sha256
+    return payload
 
 
 def _fingerprint_payload(
@@ -61,6 +81,7 @@ def _fingerprint_payload(
         "hash_mode": hash_mode,
         "inputs": [_serialize_input(f, hash_mode) for f in input_files],
         "params": _dump_params(params),
+        "runtime_versions": fingerprint_runtime_versions(),
         "skill_version": skill_version,
     }
     # Only present when non-empty, so a step with no `requires` (the common
@@ -133,4 +154,5 @@ __all__ = [
     "HASH_MODE_IDENTITY",
     "compute_step_fingerprint",
     "fingerprint_for_skill_step",
+    "fingerprint_runtime_versions",
 ]

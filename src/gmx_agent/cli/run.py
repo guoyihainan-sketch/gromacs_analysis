@@ -402,6 +402,7 @@ def run_from_targets(
                 skill_name=started.plan.steps[0].skill if started.plan.steps else targets[0],
                 duration_s=time.monotonic() - start,
                 error=error,
+                input_files=outcome.all_input_files if outcome is not None else [],
             )
             if _json_output_mode(output_format):
                 _emit_json_output(
