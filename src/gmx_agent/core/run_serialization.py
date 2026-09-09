@@ -13,7 +13,7 @@ from pathlib import Path
 
 from gmx_agent.core.artifact import InputFile, sha256_file
 from gmx_agent.core.dag import PlanStep
-from gmx_agent.core.errors import InternalError
+from gmx_agent.core.errors import InternalError, UserInputError
 from gmx_agent.core.orchestrator import StepCachePolicy, StepExecution
 from gmx_agent.core.skill import Metric, MetricKind, SkillResult, SkillStatus
 from gmx_agent.core.trace_schema import TraceRecord, TraceStep
@@ -30,7 +30,7 @@ def metrics_to_json(metrics: dict[str, Metric]) -> dict[str, dict[str, object]]:
     }
 
 
-def _metric_value(raw: object, kind: MetricKind) -> float | str | bool:
+def _metric_value(raw: object, kind: MetricKind, *, name: str) -> float | str | bool:
     # Dispatch on `kind`, not `type(raw)`: a stored value's own JSON type
     # (e.g. a bare `1.0`/`0.0` for a BOOLEAN metric, see `Metric.__doc__`)
     # is not enough to tell floats, counts, booleans, and prose apart.
@@ -39,8 +39,17 @@ def _metric_value(raw: object, kind: MetricKind) -> float | str | bool:
     if kind is MetricKind.BOOLEAN:
         return bool(raw)
     if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        return 0.0
-    return float(raw)
+        raise UserInputError(
+            f"Metric {name!r} in trace.json has a non-numeric value {raw!r}; "
+            "this run directory is not complete enough to use with --resume."
+        )
+    try:
+        return float(raw)
+    except (TypeError, ValueError) as exc:
+        raise UserInputError(
+            f"Metric {name!r} in trace.json has a non-numeric value {raw!r}; "
+            "this run directory is not complete enough to use with --resume."
+        ) from exc
 
 
 def metrics_from_json(raw: dict[str, dict[str, object]]) -> dict[str, Metric]:
@@ -48,7 +57,7 @@ def metrics_from_json(raw: dict[str, dict[str, object]]) -> dict[str, Metric]:
     for name, item in raw.items():
         kind = MetricKind(str(item.get("kind") or MetricKind.FLOAT.value))
         rebuilt[name] = Metric(
-            value=_metric_value(item["value"], kind),
+            value=_metric_value(item["value"], kind, name=name),
             unit=str(item.get("unit") or ""),
             kind=kind,
         )
