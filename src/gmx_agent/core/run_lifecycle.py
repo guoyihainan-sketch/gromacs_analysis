@@ -98,25 +98,38 @@ def prepare_started_run(
     plan_step_records: list[PlanStepRecord],
     thought: str | None = None,
     generation: dict[str, object] | None = None,
+    run_dir: Path | None = None,
+    created_at: str | None = None,
 ) -> tuple[StartedRun, TraceRecord | None]:
     previous_trace: TraceRecord | None = None
     if resume is not None:
-        run_dir = resolve_resume_directory(resume)
-        previous_manifest = read_manifest(run_dir)
-        previous_trace = read_trace(run_dir)
+        resume_dir = resolve_resume_directory(resume)
+        previous_manifest = read_manifest(resume_dir)
+        previous_trace = read_trace(resume_dir)
         started = StartedRun(
-            run_dir=run_dir,
+            run_dir=resume_dir,
             created_at=previous_manifest.created_at,
             backend=resolved_backend,
             backend_warnings=backend_warnings,
             resumed_from=previous_trace.trace_id,
             plan=plan,
         )
-    else:
-        run_dir, created_at = create_run_directory(settings.run_root, trace_id=trace_id)
+    elif run_dir is not None:
+        # Reuse an existing directory without the --resume cache load.
+        # Callers that want cache hits pass previous_trace to execute_plan.
         started = StartedRun(
             run_dir=run_dir,
-            created_at=created_at,
+            created_at=created_at if created_at is not None else read_manifest(run_dir).created_at,
+            backend=resolved_backend,
+            backend_warnings=backend_warnings,
+            resumed_from=None,
+            plan=plan,
+        )
+    else:
+        new_dir, new_created_at = create_run_directory(settings.run_root, trace_id=trace_id)
+        started = StartedRun(
+            run_dir=new_dir,
+            created_at=new_created_at,
             backend=resolved_backend,
             backend_warnings=backend_warnings,
             resumed_from=None,

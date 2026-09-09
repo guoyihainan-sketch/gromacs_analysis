@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import readline  # noqa: F401 -- import side effect: gives input() history + line editing (Unix)
 from collections.abc import Callable
-from datetime import UTC, datetime
+from typing import Annotated
 
 import typer
 
@@ -29,14 +29,13 @@ from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run import plan_step_records
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
-from gmx_agent.core.artifact import ArtifactStore, dedupe_input_files
+from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.capability import (
     _collect_required_capabilities,
     validate_skill_capabilities,
 )
-from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
+from gmx_agent.core.dag import build_execution_plan
 from gmx_agent.core.errors import UserInputError, classify
-from gmx_agent.core.orchestrator import memoized_pbc_warnings, run_skill_in_process
 from gmx_agent.core.plan import (
     UserPlan,
     extract_json_from_model_text,
@@ -45,18 +44,17 @@ from gmx_agent.core.plan import (
     user_plan_from_model_dict,
     validate_user_plan,
 )
-from gmx_agent.core.run_directory import (
-    TraceStep,
-    create_run_directory,
-    write_manifest,
-    write_plan,
-    write_report,
-    write_trace,
+from gmx_agent.core.run_directory import TraceRecord, TraceStep
+from gmx_agent.core.run_lifecycle import (
+    RunOutcome,
+    StartedRun,
+    execute_plan,
+    finalize_successful_outcome,
+    persist_run_metadata,
+    prepare_started_run,
 )
-from gmx_agent.core.run_serialization import metrics_to_json, serialized_backend
 from gmx_agent.core.session import SESSION_FILENAME, ChatSession
-from gmx_agent.core.skill import SkillContext, SkillStatus
-from gmx_agent.core.version import tool_version
+from gmx_agent.core.skill import SkillStatus
 from gmx_agent.llm.availability import LLM_UNAVAILABLE_HINT, is_llm_available
 from gmx_agent.llm.client import generate
 from gmx_agent.llm.prompting import build_chat_prompt, build_skill_catalog_text
@@ -103,38 +101,38 @@ def resolve_turn_plan(
     return user_plan, prompt
 
 
+def _apply_turn_results(session: ChatSession, outcome: RunOutcome) -> None:
+    recorded_paths = {artifact.path for artifact in session.artifacts}
+    for execution in outcome.executions:
+        result = execution.result
+        if result is None:
+            continue
+        if result.status in {SkillStatus.OK, SkillStatus.SKIPPED}:
+            session.record_capability(result.skill)
+        for artifact in result.artifacts:
+            if artifact.path not in recorded_paths:
+                session.artifacts.append(artifact)
+                recorded_paths.add(artifact.path)
+
+
 def _persist_turn(
     session: ChatSession,
+    started: StartedRun,
     *,
     trace_id: str,
     settings: Settings,
-    plan: ExecutionPlan,
-    rationales: dict[str, str],
-    thought: str,
     new_trace_steps: list[TraceStep],
+    input_files: list[InputFile],
 ) -> None:
-    run_dir = session.run_dir
-    assert run_dir is not None
     session.trace_steps.extend(new_trace_steps)
-    write_manifest(
-        run_dir,
+    persist_run_metadata(
+        started,
         trace_id=trace_id,
-        tool_version=tool_version(),
         settings=settings,
-        input_files=dedupe_input_files(session.input_files),
-        created_at=session.created_at or datetime.now(UTC).isoformat(),
+        trace_steps=session.trace_steps,
+        input_files=input_files,
     )
-    write_plan(
-        run_dir,
-        trace_id=trace_id,
-        targets=list(plan.targets),
-        layers=[list(layer) for layer in plan.layers],
-        steps=plan_step_records(plan, rationales=rationales),
-        thought=thought,
-    )
-    write_trace(run_dir, trace_id=trace_id, steps=session.trace_steps)
-    write_report(run_dir, trace_id=trace_id, steps=session.trace_steps)
-    session.save(run_dir / SESSION_FILENAME)
+    session.save(started.run_dir / SESSION_FILENAME)
 
 
 def execute_turn(
@@ -143,6 +141,9 @@ def execute_turn(
     *,
     settings: Settings,
     trace_id: str,
+    workers: int | None = None,
+    frame_parallel: bool = False,
+    step_timeout: float | None = None,
 ) -> list[TraceStep]:
     """Run every skill in `user_plan` (dependency-expanded) against the
     session's single, reused run directory, updating `session` in place.
@@ -163,84 +164,55 @@ def execute_turn(
     for step in plan.steps:
         validate_skill_capabilities(get_skill(step.skill), backend)
 
-    if session.run_dir is None:
-        run_dir, created_at = create_run_directory(settings.run_root, trace_id=trace_id)
-        session.run_dir = run_dir
-        session.created_at = created_at
     session.update_inputs(trajectory=user_plan.trajectory, topology=user_plan.topology)
-
-    artifact_store = ArtifactStore()
-    for artifact in session.artifacts:
-        artifact_store.add(artifact)
-
-    skill_ctx = SkillContext(
-        backend=backend,
+    previous_trace = (
+        TraceRecord(trace_id=trace_id, steps=list(session.trace_steps))
+        if session.trace_steps
+        else None
+    )
+    started, _ = prepare_started_run(
         settings=settings,
         trace_id=trace_id,
+        plan=plan,
+        resolved_backend=backend,
+        backend_warnings=resolution.warnings,
+        resume=None,
         run_dir=session.run_dir,
-        artifacts=artifact_store,
+        created_at=session.created_at,
+        plan_step_records=plan_step_records(plan, rationales=rationales_by_skill(user_plan)),
+        thought=user_plan.thought,
     )
+    session.run_dir = started.run_dir
+    session.created_at = started.created_at
 
-    new_trace_steps: list[TraceStep] = []
-    turn_error: Exception | None = None
-    pbc_cache: dict[tuple[str, str, str], list[str]] = {}
-    for name in [step.skill for step in plan.steps]:
-        skill_cls = get_skill(name)
-        params = params_by_skill[name]
-        execution = run_skill_in_process(
-            skill_cls,
-            params,
-            skill_ctx=skill_ctx,
-            strict_hash=False,
-            frame_parallel=False,
-            pbc_warnings=memoized_pbc_warnings(skill_cls(), params, backend, pbc_cache),
-        )
-        session.input_files.extend(execution.input_files)
-        if execution.error is not None:
-            turn_error = execution.error
-            new_trace_steps.append(
-                TraceStep(
-                    skill=name,
-                    status=SkillStatus.FAILED.value,
-                    backend=serialized_backend(name, backend.name),
-                    duration_s=execution.duration_s,
-                    cache_hit=False,
-                    warnings=list(resolution.warnings),
-                    artifacts=[],
-                    error={
-                        "type": type(execution.error).__name__,
-                        "message": execution.error.message,
-                    },
-                    fingerprint=execution.fingerprint,
-                )
-            )
-            break
-        result = execution.result
-        assert result is not None
-        session.artifacts.extend(result.artifacts)
-        session.record_capability(name)
-        new_trace_steps.append(
-            TraceStep(
-                skill=result.skill,
-                status=result.status.value,
-                backend=serialized_backend(result.skill, result.backend_used),
-                duration_s=result.duration_s,
-                cache_hit=result.cache_hit,
-                warnings=[*resolution.warnings, *result.warnings],
-                artifacts=result.artifacts,
-                fingerprint=execution.fingerprint,
-                metrics=metrics_to_json(result.metrics),
-            )
-        )
-
+    outcome = RunOutcome(executions=[], all_input_files=list(session.input_files))
+    execute_plan(
+        plan,
+        params_by_skill=params_by_skill,
+        trace_id=trace_id,
+        started=started,
+        strict_hash=False,
+        workers=workers,
+        frame_parallel=frame_parallel,
+        previous_trace=previous_trace,
+        use_process_pool=len(plan.targets) > 1,
+        outcome=outcome,
+        settings=settings,
+        step_timeout_s=step_timeout if step_timeout is not None else settings.step_timeout_s,
+    )
+    outcome, new_trace_steps, deduped_inputs = finalize_successful_outcome(started, outcome)
+    _apply_turn_results(session, outcome)
+    session.input_files = list(deduped_inputs)
     _persist_turn(
         session,
+        started,
         trace_id=trace_id,
         settings=settings,
-        plan=plan,
-        rationales=rationales_by_skill(user_plan),
-        thought=user_plan.thought,
         new_trace_steps=new_trace_steps,
+        input_files=deduped_inputs,
+    )
+    turn_error = next(
+        (execution.error for execution in outcome.executions if execution.error), None
     )
     if turn_error is not None:
         raise turn_error
@@ -287,6 +259,9 @@ def run_chat_loop(
     *,
     read_input: ReadInput = input,
     generate_text: GenerateText | None = None,
+    workers: int | None = None,
+    frame_parallel: bool = False,
+    step_timeout: float | None = None,
 ) -> None:
     """The interactive REPL. `read_input`/`generate_text` are injectable so
     tests can drive a session without a terminal or a real inference
@@ -321,7 +296,13 @@ def run_chat_loop(
         try:
             user_plan, _prompt = resolve_turn_plan(message, session, text_generator, catalog)
             trace_steps = execute_turn(
-                session, user_plan, settings=state.settings, trace_id=state.trace_id
+                session,
+                user_plan,
+                settings=state.settings,
+                trace_id=state.trace_id,
+                workers=workers,
+                frame_parallel=frame_parallel,
+                step_timeout=step_timeout,
             )
         except typer.Exit:
             raise
@@ -336,14 +317,53 @@ def run_chat_loop(
         session.record_message("assistant", summary)
 
 
-def chat_command(ctx: typer.Context) -> None:
+def chat_command(
+    ctx: typer.Context,
+    workers: Annotated[
+        int | None,
+        typer.Option(
+            "--workers",
+            min=1,
+            help=(
+                "L1 process-pool size for multi-skill turns, and L2 "
+                "`n_workers` forwarded to `Backend.compute_*`."
+            ),
+        ),
+    ] = None,
+    step_timeout: Annotated[
+        float | None,
+        typer.Option(
+            "--step-timeout",
+            min=0.001,
+            help=(
+                "Maximum seconds each skill step may run before termination. "
+                "Default: unlimited. Applies per step, not per session."
+            ),
+        ),
+    ] = None,
+    frame_parallel: Annotated[
+        bool,
+        typer.Option(
+            "--frame-parallel/--no-frame-parallel",
+            help=(
+                "Split trajectory frames across worker processes within each "
+                "analysis that supports frame-level parallelism. Off by default."
+            ),
+        ),
+    ] = False,
+) -> None:
     """Start an interactive analysis session."""
     state: AppState = ctx.obj
     if not is_llm_available(state.settings):
         typer.echo(LLM_UNAVAILABLE_HINT)
         raise typer.Exit(code=1)
     try:
-        run_chat_loop(ctx)
+        run_chat_loop(
+            ctx,
+            workers=workers,
+            frame_parallel=frame_parallel,
+            step_timeout=step_timeout,
+        )
     except typer.Exit:
         raise
     except Exception as exc:  # pragma: no cover -- defensive; turn errors are caught in-loop

@@ -90,6 +90,62 @@ def test_chat_two_turns_reuse_run_directory_and_accumulate_artifacts(
     assert [step["skill"] for step in trace["steps"]] == ["rmsd", "rmsf"]
 
 
+def test_chat_workers_flag_reaches_compute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
+    monkeypatch.setattr(
+        "gmx_agent.cli.chat.generate", lambda _prompt, **_kw: _plan_json(skill="rmsd")
+    )
+    seen: dict[str, int | None] = {}
+    original = MDAnalysisBackend.compute_rmsd
+
+    def spy(
+        self: MDAnalysisBackend,
+        *args: object,
+        n_workers: int | None = None,
+        **kwargs: object,
+    ) -> object:
+        seen["n_workers"] = n_workers
+        return original(self, *args, n_workers=n_workers, **kwargs)
+
+    monkeypatch.setattr(MDAnalysisBackend, "compute_rmsd", spy)
+    result = runner.invoke(app, ["chat", "--workers", "3"], input="analyze RMSD\nexit\n")
+
+    assert result.exit_code == 0, result.output
+    assert seen["n_workers"] == 3
+
+
+def test_chat_frame_parallel_flag_reaches_compute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
+    monkeypatch.setattr(
+        "gmx_agent.cli.chat.generate", lambda _prompt, **_kw: _plan_json(skill="rmsd")
+    )
+    seen: dict[str, bool] = {}
+    original = MDAnalysisBackend.compute_rmsd
+
+    def spy(
+        self: MDAnalysisBackend,
+        *args: object,
+        frame_parallel: bool = False,
+        **kwargs: object,
+    ) -> object:
+        seen["frame_parallel"] = frame_parallel
+        return original(self, *args, frame_parallel=frame_parallel, **kwargs)
+
+    monkeypatch.setattr(MDAnalysisBackend, "compute_rmsd", spy)
+    result = runner.invoke(app, ["chat", "--frame-parallel"], input="analyze RMSD\nexit\n")
+
+    assert result.exit_code == 0, result.output
+    assert seen["frame_parallel"] is True
+
+
 def test_chat_status_command_reports_completed_analyses(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
     monkeypatch.setattr(

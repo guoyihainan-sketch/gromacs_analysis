@@ -108,6 +108,85 @@ def test_execute_turn_reuses_same_run_directory_across_turns(_settings: Settings
     assert session.completed_capabilities == ["rmsd", "rmsf"]
 
 
+def test_execute_turn_second_identical_skill_is_cache_hit(_settings: Settings) -> None:
+    session = ChatSession()
+    plan = UserPlan.model_validate(json.loads(_plan_json(skill="rmsd")))
+    first = execute_turn(session, plan, settings=_settings, trace_id="abc123456789")
+    assert first[0].cache_hit is False
+
+    second = execute_turn(session, plan, settings=_settings, trace_id="abc123456789")
+
+    assert second[0].skill == "rmsd"
+    assert second[0].cache_hit is True
+    assert session.run_dir is not None
+    record = read_trace(session.run_dir)
+    assert [step.skill for step in record.steps] == ["rmsd", "rmsd"]
+    assert record.steps[0].cache_hit is False
+    assert record.steps[1].cache_hit is True
+
+
+def test_execute_turn_forwards_workers_to_compute(
+    _settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    seen: dict[str, int | None] = {}
+    original = MDAnalysisBackend.compute_rmsd
+
+    def spy(
+        self: MDAnalysisBackend,
+        *args: object,
+        n_workers: int | None = None,
+        **kwargs: object,
+    ) -> object:
+        seen["n_workers"] = n_workers
+        return original(self, *args, n_workers=n_workers, **kwargs)
+
+    monkeypatch.setattr(MDAnalysisBackend, "compute_rmsd", spy)
+    session = ChatSession()
+    plan = UserPlan.model_validate(json.loads(_plan_json(skill="rmsd")))
+
+    execute_turn(session, plan, settings=_settings, trace_id="abc123456789", workers=3)
+
+    assert seen["n_workers"] == 3
+
+
+def test_execute_turn_forwards_frame_parallel_to_compute(
+    _settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    seen: dict[str, bool] = {}
+    original = MDAnalysisBackend.compute_rmsd
+
+    def spy(
+        self: MDAnalysisBackend,
+        *args: object,
+        frame_parallel: bool = False,
+        **kwargs: object,
+    ) -> object:
+        seen["frame_parallel"] = frame_parallel
+        return original(self, *args, frame_parallel=frame_parallel, **kwargs)
+
+    monkeypatch.setattr(MDAnalysisBackend, "compute_rmsd", spy)
+    session = ChatSession()
+    plan = UserPlan.model_validate(json.loads(_plan_json(skill="rmsd")))
+
+    execute_turn(session, plan, settings=_settings, trace_id="abc123456789", frame_parallel=True)
+
+    assert seen["frame_parallel"] is True
+
+
+def test_execute_turn_honors_step_timeout(_settings: Settings) -> None:
+    from gmx_agent.core.errors import BackendError
+
+    session = ChatSession()
+    plan = UserPlan.model_validate(json.loads(_plan_json(skill="rmsd")))
+
+    with pytest.raises(BackendError, match="--step-timeout"):
+        execute_turn(session, plan, settings=_settings, trace_id="abc123456789", step_timeout=0.001)
+
+
 def test_execute_turn_accumulates_trace_steps_instead_of_overwriting(_settings: Settings) -> None:
     session = ChatSession()
     execute_turn(
