@@ -1077,3 +1077,58 @@ def test_later_layer_still_runs_after_unrelated_step_timeout(
     assert final_outcome.result is not None
     assert final_outcome.result.status == SkillStatus.OK
     assert final_outcome.result.metrics["completed"].value == 1.0
+
+
+def test_interrupted_pca_blocks_fel_instead_of_failing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """INTERRUPTED is a terminal upstream outcome: fel must be BLOCKED.
+
+    KeyboardInterrupt in a worker records status=INTERRUPTED with error=None.
+    Treating that as success lets fel run and fail with a missing-artifact
+    UserInputError instead of a clean BLOCKED.
+    """
+    from gmx_agent.skills.fel.skill import FelParams
+    from gmx_agent.skills.pca.skill import PcaParams, PcaSkill
+
+    def _interrupt(self: PcaSkill, ctx: SkillContext, params: PcaParams) -> SkillResult:
+        return SkillResult(
+            skill=self.name,
+            status=SkillStatus.INTERRUPTED,
+            metrics={},
+            backend_used=ctx.backend.name,
+        )
+
+    monkeypatch.setattr(PcaSkill, "run", _interrupt)
+    plan = ExecutionPlan(
+        targets=("fel",),
+        layers=(("pca",), ("fel",)),
+        steps=(
+            PlanStep(skill="pca", requires=(), auto_added=True),
+            PlanStep(skill="fel", requires=("pca",), auto_added=False),
+        ),
+    )
+    outcomes = execute_execution_plan(
+        plan,
+        params_by_skill={
+            "pca": PcaParams(demo=True),
+            "fel": FelParams(demo=True),
+        },
+        trace_id="interrupted-blocks-trace",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=1,
+    )
+
+    by_skill = {outcome.skill: outcome for outcome in outcomes}
+    pca_outcome = by_skill["pca"]
+    assert pca_outcome.result is not None
+    assert pca_outcome.result.status == SkillStatus.INTERRUPTED
+    assert pca_outcome.error is None
+
+    fel_outcome = by_skill["fel"]
+    assert fel_outcome.blocked is True
+    assert fel_outcome.result is None
+    assert fel_outcome.error is None

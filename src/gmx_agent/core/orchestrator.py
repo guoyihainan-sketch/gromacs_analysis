@@ -617,7 +617,7 @@ def execute_execution_plan(
                     return
                 if step_outcome.error is not None or (
                     step_outcome.result is not None
-                    and step_outcome.result.status == SkillStatus.FAILED
+                    and step_outcome.result.status in {SkillStatus.FAILED, SkillStatus.INTERRUPTED}
                 ):
                     failed.add(step_outcome.skill)
                 if step_outcome.result is not None:
