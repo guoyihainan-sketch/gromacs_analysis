@@ -162,7 +162,9 @@ def build_react_prompt(
     max_steps: int,
 ) -> str:
     """Compose the prompt for one ReAct loop iteration."""
-    parts = [
+    from gmx_agent.llm.prompting import _join_dropping_oversized_optional
+
+    required = [
         "You are a molecular dynamics analysis agent operating autonomously.",
         "At every turn you choose exactly ONE action: run one analysis skill, "
         "or declare that the user's request is fully satisfied.",
@@ -185,16 +187,20 @@ def build_react_prompt(
         "yet gathered enough information to satisfy the request, do not "
         'declare "done": true.',
         "",
-        "Registered skills and their parameters:",
-        skill_catalog,
-        "",
         f"User request: {request}",
     ]
+    optional: list[list[str]] = []
+    if skill_catalog:
+        optional.append(["", "Registered skills and their parameters:", skill_catalog])
     if history:
-        parts.append("")
-        parts.append("Steps taken so far:")
-        parts.extend(f"- step {record.step}: {_history_line(record)}" for record in history)
-    return "\n".join(parts)
+        optional.append(
+            [
+                "",
+                "Steps taken so far:",
+                *[f"- step {record.step}: {_history_line(record)}" for record in history],
+            ]
+        )
+    return _join_dropping_oversized_optional(required, optional)
 
 
 def _parse_action(raw_text: str) -> dict[str, Any]:

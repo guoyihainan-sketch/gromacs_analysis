@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from gmx_agent.core.react import build_react_prompt
+from gmx_agent.core.react import ReactStepRecord, build_react_prompt
 from gmx_agent.llm.prompting import (
     REACT_JSON_BOOLEAN_HINT,
     SKILL_CATALOG_TOKEN_BUDGET,
@@ -92,3 +92,43 @@ def test_build_planning_prompt_truncates_previous_output_to_token_budget() -> No
 
     assert estimate_token_count(prompt) <= SKILL_CATALOG_TOKEN_BUDGET
     assert huge not in prompt
+
+
+def test_build_react_prompt_drops_oversized_catalog() -> None:
+    huge = "x" * (SKILL_CATALOG_TOKEN_BUDGET * 4)
+    prompt = build_react_prompt(
+        "analyze",
+        skill_catalog=huge,
+        history=[],
+        step_number=1,
+        max_steps=15,
+    )
+
+    assert huge not in prompt
+    assert "analyze" in prompt
+
+
+def test_build_react_prompt_drops_oversized_history() -> None:
+    huge = "y" * (SKILL_CATALOG_TOKEN_BUDGET * 4)
+    history = [
+        ReactStepRecord(
+            step=1,
+            raw_output="",
+            action="finish",
+            skill=None,
+            params=None,
+            rationale=None,
+            status="declared_done",
+            summary=huge,
+        )
+    ]
+    prompt = build_react_prompt(
+        "analyze",
+        skill_catalog="- rmsd: RMSD",
+        history=history,
+        step_number=2,
+        max_steps=15,
+    )
+
+    assert huge not in prompt
+    assert "analyze" in prompt
