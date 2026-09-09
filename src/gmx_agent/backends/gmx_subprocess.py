@@ -132,7 +132,7 @@ def run_gmx_command(
     try:
         completed = subprocess.run(
             [executable, *args],
-            input=stdin,
+            input=stdin if stdin is not None else "",
             check=False,
             capture_output=True,
             timeout=resolved_timeout_s,

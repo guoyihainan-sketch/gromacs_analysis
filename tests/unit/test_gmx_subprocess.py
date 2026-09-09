@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -104,3 +105,33 @@ def test_run_gmx_command_oserror_raises_backend_error(monkeypatch: pytest.Monkey
     monkeypatch.setattr("gmx_agent.backends.gmx_subprocess.subprocess.run", _boom)
     with pytest.raises(BackendError, match="failed to launch"):
         run_gmx_command(["rms"])
+
+
+def test_run_gmx_command_none_stdin_sends_eof_not_inherited_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("gmx_agent.backends.gmx_subprocess.gmx_executable", lambda: "gmx")
+    captured: dict[str, object] = {}
+
+    def _fake_run(*_args: object, **kwargs: object) -> SimpleNamespace:
+        captured["input"] = kwargs.get("input")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.gmx_subprocess.subprocess.run", _fake_run)
+    run_gmx_command(["--version"])
+    assert captured["input"] == ""
+
+
+def test_run_gmx_command_explicit_stdin_is_passed_through(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("gmx_agent.backends.gmx_subprocess.gmx_executable", lambda: "gmx")
+    captured: dict[str, object] = {}
+
+    def _fake_run(*_args: object, **kwargs: object) -> SimpleNamespace:
+        captured["input"] = kwargs.get("input")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.gmx_subprocess.subprocess.run", _fake_run)
+    run_gmx_command(["make_ndx"], stdin="q\n")
+    assert captured["input"] == "q\n"
