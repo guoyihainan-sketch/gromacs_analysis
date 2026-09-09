@@ -442,3 +442,83 @@ def test_check_pbc_raises_user_input_error_on_selection_matching_no_atoms(tmp_pa
 
     with pytest.raises(UserInputError, match="matched no atoms"):
         backend.check_pbc(topology=topology, trajectory=trajectory, selection="resname NOPE")
+
+
+def _memory_jump_universe(
+    *, n_frames: int, first_frame_unboxed: bool = False, unboxed_all: bool = False
+) -> object:
+    import MDAnalysis as mda  # noqa: N813
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    n_atoms = 4
+    frame_zero = np.array(
+        [
+            [1.0, 1.0, 1.0],
+            [2.0, 1.0, 1.0],
+            [1.0, 2.0, 1.0],
+            [1.0, 1.0, 2.0],
+        ],
+        dtype=np.float32,
+    )
+    frames = [frame_zero]
+    for frame_index in range(1, n_frames):
+        if frame_index == n_frames - 1:
+            frames.append(frame_zero + np.array([30.0, 0.0, 0.0], dtype=np.float32))
+        else:
+            frames.append(frame_zero.copy())
+    universe = mda.Universe.empty(n_atoms=n_atoms, n_residues=1, atom_resindex=[0] * n_atoms)
+    universe.add_TopologyAttr("name", ["CA1", "CA2", "CA3", "CA4"])
+    universe.add_TopologyAttr("mass", [12.011] * n_atoms)
+    universe.load_new(np.stack(frames), format=MemoryReader)
+    box = [50.0, 50.0, 50.0, 90.0, 90.0, 90.0]
+    for frame_index, ts in enumerate(universe.trajectory):
+        if unboxed_all or (first_frame_unboxed and frame_index == 0):
+            ts.dimensions = None
+        else:
+            ts.dimensions = box
+    universe.trajectory[0]
+    return universe
+
+
+def test_check_pbc_skips_unboxed_first_frame_and_still_checks_later_boxed_frames(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gmx_agent.backends import mdanalysis_backend as backend_module
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    universe = _memory_jump_universe(n_frames=3, first_frame_unboxed=True)
+    monkeypatch.setattr(
+        backend_module.mda,
+        "Universe",
+        lambda *_args, **_kwargs: universe,
+    )
+
+    warnings = MDAnalysisBackend().check_pbc(
+        topology=tmp_path / "top.pdb",
+        trajectory=tmp_path / "traj.dcd",
+    )
+
+    assert any("gmx trjconv" in warning for warning in warnings), warnings
+    assert any("skipped" in warning.lower() and "1" in warning for warning in warnings), warnings
+
+
+def test_check_pbc_all_unboxed_frames_warns_and_returns_no_pbc_reasons(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gmx_agent.backends import mdanalysis_backend as backend_module
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    universe = _memory_jump_universe(n_frames=2, unboxed_all=True)
+    monkeypatch.setattr(
+        backend_module.mda,
+        "Universe",
+        lambda *_args, **_kwargs: universe,
+    )
+
+    warnings = MDAnalysisBackend().check_pbc(
+        topology=tmp_path / "top.pdb",
+        trajectory=tmp_path / "traj.dcd",
+    )
+
+    assert any("skipped" in warning.lower() and "2" in warning for warning in warnings), warnings
+    assert not any("gmx trjconv" in warning for warning in warnings)

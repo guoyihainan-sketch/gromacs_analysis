@@ -111,7 +111,9 @@ def test_clean_solvated_trajectory_reaches_the_skill_with_no_pbc_warning(
     )
 
     assert execution.result is not None
-    assert execution.result.warnings == []
+    assert not any(
+        "PBC" in warning or "gmx trjconv" in warning for warning in execution.result.warnings
+    )
 
 
 def test_run_rmsd_with_pbc_violating_trajectory_exits_zero_and_prints_warning(

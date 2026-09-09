@@ -383,29 +383,48 @@ def _mdanalysis_pbc_warnings(
     trajectory: Path,
     selection: str,
 ) -> list[str]:
-    com_positions = np.empty((universe.trajectory.n_frames, 3), dtype=np.float64)
-    molecule_spans_nm = np.empty(universe.trajectory.n_frames, dtype=np.float64)
-    box_lengths = np.empty((universe.trajectory.n_frames, 3), dtype=np.float64)
     groupings, coverage = _span_groupings(universe, atoms, selection)
 
-    for frame_index, _ts in enumerate(universe.trajectory):
-        positions_angstrom = atoms.positions
-        com_positions[frame_index] = positions_angstrom.mean(axis=0)
-        molecule_spans_nm[frame_index] = angstrom_to_nm(
-            _max_group_span_angstrom(positions_angstrom, groupings)
-        )
+    n_frames = universe.trajectory.n_frames
+    com_positions = np.empty((n_frames, 3), dtype=np.float64)
+    molecule_spans_nm = np.empty(n_frames, dtype=np.float64)
+    box_lengths = np.empty((n_frames, 3), dtype=np.float64)
+    valid = 0
+    skipped = 0
 
+    for _ts in universe.trajectory:
         dimensions = universe.dimensions
         if dimensions is None:
-            return []
-        box_lengths[frame_index] = dimensions[:3] / ANGSTROM_PER_NM
+            skipped += 1
+            continue
+        positions_angstrom = atoms.positions
+        com_positions[valid] = positions_angstrom.mean(axis=0)
+        molecule_spans_nm[valid] = angstrom_to_nm(
+            _max_group_span_angstrom(positions_angstrom, groupings)
+        )
+        box_lengths[valid] = dimensions[:3] / ANGSTROM_PER_NM
+        valid += 1
+
+    warnings: list[str] = []
+    if skipped:
+        remaining = n_frames - skipped
+        if remaining == 0:
+            warnings.append(
+                f"Skipped {skipped} frame(s) without periodic box dimensions; "
+                "no frames had a box to check."
+            )
+            return warnings
+        warnings.append(
+            f"Skipped {skipped} frame(s) without periodic box dimensions; "
+            f"PBC checks ran on the remaining {remaining} frames."
+        )
 
     reasons = check_pbc_heuristic(
-        com_positions=com_positions / ANGSTROM_PER_NM,
-        box_lengths=box_lengths,
-        molecule_spans_nm=molecule_spans_nm,
+        com_positions=com_positions[:valid] / ANGSTROM_PER_NM,
+        box_lengths=box_lengths[:valid],
+        molecule_spans_nm=molecule_spans_nm[:valid],
     )
-    warnings = [format_pbc_warning(reason, topology, trajectory) for reason in reasons]
+    warnings.extend(format_pbc_warning(reason, topology, trajectory) for reason in reasons)
     if not coverage.complete and is_whole_system_selection(selection):
         warnings.append(format_unidentified_molecules_warning(topology))
     return warnings
