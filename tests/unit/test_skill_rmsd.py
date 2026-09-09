@@ -20,6 +20,7 @@ not by re-deriving the numbers from this codebase.
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
@@ -113,3 +114,55 @@ def test_demo_without_trajectory_or_topology_and_without_demo_flag_is_user_error
 ) -> None:
     with pytest.raises(UserInputError):
         RmsdSkill().run(ctx, RmsdParams())
+
+
+def _write_single_frame_ca_trajectory(tmp_path: Path) -> tuple[Path, Path]:
+    import MDAnalysis as mda  # noqa: N813
+    from MDAnalysis.coordinates.DCD import DCDWriter
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    n_atoms = 4
+    topology = tmp_path / "one_frame.pdb"
+    trajectory = tmp_path / "one_frame.dcd"
+    positions = np.array(
+        [
+            [1.0, 1.0, 1.0],
+            [2.0, 1.0, 1.0],
+            [1.0, 2.0, 1.0],
+            [1.0, 1.0, 2.0],
+        ],
+        dtype=np.float32,
+    )
+    universe = mda.Universe.empty(
+        n_atoms=n_atoms,
+        n_residues=n_atoms,
+        atom_resindex=list(range(n_atoms)),
+    )
+    universe.add_TopologyAttr("name", ["CA"] * n_atoms)
+    universe.add_TopologyAttr("resname", ["ALA"] * n_atoms)
+    universe.add_TopologyAttr("resid", list(range(1, n_atoms + 1)))
+    universe.load_new(positions.reshape(1, n_atoms, 3), format=MemoryReader)
+    universe.atoms.write(topology)
+    with DCDWriter(str(trajectory), n_atoms) as writer:
+        for _ts in universe.trajectory:
+            writer.write(universe)
+    return topology, trajectory
+
+
+def test_single_frame_trajectory_does_not_claim_rmsd_convergence(
+    ctx: SkillContext, tmp_path: Path
+) -> None:
+    topology, trajectory = _write_single_frame_ca_trajectory(tmp_path)
+
+    result = RmsdSkill().run(
+        ctx,
+        RmsdParams(topology=topology, trajectory=trajectory, selection="protein and name CA"),
+    )
+
+    assert result.metrics["n_frames"].value == 1
+    assert result.metrics["converged"].render() == "no"
+    assert any(
+        "frames insufficient or trajectory has no displacement" in warning
+        and "convergence was not assessed" in warning
+        for warning in result.warnings
+    )

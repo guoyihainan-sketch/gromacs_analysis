@@ -33,6 +33,14 @@ from gmx_agent.skills.registry import register
 # threshold. This is a simple, documented heuristic, not a rigorous
 # convergence test -- a fuller treatment is out of scope here.
 CONVERGENCE_COEFFICIENT_OF_VARIATION_THRESHOLD = 0.1
+# A tail mean at or below this is no displacement to assess, not a plateau.
+# 1e-8 nm is far below float32 DCD coordinate noise (~1e-8 nm is 1e-7 Å);
+# a real RMSD series sits orders of magnitude above it. CV with a zero mean
+# is undefined; treating it as converged was the previous bug.
+CONVERGENCE_MIN_TAIL_MEAN_NM = 1e-8
+_CONVERGENCE_NOT_ASSESSED_WARNING = (
+    "frames insufficient or trajectory has no displacement; convergence was not assessed"
+)
 
 
 class RmsdParams(TrajectorySelectionParams):
@@ -46,15 +54,16 @@ class RmsdParams(TrajectorySelectionParams):
     )
 
 
-def _is_converged(rmsd_nm: list[float]) -> bool:
+def _is_converged(rmsd_nm: list[float]) -> tuple[bool, str | None]:
     tail = rmsd_nm[len(rmsd_nm) // 2 :]
-    if not tail:
-        return False
+    if len(tail) < 2:
+        return False, _CONVERGENCE_NOT_ASSESSED_WARNING
     tail_mean = statistics.fmean(tail)
-    if tail_mean == 0:
-        return True
-    tail_std = statistics.pstdev(tail) if len(tail) > 1 else 0.0
-    return (tail_std / tail_mean) < CONVERGENCE_COEFFICIENT_OF_VARIATION_THRESHOLD
+    if tail_mean <= CONVERGENCE_MIN_TAIL_MEAN_NM:
+        return False, _CONVERGENCE_NOT_ASSESSED_WARNING
+    tail_std = statistics.pstdev(tail)
+    converged = (tail_std / tail_mean) < CONVERGENCE_COEFFICIENT_OF_VARIATION_THRESHOLD
+    return converged, None
 
 
 @register
@@ -84,7 +93,7 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
         )
         rmsd_nm = backend_result.rmsd_nm
         n_frames = len(rmsd_nm)
-        converged = _is_converged(rmsd_nm)
+        converged, convergence_warning = _is_converged(rmsd_nm)
         artifacts, metrics = self._emit_timeseries_bundle(
             ctx,
             payload={"rmsd_nm": rmsd_nm},
@@ -106,4 +115,5 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
                 "converged": Metric(1.0 if converged else 0.0, kind=MetricKind.BOOLEAN),
             },
         )
-        return artifacts, metrics, []
+        warnings = [convergence_warning] if convergence_warning is not None else []
+        return artifacts, metrics, warnings
