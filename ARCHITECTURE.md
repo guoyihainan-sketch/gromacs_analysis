@@ -139,7 +139,7 @@ Two fingerprint concepts (do not conflate):
 
 | Fingerprint | Inputs | Used for |
 |---|---|---|
-| **Step fingerprint** | `describe_inputs`, serialized params, `skill.version`, backend name, hash mode; topology/trajectory content sha256 | `--resume` skip (`SKIPPED` + `cache_hit=True`) |
+| **Step fingerprint** | `describe_inputs`, serialized params, `skill.version`, backend name, hash mode, `tool_version()`, MDAnalysis/GROMACS versions; topology/trajectory content sha256 | `--resume` skip (`SKIPPED` + `cache_hit=True`) |
 | **Artifact fingerprint** | File content sha256 | Diffing artifact files between runs |
 
 `--strict-hash` hashes input files in 1 MiB chunks; it must not `read_bytes()` an entire trajectory into memory.

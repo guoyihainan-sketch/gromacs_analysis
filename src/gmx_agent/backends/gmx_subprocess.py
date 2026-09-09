@@ -86,6 +86,33 @@ def probe_gmx_available() -> bool:
     return completed.returncode == 0
 
 
+@functools.lru_cache(maxsize=1)
+def gmx_version() -> str | None:
+    """Installed GROMACS version string, or None when gmx is unavailable."""
+    try:
+        executable = gmx_executable()
+    except OSError:
+        return None
+    if executable is None:
+        return None
+    try:
+        completed = subprocess.run(
+            [executable, "--version"],
+            check=False,
+            capture_output=True,
+            timeout=5,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in completed.stdout.splitlines():
+        stripped = line.strip()
+        if stripped.lower().startswith("gromacs version:"):
+            return stripped.split(":", 1)[1].strip() or None
+    return None
+
+
 def run_gmx_command(
     args: list[str],
     *,

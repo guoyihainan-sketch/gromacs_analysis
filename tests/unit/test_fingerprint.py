@@ -257,11 +257,22 @@ def test_fingerprint_empty_upstream_fingerprints_matches_absent(tmp_path: Path) 
     )
 
 
-def test_fingerprint_payload_is_canonical_json_sha256(tmp_path: Path) -> None:
+def test_fingerprint_payload_is_canonical_json_sha256(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = tmp_path / "traj.dcd"
     _write(path, b"abc")
     described = describe_input_file(path)
     params = _Params(demo=True)
+    runtime_versions = {
+        "tool_version": "0.1.0",
+        "MDAnalysis": "2.10.0",
+        "GROMACS": None,
+    }
+    monkeypatch.setattr(
+        "gmx_agent.core.fingerprint.fingerprint_runtime_versions",
+        lambda: runtime_versions,
+    )
     payload = {
         "backend": "mdanalysis",
         "hash_mode": HASH_MODE_IDENTITY,
@@ -273,6 +284,7 @@ def test_fingerprint_payload_is_canonical_json_sha256(tmp_path: Path) -> None:
             }
         ],
         "params": params.model_dump(mode="json"),
+        "runtime_versions": runtime_versions,
         "skill_version": "1",
     }
     expected = hashlib.sha256(
@@ -319,3 +331,56 @@ def test_same_size_preserved_mtime_different_bytes_changes_trajectory_fingerprin
 
     second, _ = fingerprint_for_skill_step(RmsdSkill, params, backend_name="mdanalysis")
     assert first != second
+
+
+def test_fingerprint_changes_when_tool_or_library_versions_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upgrading the package or MDAnalysis/GROMACS must invalidate --resume."""
+    path = tmp_path / "traj.dcd"
+    _write(path, b"abc")
+    inputs = [describe_input_file(path)]
+    kwargs = {
+        "input_files": inputs,
+        "params": _Params(),
+        "skill_version": "1",
+        "backend_name": "mdanalysis",
+    }
+    baseline = {
+        "tool_version": "0.1.0",
+        "MDAnalysis": "2.10.0",
+        "GROMACS": None,
+    }
+
+    def _versions(**overrides: object) -> dict[str, object]:
+        payload: dict[str, object] = dict(baseline)
+        payload.update(overrides)
+        return payload
+
+    monkeypatch.setattr(
+        "gmx_agent.core.fingerprint.fingerprint_runtime_versions",
+        lambda: _versions(),
+        raising=False,
+    )
+    original = compute_step_fingerprint(**kwargs)
+
+    monkeypatch.setattr(
+        "gmx_agent.core.fingerprint.fingerprint_runtime_versions",
+        lambda: _versions(tool_version="0.2.0"),
+        raising=False,
+    )
+    assert compute_step_fingerprint(**kwargs) != original
+
+    monkeypatch.setattr(
+        "gmx_agent.core.fingerprint.fingerprint_runtime_versions",
+        lambda: _versions(MDAnalysis="2.11.0"),
+        raising=False,
+    )
+    assert compute_step_fingerprint(**kwargs) != original
+
+    monkeypatch.setattr(
+        "gmx_agent.core.fingerprint.fingerprint_runtime_versions",
+        lambda: _versions(GROMACS="2024.2"),
+        raising=False,
+    )
+    assert compute_step_fingerprint(**kwargs) != original

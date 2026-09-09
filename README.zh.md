@@ -92,16 +92,16 @@ graph TD
 ```
 Execution plan — Check trajectory stability and look for free-energy basins.
 ├── Layer 0
-│   └── pca (auto) — backend=mdanalysis, fingerprint=501f3962632a95a2...
+│   └── pca (auto) — backend=mdanalysis, fingerprint=83d7fe1ec8e6d343...
 └── Layer 1
-    └── fel — backend=mdanalysis, fingerprint=1f534641dcf03d45...
+    └── fel — backend=mdanalysis, fingerprint=28260c0f0567a7a0...
             rationale: Free-energy landscape from the first two PCA modes.
 ```
 
 ```mermaid
 graph TD
-    n0["pca (auto)<br/>mdanalysis<br/>fp:501f3962632a..."]
-    n1["fel<br/>mdanalysis<br/>fp:1f534641dcf0..."]
+    n0["pca (auto)<br/>mdanalysis<br/>fp:83d7fe1ec8e6..."]
+    n1["fel<br/>mdanalysis<br/>fp:28260c0f0567..."]
     n0 --> n1
 ```
 

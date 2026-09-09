@@ -3,7 +3,8 @@
 This is not `Artifact.fingerprint` (sha256 of an artifact file's own
 bytes). A step fingerprint is:
 
-    sha256(input file identity + serialized params + skill.version + backend.name)
+    sha256(input file identity + serialized params + skill.version + backend.name
+    + tool_version + MDAnalysis/GROMACS versions)
 
 Default input identity is `InputFile`'s `(path, size_bytes, mtime_ns)`
 triple. Topology and trajectory files also fold in `content_sha256` even
@@ -24,9 +25,23 @@ from pydantic import BaseModel
 
 from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.skill import Skill
+from gmx_agent.core.version import tool_version
 
 HASH_MODE_IDENTITY = "identity"
 HASH_MODE_CONTENT = "content"
+
+
+def fingerprint_runtime_versions() -> dict[str, str | None]:
+    """Package and backend-library versions folded into the step fingerprint."""
+    import MDAnalysis
+
+    from gmx_agent.backends.gmx_subprocess import gmx_version
+
+    return {
+        "tool_version": tool_version(),
+        "MDAnalysis": str(MDAnalysis.__version__),
+        "GROMACS": gmx_version(),
+    }
 
 
 def _dump_params(params: BaseModel | Mapping[str, Any]) -> dict[str, Any]:
@@ -66,6 +81,7 @@ def _fingerprint_payload(
         "hash_mode": hash_mode,
         "inputs": [_serialize_input(f, hash_mode) for f in input_files],
         "params": _dump_params(params),
+        "runtime_versions": fingerprint_runtime_versions(),
         "skill_version": skill_version,
     }
     # Only present when non-empty, so a step with no `requires` (the common
@@ -138,4 +154,5 @@ __all__ = [
     "HASH_MODE_IDENTITY",
     "compute_step_fingerprint",
     "fingerprint_for_skill_step",
+    "fingerprint_runtime_versions",
 ]
