@@ -81,6 +81,19 @@ class TrajectorySkill(Skill[ParamsT]):
         stem = json_filename.rsplit(".", 1)[0]
         csv_name = csv_filename if csv_filename is not None else f"{stem}.csv"
         plot_name = plot_filename if plot_filename is not None else f"{stem}.png"
+        # Validate the series before any write so an empty selection/trajectory
+        # cannot leave a half-emitted artifact set on disk.
+        metrics: dict[str, Metric] = {}
+        if metrics_prefix is not None:
+            if series is None:
+                raise InternalError("metrics_prefix requires series")
+            metrics.update(summary_metrics(metrics_prefix, series, unit=unit or ""))
+        if count_name is not None:
+            if count_value is None:
+                raise InternalError("count_name requires count_value")
+            metrics[count_name] = Metric(float(count_value), kind=MetricKind.COUNT)
+        if extra_metrics:
+            metrics.update(extra_metrics)
         artifacts = [
             write_json_artifact(
                 ctx.run_dir,
@@ -111,17 +124,6 @@ class TrajectorySkill(Skill[ParamsT]):
                 meta=plot_meta,
             ),
         ]
-        metrics: dict[str, Metric] = {}
-        if metrics_prefix is not None:
-            if series is None:
-                raise InternalError("metrics_prefix requires series")
-            metrics.update(summary_metrics(metrics_prefix, series, unit=unit or ""))
-        if count_name is not None:
-            if count_value is None:
-                raise InternalError("count_name requires count_value")
-            metrics[count_name] = Metric(float(count_value), kind=MetricKind.COUNT)
-        if extra_metrics:
-            metrics.update(extra_metrics)
         return artifacts, metrics
 
     def _emit(self, ctx: SkillContext, *artifacts: Artifact) -> list[Artifact]:

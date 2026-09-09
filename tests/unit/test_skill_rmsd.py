@@ -180,3 +180,20 @@ def test_empty_rmsd_series_from_backend_is_user_input_error(
 
     with pytest.raises(UserInputError, match="empty"):
         RmsdSkill().run(ctx, RmsdParams(demo=True))
+
+
+def test_empty_rmsd_series_leaves_no_skill_artifacts(
+    ctx: SkillContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        ctx.backend,
+        "compute_rmsd",
+        lambda *_args, **_kwargs: RmsdBackendResult(rmsd_nm=[]),
+    )
+
+    with pytest.raises(UserInputError, match="empty"):
+        RmsdSkill().run(ctx, RmsdParams(demo=True))
+
+    skill_dir = ctx.run_dir / "artifacts" / "rmsd"
+    leftover = list(skill_dir.iterdir()) if skill_dir.exists() else []
+    assert leftover == []
