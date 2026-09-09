@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import gmx_agent.skills  # noqa: F401 -- register built-in skills for serialized_backend
@@ -87,3 +88,34 @@ def test_backend_error_envelope_is_retriable() -> None:
     assert envelope["retriable"] is True
     assert envelope["error_type"] == "BackendError"
     assert envelope["user_actionable_message"] == "gmx exited 1"
+
+
+def test_envelope_serialization_is_clipped_to_the_byte_cap() -> None:
+    run_dir = Path("runs/huge")
+    cap = 800
+    execution = StepExecution(
+        skill="rmsd",
+        result=SkillResult(
+            skill="rmsd",
+            status=SkillStatus.OK,
+            metrics={f"metric_{index}": Metric(float(index)) for index in range(80)},
+            warnings=[f"warning-{index}-" + ("x" * 40) for index in range(80)],
+            backend_used="mdanalysis",
+        ),
+        error=None,
+        duration_s=1.0,
+        fingerprint="fp",
+        input_files=(),
+    )
+    envelope = project_tool_result(
+        target="rmsd",
+        executions=[execution],
+        trace_id="trace-huge",
+        run_dir=run_dir,
+        max_bytes=cap,
+    )
+    serialized = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
+    assert len(serialized) <= cap
+    joined = " ".join(envelope["warnings"])
+    assert "clip" in joined.lower()
+    assert str(run_dir) in joined

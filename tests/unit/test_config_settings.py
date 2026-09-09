@@ -58,6 +58,7 @@ def test_defaults_apply_when_no_environment_variables_are_set() -> None:
     assert settings.llm_probe_circuit_failure_threshold == 3
     assert settings.llm_probe_circuit_open_s == 60.0
     assert settings.react_max_duration_s == 900.0
+    assert settings.tool_result_max_bytes == 65_536
 
 
 def test_run_root_environment_variable_overrides_the_code_default(

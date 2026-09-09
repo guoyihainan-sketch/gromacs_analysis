@@ -7,10 +7,12 @@ attribution uses `serialized_backend` (calls_backend=False → JSON null).
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from gmx_agent.config.settings import TOOL_RESULT_MAX_BYTES_DEFAULT
 from gmx_agent.core.errors import RetryPolicy
 from gmx_agent.core.orchestrator import StepExecution
 from gmx_agent.core.run_serialization import metrics_to_json, serialized_backend
@@ -55,6 +57,60 @@ def _warnings(executions: Sequence[StepExecution]) -> list[str]:
     return warnings
 
 
+def _encode_envelope(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+def _clip_warning(max_bytes: int, run_dir: Path | None) -> str:
+    run_dir_label = str(run_dir) if run_dir is not None else "(no run directory)"
+    return (
+        f"Tool result was clipped because serialized JSON exceeded {max_bytes} bytes; "
+        f"the full run is in {run_dir_label}."
+    )
+
+
+def _clip_to_max_bytes(
+    envelope: dict[str, Any], *, max_bytes: int, run_dir: Path | None
+) -> dict[str, Any]:
+    if len(_encode_envelope(envelope)) <= max_bytes:
+        return envelope
+    warning = _clip_warning(max_bytes, run_dir)
+    metrics = dict(envelope["metrics"])
+    artifacts = list(envelope["artifacts"])
+    warnings = list(envelope["warnings"])
+
+    def candidate() -> dict[str, Any]:
+        return {
+            **envelope,
+            "metrics": metrics,
+            "artifacts": artifacts,
+            "warnings": [*warnings, warning],
+        }
+
+    payload = candidate()
+    while len(_encode_envelope(payload)) > max_bytes:
+        if metrics:
+            metrics.pop(next(iter(metrics)))
+            payload = candidate()
+            continue
+        if artifacts:
+            artifacts.pop()
+            payload = candidate()
+            continue
+        if warnings:
+            warnings.pop()
+            payload = candidate()
+            continue
+        return {
+            **envelope,
+            "metrics": {},
+            "artifacts": [],
+            "warnings": [warning],
+            "user_actionable_message": None,
+        }
+    return payload
+
+
 def project_tool_result(
     *,
     target: str,
@@ -62,12 +118,14 @@ def project_tool_result(
     trace_id: str,
     run_dir: Path | None,
     configured_backend: str | None = None,
+    max_bytes: int | None = None,
 ) -> dict[str, Any]:
     execution = _target_execution(executions, target)
     error = execution.error if execution is not None else None
     result = execution.result if execution is not None else None
     backend_name = (result.backend_used if result is not None else None) or configured_backend
-    return {
+    limit = max_bytes if max_bytes is not None else TOOL_RESULT_MAX_BYTES_DEFAULT
+    envelope = {
         "status": _status_for(execution),
         "retriable": error.retry_policy is RetryPolicy.RETRIABLE if error is not None else False,
         "error_type": type(error).__name__ if error is not None else None,
@@ -84,6 +142,7 @@ def project_tool_result(
             else (execution.duration_s if execution is not None else 0.0)
         ),
     }
+    return _clip_to_max_bytes(envelope, max_bytes=limit, run_dir=run_dir)
 
 
 __all__ = ["project_tool_result"]

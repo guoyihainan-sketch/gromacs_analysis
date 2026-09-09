@@ -33,6 +33,7 @@ PROJECT_CONFIG_FILENAME = "gmxa.toml"
 USER_CONFIG_DIRNAME = ".gmx-agent"
 USER_CONFIG_FILENAME = "gmxa.toml"
 ENV_PREFIX = "GMXA_"
+TOOL_RESULT_MAX_BYTES_DEFAULT = 65_536
 
 
 class LogLevel(StrEnum):
@@ -227,6 +228,16 @@ class Settings(BaseSettings):
         description=(
             "Maximum UTF-8 bytes retained from each gmx stdout/stderr stream; excess "
             "output is truncated while preserving head and tail. Default: 1_048_576 (1 MiB)."
+        ),
+    )
+    tool_result_max_bytes: int = Field(
+        default=TOOL_RESULT_MAX_BYTES_DEFAULT,
+        gt=0,
+        description=(
+            "Maximum UTF-8 bytes of a serialized tool-result envelope. Default: 65536, "
+            "under typical MCP/LLM tool-result budgets while large enough for metrics "
+            "and artifact path refs for all seven demo skills. Over-limit payloads are "
+            "clipped with a warning pointing at run_dir."
         ),
     )
     step_timeout_s: float | None = Field(
