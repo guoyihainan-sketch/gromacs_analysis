@@ -575,3 +575,22 @@ def test_check_pbc_all_unboxed_frames_warns_and_returns_no_pbc_reasons(
 
     assert any("skipped" in warning.lower() and "2" in warning for warning in warnings), warnings
     assert not any("gmx trjconv" in warning for warning in warnings)
+
+
+def test_check_pbc_on_boxed_demo_dataset_runs_heuristics_not_boxless_skip() -> None:
+    """The AdK PSF/DCD `--demo` has no unit cell, so check_pbc only reports
+    the boxless skip. The boxed MDAnalysisTests coordinates (test.gro +
+    test.xtc) carry a cell and a known centre-of-mass jump; that is the
+    additive path that actually exercises the heuristics.
+    """
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+    from gmx_agent.core.input_resolution import resolve_boxed_demo_trajectory_files
+
+    topology, trajectory = resolve_boxed_demo_trajectory_files()
+    warnings = MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory)
+
+    assert topology.name == "test.gro"
+    assert trajectory.name == "test.xtc"
+    assert not any("no frames had a box to check" in warning for warning in warnings), warnings
+    assert any("centre-of-mass jump" in warning for warning in warnings), warnings
+    assert any("gmx trjconv" in warning for warning in warnings), warnings

@@ -23,7 +23,13 @@ uv run gmxa run rmsd --demo
 
 `--demo` runs against a trajectory bundled with the `MDAnalysisTests` package
 (98 frames, 3341 atoms), so the command above produces a real, reproducible result
-on any machine with `uv` installed. Output lands in a self-contained
+on any machine with `uv` installed. That AdK PSF/DCD has no periodic box, so the
+PBC heuristics skip (`no frames had a box to check`). To see them run, use the
+boxed MDAnalysisTests coordinates (five frames, a real centre-of-mass jump); see
+[ARCHITECTURE.md](ARCHITECTURE.md) §7 for `resolve_boxed_demo_trajectory_files()`
+and the `pytest` / `gmxa run rmsd --topology … --trajectory …` command.
+
+Output lands in a self-contained
 `runs/<timestamp>-<trace_id>/` directory (`manifest.json`, `plan.json`, `trace.json`,
 `artifacts/`, `report.md`) — see [Architecture](#architecture) for what each piece is.
 
