@@ -34,7 +34,7 @@ from gmx_agent.core.errors import InternalError
 _HASH_CHUNK_BYTES = 1024 * 1024
 
 
-def _sha256_file(path: Path) -> str:
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(_HASH_CHUNK_BYTES), b""):
@@ -73,7 +73,7 @@ class InputFile:
 def describe_input_file(path: Path, *, strict_hash: bool = False) -> InputFile:
     resolved = path.resolve()
     stat = resolved.stat()
-    content_sha256 = _sha256_file(resolved) if strict_hash else None
+    content_sha256 = sha256_file(resolved) if strict_hash else None
     return InputFile(
         path=resolved,
         size_bytes=stat.st_size,
@@ -283,6 +283,7 @@ __all__ = [
     "describe_input_file",
     "input_file_from_json",
     "input_file_to_json",
+    "sha256_file",
     "write_csv_artifact",
     "write_figure_artifact",
     "write_json_artifact",

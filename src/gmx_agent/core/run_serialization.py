@@ -7,9 +7,11 @@ cached trace steps on `--resume`.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
+from pathlib import Path
 
-from gmx_agent.core.artifact import InputFile
+from gmx_agent.core.artifact import InputFile, sha256_file
 from gmx_agent.core.dag import PlanStep
 from gmx_agent.core.errors import InternalError
 from gmx_agent.core.orchestrator import StepCachePolicy, StepExecution
@@ -18,6 +20,7 @@ from gmx_agent.core.trace_schema import TraceRecord, TraceStep
 from gmx_agent.skills.registry import get_skill
 
 _REUSABLE_STATUSES = frozenset({SkillStatus.OK.value, SkillStatus.SKIPPED.value})
+_logger = logging.getLogger(__name__)
 
 
 def metrics_to_json(metrics: dict[str, Metric]) -> dict[str, dict[str, object]]:
@@ -56,6 +59,24 @@ def _previous_step_for_skill(record: TraceRecord, skill_name: str) -> TraceStep 
     for step in record.steps:
         if step.skill == skill_name:
             return step
+    return None
+
+
+def _cached_artifact_reuse_blocker(run_dir: Path, step: TraceStep) -> str | None:
+    """Why this cached step must not be reused, or None if artifacts check out.
+
+    Always hashes recorded artifacts. They are skill products (csv/json/png),
+    not trajectories, so chunked sha256 is the same work already done when
+    Artifact.fingerprint was written.
+    """
+    for artifact in step.artifacts:
+        path = run_dir / artifact.path
+        if not path.is_file():
+            return f"artifact {artifact.path} is missing from the run directory"
+        if not artifact.fingerprint:
+            return f"artifact {artifact.path} has no recorded content fingerprint"
+        if sha256_file(path) != artifact.fingerprint:
+            return f"artifact {artifact.path} content does not match the recorded fingerprint"
     return None
 
 
@@ -216,6 +237,8 @@ def _cached_execution(
 
 def run_step_cache_policy(
     previous_trace: TraceRecord,
+    *,
+    run_dir: Path,
 ) -> StepCachePolicy:
     def lookup(
         skill_name: str,
@@ -224,6 +247,14 @@ def run_step_cache_policy(
     ) -> StepExecution | None:
         previous_step = _previous_step_for_skill(previous_trace, skill_name)
         if previous_step is None or not _can_reuse_step(previous_step, fingerprint):
+            return None
+        blocker = _cached_artifact_reuse_blocker(run_dir, previous_step)
+        if blocker is not None:
+            _logger.warning(
+                "Refusing to reuse cached step '%s': %s; re-running.",
+                skill_name,
+                blocker,
+            )
             return None
         return _cached_execution(
             skill_name,

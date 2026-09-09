@@ -303,7 +303,9 @@ def execute_plan(
     leaves the caller with every step completed so far -- the caller's
     `outcome` reference survives the exception unwinding this function.
     """
-    cache_policy = run_step_cache_policy(previous_trace) if previous_trace else None
+    cache_policy = (
+        run_step_cache_policy(previous_trace, run_dir=started.run_dir) if previous_trace else None
+    )
     hooks = (
         PlanExecutionHooks(on_step_cached=on_step_cached)
         if cache_policy is not None and on_step_cached is not None
