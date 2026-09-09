@@ -3,8 +3,8 @@ trajectory projections on the first two components.
 
 Uses MDAnalysis's `PCA` analysis class directly (no `Backend.compute_pca`
 seam): PCA needs trajectory-wide covariance statistics that do not map
-cleanly onto the per-frame backend methods used by RMSD/RMSF, and ticket
-14 does not require a second backend implementation path.
+cleanly onto the per-frame backend methods used by RMSD/RMSF, and this
+skill does not require a second backend implementation path.
 
 By default the trajectory is least-squares superposed onto its first frame
 (`--no-align` opts out) before the covariance matrix is accumulated, matching

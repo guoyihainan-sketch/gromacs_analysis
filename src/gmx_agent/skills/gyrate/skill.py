@@ -1,6 +1,6 @@
 """Gyrate skill: per-frame radius of gyration and principal-axis components.
 
-Uses the project-local ``GyrateAnalysis`` class (ticket 13) which declares
+Uses the project-local ``GyrateAnalysis`` class, which declares
 frame-level parallelism via MDAnalysis's ``AnalysisBase`` extension points.
 ``--demo`` runs against the same bundled MDAnalysis AdK trajectory as the
 other analysis skills.

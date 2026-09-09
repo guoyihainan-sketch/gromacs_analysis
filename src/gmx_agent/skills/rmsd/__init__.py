@@ -3,7 +3,7 @@
 discovery time -- see `core/manifest.py`).
 
 Re-exports `RmsdParams`/`RmsdSkill` so `from gmx_agent.skills.rmsd import
-RmsdSkill` keeps working after the module-to-package move (ticket 05); only
+RmsdSkill` keeps working after the module-to-package move; only
 the file location changed, not the import path.
 """
 

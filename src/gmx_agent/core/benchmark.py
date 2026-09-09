@@ -1,13 +1,12 @@
-"""Speedup benchmark for gmx-agent's two parallel execution axes (ticket 27).
+"""Speedup benchmark for gmx-agent's two parallel execution axes.
 
 This module measures wall-clock time; it does not implement or modify any
-parallelism itself. It calls exactly two existing entry points, both already
-shipped by earlier tickets:
+parallelism itself. It calls exactly two existing entry points:
 
-* Cross-task parallelism (ticket 08): `core.orchestrator.execute_execution_plan`,
+* Cross-task parallelism: `core.orchestrator.execute_execution_plan`,
   which fans multiple independent skills out across a `ProcessPoolExecutor`
   sized by its `max_workers` argument.
-* Frame-level parallelism (ticket 16): `Backend.compute_rmsd`/`compute_hbonds`/
+* Frame-level parallelism: `Backend.compute_rmsd`/`compute_hbonds`/
   `compute_gyrate`'s own `frame_parallel`/`n_workers` keyword arguments. This
   benchmark calls the `Backend` directly rather than through a `Skill.run()`.
   CLI `--workers` fills `SkillContext.n_workers` on the skill path; here the
@@ -50,7 +49,7 @@ STATISTIC_NAME = "median"
 # Skills whose backend method exposes the `frame_parallel`/`n_workers`
 # keywords this benchmark drives directly (see module docstring). Kept as
 # its own mapping rather than reusing the frame-parallel support matrix
-# guard test 1:1: that matrix lives in test code (ticket 16), and a skill
+# guard test 1:1: that matrix lives in test code, and a skill
 # could in principle support frame parallelism through a backend method
 # this benchmark does not yet know how to call generically (differing
 # positional signatures below already need a per-skill branch).
@@ -272,7 +271,7 @@ def _measure_frame_parallel_samples(
     backend = resolve_backend(backend_name)
     method = getattr(backend, method_name)
     # workers == 1 is the serial baseline (mirrors `--no-frame-parallel`,
-    # the CLI default from ticket 16); every higher value requests
+    # the CLI default); every higher value requests
     # MDAnalysis's own multiprocessing split-apply-combine at that worker
     # count via the `n_workers` keyword the `Backend` ABC already exposes.
     frame_parallel = workers > 1

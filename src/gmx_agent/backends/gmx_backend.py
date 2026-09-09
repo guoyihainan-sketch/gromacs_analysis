@@ -1,4 +1,4 @@
-"""GROMACS subprocess backend for RMSD and RMSF (ticket 10).
+"""GROMACS subprocess backend for RMSD and RMSF.
 
 Uses native ``gmx rms`` / ``gmx rmsf`` with index groups resolved by name.
 
@@ -173,5 +173,5 @@ class GmxBackend(Backend):
 
     def check_pbc(self, topology: Path, trajectory: Path, selection: str = "all") -> list[str]:
         # Reuse the MDAnalysis heuristic so PBC warnings are not silently skipped
-        # on the gmx path (cross-ticket coupling noted in progress.md).
+        # on the gmx path.
         return MDAnalysisBackend().check_pbc(topology, trajectory, selection)

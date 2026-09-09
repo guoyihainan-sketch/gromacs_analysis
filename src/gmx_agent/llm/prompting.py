@@ -136,9 +136,9 @@ def build_chat_prompt(
     skill_catalog: str,
     recent_messages: Sequence[tuple[str, str]] = (),
 ) -> str:
-    """Compose one interactive-chat turn's prompt (ticket 24).
+    """Compose one interactive-chat turn's prompt.
 
-    Unlike `build_planning_prompt` (ticket 23's one-shot NL planning), this
+    Unlike `build_planning_prompt` (one-shot NL planning), this
     injects `session_context` -- the session's structured state (current
     trajectory/topology, completed capabilities, produced artifacts, run
     directory; see `core.session.ChatSession.to_prompt_context`) -- so the

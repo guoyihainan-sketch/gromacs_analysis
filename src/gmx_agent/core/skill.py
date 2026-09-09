@@ -3,8 +3,9 @@
 A Skill declares its parameters as a pydantic model (`Params`) so the CLI can
 derive options from field declarations instead of duplicating them by hand,
 and returns a `SkillResult` that self-certifies the unit of every metric it
-reports. Later tickets extend this contract (caching, run-directory metadata,
-DAG dependencies); this ticket only builds what `rmsd` needs.
+reports. Caching, run-directory metadata, and DAG dependencies extend this
+contract; the base class still only requires what a skill like `rmsd` needs
+to run.
 
 `Skill` is generic in its params type (`Skill[RmsdParams]`, etc.) so a
 subclass's `run()` can declare its concrete `Params` type instead of the
@@ -48,7 +49,7 @@ class SkillStatus(StrEnum):
     SKIPPED = "skipped"
     BLOCKED = "blocked"
     # A KeyboardInterrupt/SystemExit hit while this step was running or had
-    # not yet started (ticket 01). Deliberately not in `cli/run.py`'s
+    # not yet started. Deliberately not in `cli/run.py`'s
     # `_REUSABLE_STATUSES`: an interrupted step's on-disk artifacts (if any)
     # are not trustworthy, so `--resume` must re-run it rather than reuse it.
     INTERRUPTED = "interrupted"
@@ -123,7 +124,7 @@ class SkillContext:
     Deliberately does NOT carry `trajectory`/`topology` (unlike the PRD's
     sketch): a skill resolves its own inputs from its own `Params` (rmsd's
     `--demo` resolution lives in the skill, not here). Sharing an input
-    across skills that both need it is ticket 08's DAG problem. Likewise, no
+    across skills that both need it is a DAG problem. Likewise, no
     `frame_parallel` and `n_workers` come from CLI `--frame-parallel` and
     `--workers`; skills forward them to `Backend.compute_*`.
     """
@@ -179,15 +180,15 @@ class Skill(ABC, Generic[ParamsT]):
     # The sentinel default is rejected at `register()` so a missing
     # `supports_frame_parallel = True|False` cannot silently inherit.
     supports_frame_parallel: ClassVar[bool] = SUPPORTS_FRAME_PARALLEL_UNDECLARED  # type: ignore[assignment]
-    # Ticket 32 item 2: whether this skill's `run()` actually calls a
-    # `Backend.compute_*` method. `SkillResult.backend_used` always reports
-    # `ctx.backend.name` -- the run's *configured* default backend -- even
-    # for a skill that never asks that backend to compute anything (`pca`
-    # calls MDAnalysis's `PCA` class directly, ticket 14; `fel` only reads
-    # an upstream artifact). Without this flag, `backend_used` alone implies
-    # every skill's numbers passed through a capability-negotiated backend
-    # call, which is false for those two. Default `True`: most skills do
-    # call `ctx.backend.compute_*`, so only the exceptions need to override.
+    # Whether this skill's `run()` actually calls a `Backend.compute_*`
+    # method. `SkillResult.backend_used` always reports `ctx.backend.name`
+    # -- the run's *configured* default backend -- even for a skill that
+    # never asks that backend to compute anything (`pca` calls MDAnalysis's
+    # `PCA` class directly; `fel` only reads an upstream artifact). Without
+    # this flag, `backend_used` alone implies every skill's numbers passed
+    # through a capability-negotiated backend call, which is false for
+    # those two. Default `True`: most skills do call `ctx.backend.compute_*`,
+    # so only the exceptions need to override.
     calls_backend: ClassVar[bool] = True
 
     def describe_inputs(self, params: ParamsT, *, strict_hash: bool = False) -> list[InputFile]:
@@ -214,11 +215,8 @@ class Skill(ABC, Generic[ParamsT]):
         individual skills must not call `Backend.check_pbc()` themselves.
 
         `tests/unit/test_pbc_coverage.py` traverses every registered skill
-        and fails loudly if a skill returns `None` here without a non-empty
-        `requires` -- exactly the gap that let `rmsf`/`hbond`/`gyrate`/`pca`
-        each independently forget this check when `rmsd` was, for a while,
-        the only skill with a PBC seam. See the orchestration ledger's
-        "合并后仍未闭合的缺口" section for the history.
+        and fails if `pbc_check_inputs` returns `None` without a non-empty
+        `requires`.
         """
         return None
 

@@ -195,7 +195,7 @@ Some skills bypass backend compute methods by design:
 - **`fel`** consumes upstream `pca_projection` artifacts only.
 - **`end2end`** computes distances with MDAnalysis inside the skill.
 
-These set `calls_backend = False`. `core/run_serialization.py` then writes `backend` / `backend_used` as JSON `null`, and `report.md` renders that as `n/a — computed in-skill`. **CLI stdout is less honest:** `_print_result` still prints `SkillResult.backend_used`, which is `ctx.backend.name` (the configured backend), so `gmxa run pca --backend gmx` can still show `pca (gmx backend, …)` even though the numbers are in-skill MDAnalysis. Trust `trace.json` / `report.md` for attribution, not the result line.
+These set `calls_backend = False`. `serialized_backend` in `core/run_serialization.py` then records `backend` / `backend_used` as JSON `null`; stdout, `trace.json`, and `report.md` all use that same attribution (`report.md` and the result line render it as `n/a — computed in-skill`).
 
 ### Why not a single `compute(kind, **kwargs)` dispatch?
 
@@ -205,7 +205,7 @@ Per-method typing catches missing capabilities at compile time and keeps unit te
 
 Pure **gmx** requires a local GROMACS install — CI and first-time contributors cannot run tests. Pure **MDAnalysis** loses alignment with GROMACS-native workflows and index-group semantics. Default MDAnalysis + optional gmx matches “works everywhere” and “faithful to GROMACS when available”. *(ADR Q2)*
 
-**Selection semantics (known limitation):** The gmx backend maps MDAnalysis-style selection strings to preset GROMACS index groups (`Protein`, `Backbone`, `C-alpha`, …). This is an approximate mapping, not a full MDAnalysis selection translator. Selections with boolean operators (`and`, `or`, `not`) or atom-name filters such as `name CA` may resolve to preset groups whose atom sets differ from MDAnalysis — for example, `"protein and name CA"` maps to the `C-alpha` group, which typically includes **all** CA atoms in the index file, not only protein CA atoms. In protein+ligand or protein+DNA systems the gmx and MDAnalysis backends may both succeed yet compute different atom sets. Runtime warnings are emitted for selections likely to mismatch; cross-backend parity checks (ticket 17) must account for this gap.
+**Selection semantics (known limitation):** The gmx backend maps MDAnalysis-style selection strings to preset GROMACS index groups (`Protein`, `Backbone`, `C-alpha`, …). This is an approximate mapping, not a full MDAnalysis selection translator. Selections with boolean operators (`and`, `or`, `not`) or atom-name filters such as `name CA` may resolve to preset groups whose atom sets differ from MDAnalysis — for example, `"protein and name CA"` maps to the `C-alpha` group, which typically includes **all** CA atoms in the index file, not only protein CA atoms. In protein+ligand or protein+DNA systems the gmx and MDAnalysis backends may both succeed yet compute different atom sets. Runtime warnings are emitted for selections likely to mismatch; cross-backend parity checks against real GROMACS output must account for this gap.
 
 **RMSD reference and weighting (cross-backend contract):** `gmx rms` mass-weights by default (`-mw yes`), so the MDAnalysis backend passes `weights="mass"` rather than the gmx argv passing `-mw no` — GROMACS keeps its own convention and MDAnalysis follows it. The **reference structure still differs and is not reconcilable from here**: `MDAnalysis.analysis.rms.RMSD` fits against frame 0 of the trajectory, `gmx rms` against the structure given to `-s`. The two agree only when the topology is the trajectory's first frame. Each backend's half of the weighting contract is pinned separately: `tests/unit/test_backend_rmsd_weighting.py` asserts the MDAnalysis path returns the mass-weighted value on a hand-worked fixture, and `tests/unit/test_gmx_backend.py` asserts `-mw` never appears in the `gmx rms` argv, leaving GROMACS on its own default. Nothing compares the two backends against each other at runtime — that needs a GROMACS install and is gated behind `requires_data`.
 
@@ -307,7 +307,7 @@ Tests mirror module boundaries:
 - **`tests/unit/`** — pure functions, skill `run()` with constructed `SkillContext`, DAG/orchestrator logic, manifest validation, CLI via `CliRunner`.
 - **`tests/integration/`** — full `gmxa run` / `plan` / `benchmark` subprocess paths, run-directory JSON contracts, cache/resume.
 
-Default `pytest` excludes `@pytest.mark.requires_data` (real trajectory fixtures for ticket 17). CI runs six steps — see [CONTRIBUTING.md § Verify locally](CONTRIBUTING.md#verify-locally).
+Default `pytest` excludes `@pytest.mark.requires_data` (real trajectory fixtures for gmx↔MDAnalysis parity). CI runs six steps — see [CONTRIBUTING.md § Verify locally](CONTRIBUTING.md#verify-locally).
 
 ---
 

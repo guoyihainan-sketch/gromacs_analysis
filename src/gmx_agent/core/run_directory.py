@@ -1,15 +1,15 @@
 """The run directory: `gmxa run <skill>`'s durable, diffable trace of one
-invocation. Turns ticket 03's stdout-only result into four on-disk metadata
+invocation. Turns a stdout-only result into four on-disk metadata
 files a user can inspect, or diff against another run directory, after the
 process has exited (FR-ART-1/2).
 
 - `manifest.json` -- inputs and config snapshot: trace_id, tool version, the
   absolute path and identity of every input file the run consumed.
 - `plan.json` -- the execution plan (just the skills to run; the DAG that
-  auto-completes dependencies is ticket 08's).
+  auto-completes dependencies lives in `core/dag.py`).
 - `trace.json` -- what actually happened: per-step duration, backend,
   cache hit, warnings, and the artifacts produced.
-- `report.md` -- the human-readable summary (ticket 19): a metrics table,
+- `report.md` -- the human-readable summary: a metrics table,
   every plot inlined by relative path, per-step execution metadata, and all
   warnings, built entirely from `TraceStep`/`Artifact` records already
   written to `trace.json` -- no LLM call.
@@ -24,8 +24,8 @@ therefore creates nothing on disk. A failure *after* the directory exists
 (inside the skill itself) does not delete it or leave it half-written --
 the caller (`core/run_lifecycle.py` / `cli/run.py`) still writes all four metadata files, recording
 the failure in `trace.json`'s step `status`/`error` fields rather than
-erasing the evidence that a run was attempted. This matters for ticket 06's
-`--resume`: a directory must never be ambiguous between "the skill failed"
+erasing the evidence that a run was attempted. This matters for `--resume`:
+a directory must never be ambiguous between "the skill failed"
 and "the process was interrupted before it could write anything".
 """
 
@@ -302,7 +302,7 @@ def build_report_interpretation(
     *,
     settings: Settings,
 ) -> ReportInterpretation | None:
-    """The optional fifth report section (ticket 26, FR-RPT-4).
+    """The optional fifth report section (FR-RPT-4).
 
     Only already-computed `SkillResult.metrics`/`.warnings` are handed to
     the model (`StepMetricsSummary`) -- never a trajectory/topology path,

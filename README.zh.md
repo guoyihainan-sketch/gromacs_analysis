@@ -32,6 +32,22 @@ rmsd (mdanalysis backend, 0.171s)
 run directory: runs/20260903T062435Z-0ebe7e6d
 ```
 
+机器可读输出，方便脚本消费：
+
+```bash
+uv run gmxa run rmsd --demo --output json
+```
+
+标准输出是一份与 `trace.json` 对齐的单个 JSON 对象（`trace_id`、`run_dir`、`status`、`steps`）。Rich 进度条和警告走 stderr。
+
+### 退出码
+
+| 码 | 含义 |
+|------|---------|
+| `0` | 成功 |
+| `1` | 失败（用户输入、后端或内部错误） |
+| `130` | 中断（Ctrl-C / SIGINT）。`gmxa plan` / `chat` / `benchmark` 会把 `typer.Exit` 原样抛出，而不是改写成退出码 1。 |
+
 继续探索：
 
 ```bash
@@ -128,7 +144,7 @@ graph TD
 | `end2end` | `integration-tested` | 同上；已钉死回归锚点（`distance_mean=0.979602 nm`，98 帧，`--demo`）。技能内直接调用 MDAnalysis（`calls_backend = False`）。 |
 | `--react` 模式（`gmxa plan ... --react`） | `experimental` | 自主选择、不预先出计划的编排方式；在本项目面向的本地 7B 级模型上不稳定——见下方[实验特性：ReAct 模式](#实验特性react-模式gmxa-plan---react)。默认关闭。 |
 
-目前没有任何技能达到 `verified-against-gmx`。**gmx 后端已经交付**（`GmxBackend`，`--backend gmx` / `auto` + `prefer_gmx`），但还没拿到这一档：与真实 GROMACS 输出比对需要一个真实 MD 体系以及 `gmx` 算出的基准 `.xvg` 文件，两者都卡在外部数据交付上（见项目账本的 17 号票）。默认计算路径仍是 MDAnalysis。
+目前没有任何技能达到 `verified-against-gmx`。**gmx 后端已经交付**（`GmxBackend`，`--backend gmx` / `auto` + `prefer_gmx`），但还没拿到这一档：与真实 GROMACS 输出比对需要一个真实 MD 体系以及 `gmx` 算出的基准 `.xvg` 文件。默认计算路径仍是 MDAnalysis。
 
 ## 帧级并行支持矩阵
 
@@ -140,7 +156,7 @@ graph TD
 |---|---|---|
 | `rmsd` | 支持 | MDAnalysis 2.8 首批引入 RMSD 的帧级并行执行 |
 | `hbond` | 支持 | 2.9 版本启用 |
-| `gyrate` | 支持（本项目自实现） | 没有内置的 MDAnalysis 类；见 13 号票 |
+| `gyrate` | 支持（本项目自实现） | 没有内置的 MDAnalysis 类 |
 | `rmsf` | 仅串行 | MDAnalysis 自身的实现目前无法做 split-apply-combine |
 | `pca` | 仅串行 | MDAnalysis 2.9 CHANGELOG 明确标注不可并行 |
 | `fel` | 仅串行 | 纯 numpy 直方图，本身已经很快；`--frame-parallel` 会警告并忽略 |

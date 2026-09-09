@@ -178,8 +178,7 @@ Three tiers, applied honestly rather than aspirationally:
 No skill currently holds `verified-against-gmx`. The **gmx backend is shipped**
 (`GmxBackend`, `--backend gmx` / `auto` + `prefer_gmx`) but has not earned that
 tier: comparing against real GROMACS output needs a real MD system plus
-`gmx`-computed benchmark `.xvg` files, both blocked on external data delivery
-(see the project ledger's ticket 17). Default compute remains MDAnalysis.
+`gmx`-computed benchmark `.xvg` files. Default compute remains MDAnalysis.
 
 ## Frame-level parallel execution support matrix
 
@@ -191,7 +190,7 @@ Use `--frame-parallel` / `--no-frame-parallel` on any `gmxa run` command (single
 |---|---|---|
 | `rmsd` | supported | MDAnalysis 2.8 first introduced frame-level parallel execution for RMSD |
 | `hbond` | supported | enabled in MDAnalysis 2.9 |
-| `gyrate` | supported (self-implemented by this project) | no built-in MDAnalysis class; see ticket 13 |
+| `gyrate` | supported (self-implemented by this project) | no built-in MDAnalysis class |
 | `rmsf` | serial only | MDAnalysis's own implementation cannot currently split-apply-combine |
 | `pca` | serial only | MDAnalysis 2.9 CHANGELOG explicitly marks PCA as not parallelizable |
 | `fel` | serial only | pure numpy histogram, already fast; `--frame-parallel` warns and is ignored |

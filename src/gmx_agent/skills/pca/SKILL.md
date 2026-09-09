@@ -16,7 +16,7 @@ and rotation into the covariance matrix. The requested number of components
 is then fitted and reported as per-component variance contribution fractions
 plus cumulative variance. The first two principal component projections are
 written as machine-readable artifacts for downstream free-energy landscape
-analysis (ticket 15).
+analysis (`fel`).
 
 The superposition is applied to the coordinates themselves (loaded with
 `in_memory=True`) rather than via `PCA(align=True)`, because

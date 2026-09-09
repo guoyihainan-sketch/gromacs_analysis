@@ -5,10 +5,9 @@ outside this repo can register a skill) live in `skills/discovery.py`, which
 calls `register()` for each skill it finds -- this module stays a dict
 behind a few functions, agnostic to how a class arrived.
 
-`get()` was removed in ticket 04's review round because nothing called it
-yet. Ticket 05's `skills show <name>` is that "later ticket [that]
-reintroduces by-name lookup together with the commands that actually need
-it" -- it comes back here as `get_skill()`.
+`get()` was removed because nothing called it yet. `skills show <name>`
+is the command that needs by-name lookup -- it comes back here as
+`get_skill()`.
 """
 
 from __future__ import annotations

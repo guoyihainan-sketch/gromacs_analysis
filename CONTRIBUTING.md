@@ -77,7 +77,7 @@ trajectory for the PBC heuristic once, not once per skill.
 
 **`produces`** lists **artifact kind names** (`timeseries`, `table`, `plot`, `pca_projection`, …), not metric names. See existing skills under `src/gmx_agent/skills/`.
 
-If your analysis needs a **new backend capability**, you must extend `backends/base.py` and `backends/mdanalysis_backend.py` — that is a framework change and out of scope for the “zero framework edits” drill (ticket 31). Prefer reusing an existing `Backend.compute_*` (see `rmsf`) or direct MDAnalysis inside the skill when possible.
+If your analysis needs a **new backend capability**, you must extend `backends/base.py` and `backends/mdanalysis_backend.py` — that is a framework change and out of scope for the “zero framework edits” drill. Prefer reusing an existing `Backend.compute_*` (see `rmsf`) or direct MDAnalysis inside the skill when possible.
 
 Reference implementations:
 

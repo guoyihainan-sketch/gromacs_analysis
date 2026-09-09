@@ -27,7 +27,7 @@ class TraceStep:
     artifacts: list[Artifact]
     # Populated only when status is SkillStatus.FAILED.value, via classify()
     # in core/errors.py. Deliberately a dedicated field, not folded into
-    # `warnings`: ticket 19 renders warnings as their own report section, and
+    # `warnings`: `report.md` renders warnings as their own section, and
     # conflating an error with a warning would corrupt it.
     error: dict[str, str] | None = None
     # Step fingerprint for cache invalidation (FR-ART-3). Not Artifact.fingerprint.

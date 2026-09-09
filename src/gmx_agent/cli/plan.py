@@ -1,4 +1,4 @@
-"""``gmxa plan`` command: file channel (ticket 22) and NL channel (ticket 23)."""
+"""``gmxa plan`` command: file channel and NL channel."""
 
 from __future__ import annotations
 
@@ -208,7 +208,7 @@ def _run_react_mode(
     *,
     max_steps: int,
 ) -> None:
-    """Experimental `--react` path (ticket 25): autonomous step-by-step
+    """Experimental `--react` path: autonomous step-by-step
     skill selection instead of a deterministic plan-then-execute graph.
     See `core/react.py` for why this is bounded and off by default.
     """

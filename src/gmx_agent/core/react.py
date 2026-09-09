@@ -1,17 +1,17 @@
-"""ReAct experimental mode (ticket 25).
+"""ReAct experimental mode.
 
 Autonomous step-by-step orchestration: at every step the model sees the
 skill catalog and the history of prior steps (choice + outcome) and must
 emit exactly one JSON action -- run a skill with some params, or declare the
-task done. This is the "no upfront plan" counterpart to ticket 23's
-NL-planning: 23 asks the model for one complete plan and then executes it
+task done. This is the "no upfront plan" counterpart to one-shot
+NL-planning: that path asks the model for one complete plan and then executes it
 deterministically (with bounded self-correction on the *generation* step
 only); this module asks the model to choose again after every result, one
 skill call at a time, with no plan ever produced up front.
 
 Off by default (`--react` in `cli/plan.py`) and hard-capped at `max_steps`
 (default `DEFAULT_MAX_STEPS`) because a local, 7B-class model calling tools
-autonomously across many turns fails in ways ticket 23's bounded
+autonomously across many turns fails in ways bounded NL-plan
 self-correction does not: it forgets to ever emit `"done": true`, invents
 skill or parameter names, or breaks structured output entirely partway
 through a session. The hard step cap is the only thing standing between an
@@ -44,11 +44,11 @@ Monotonic = Callable[[], float]
 
 # A sibling of `manifest.json`/`plan.json`/`trace.json` (see
 # `core/run_directory.py`), not a fifth field bolted onto one of those.
-# `trace.json`'s `steps` are one entry per DAG-scheduled *skill*
-# (ticket 04/06); a ReAct step is one entry per *model turn*, several of
+# `trace.json`'s `steps` are one entry per DAG-scheduled *skill*;
+# a ReAct step is one entry per *model turn*, several of
 # which may never reach a skill at all (parse errors, unknown skill names,
 # invalid params). Forcing both shapes into one schema would make every
-# reader of `trace.json` (ticket 19's/26's report renderers included)
+# reader of `trace.json` (report renderers included)
 # branch on a `mode` field just to know which of two incompatible shapes
 # a given step record holds.
 REACT_TRACE_FILENAME = "react_trace.json"
@@ -248,7 +248,7 @@ def run_react_loop(
     """Run the autonomous choose-one-skill-per-turn loop.
 
     `skill_ctx` (and its `ArtifactStore`) is shared and mutated across every
-    step's skill invocation. Unlike the deterministic DAG (ticket 08), steps
+    step's skill invocation. Unlike the deterministic DAG, steps
     here are never run in parallel: each choice depends on the model having
     seen the previous step's outcome, so there is nothing to parallelize.
 
@@ -256,8 +256,8 @@ def run_react_loop(
     skill that raised) does not stop the loop -- it is recorded and fed back
     into the next prompt so the model can try to recover within its
     remaining step budget, mirroring how a human would react to a failed
-    tool call. There is no separate self-correction subroutine (ticket 23's
-    one applies only to that ticket's single plan-generation call); the
+    tool call. There is no separate self-correction subroutine (NL planning's
+    applies only to that path's single plan-generation call); the
     ReAct loop's own iteration *is* the correction mechanism here.
     """
     catalog = skill_catalog if skill_catalog is not None else build_skill_catalog_text()

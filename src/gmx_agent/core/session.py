@@ -1,4 +1,4 @@
-"""Structured session state for `gmxa chat` (ticket 24).
+"""Structured session state for `gmxa chat`.
 
 Deliberately not a transcript. A local model's context budget is tight, so
 this module resolves what a user leaves out in a follow-up turn ("now also

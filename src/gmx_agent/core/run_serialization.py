@@ -67,7 +67,7 @@ def _can_reuse_step(previous: TraceStep | None, fingerprint: str) -> bool:
     return bool(previous.fingerprint) and previous.fingerprint == fingerprint
 
 
-def _serialized_backend(skill_name: str, configured: str | None) -> str | None:
+def serialized_backend(skill_name: str, configured: str | None) -> str | None:
     if not get_skill(skill_name).calls_backend:
         return None
     return configured
@@ -91,7 +91,7 @@ def _trace_step_from_result(result: SkillResult, fingerprint: str) -> TraceStep:
     return TraceStep(
         skill=result.skill,
         status=result.status.value,
-        backend=_serialized_backend(result.skill, result.backend_used),
+        backend=serialized_backend(result.skill, result.backend_used),
         duration_s=result.duration_s,
         cache_hit=result.cache_hit,
         warnings=result.warnings,
@@ -107,7 +107,7 @@ def trace_step_from_execution(
     *,
     backend_name: str,
 ) -> TraceStep:
-    recorded_backend = _serialized_backend(execution.skill, backend_name)
+    recorded_backend = serialized_backend(execution.skill, backend_name)
     if execution.blocked:
         return TraceStep(
             skill=execution.skill,
@@ -164,7 +164,7 @@ def _interrupted_trace_step(skill_name: str, *, backend_name: str) -> TraceStep:
     return TraceStep(
         skill=skill_name,
         status=SkillStatus.INTERRUPTED.value,
-        backend=_serialized_backend(skill_name, backend_name),
+        backend=serialized_backend(skill_name, backend_name),
         duration_s=0.0,
         cache_hit=False,
         warnings=[],
@@ -239,6 +239,7 @@ __all__ = [
     "metrics_from_json",
     "metrics_to_json",
     "run_step_cache_policy",
+    "serialized_backend",
     "trace_step_from_execution",
     "trace_steps_for_interrupted_plan",
 ]

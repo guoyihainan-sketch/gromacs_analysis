@@ -41,11 +41,11 @@ class SkillManifest(BaseModel):
     """Parsed `SKILL.md` frontmatter plus its markdown body.
 
     `validation` is deliberately a free-form string, not a strict enum:
-    the PRD's own validation-status enum is unresolved (OQ-6, deferred to
-    ticket 30) and locking it down early here would have to be redone when
-    that ticket lands. `FR-SKILL-6`'s "candidate" values --
+    the PRD's own validation-status enum is unresolved (OQ-6) and locking it
+    down early here would have to be redone when that lands. `FR-SKILL-6`'s
+    "candidate" values --
     `verified-against-gmx` / `integration-tested` / `experimental` -- are a
-    convention this ticket follows, not a constraint this model enforces.
+    convention this model follows, not a constraint it enforces.
     """
 
     name: str = Field(description="kebab-case skill name; must match the class attribute.")

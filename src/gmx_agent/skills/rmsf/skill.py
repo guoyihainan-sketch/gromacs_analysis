@@ -1,10 +1,9 @@
 """RMSF skill: per-residue root-mean-square fluctuation, plus automatic
 detection of contiguous high-flexibility residue ranges.
 
-The second analysis capability after `rmsd` (ticket 03/04) -- see ticket
-05's pluggability drill: this file, its `SKILL.md`, and its tests are the
-*only* things this skill needed added, given `Capability.RMSF` and
-`Backend.compute_rmsf` already exist (commit A of ticket 05). `--demo` runs
+The second analysis capability after `rmsd`: this file, its `SKILL.md`,
+and its tests are the *only* things this skill needed added, given
+`Capability.RMSF` and `Backend.compute_rmsf` already exist. `--demo` runs
 against the same bundled MDAnalysis AdK trajectory as `rmsd --demo`, so the
 command works with no GROMACS, no Ollama, and no user-supplied data.
 """
@@ -102,10 +101,8 @@ class RmsfSkill(TrajectorySkill[RmsfParams]):
     description = (
         "Per-residue root-mean-square fluctuation, with automatic flexible-region detection."
     )
-    # Artifact *kind*, not a metric name -- see ticket 04's produces
-    # correction. rmsf emits exactly one artifact: the per-residue series as
-    # machine-readable JSON. Unit-suffixed CSV tables and plots are ticket
-    # 18's; the human-readable report body is ticket 19's.
+    # Artifact *kind*, not a metric name. rmsf emits the per-residue series
+    # as machine-readable JSON, plus a unit-suffixed CSV table and a plot.
     produces = ("per_residue", "table", "plot")
     Params = RmsfParams
     required_capabilities = frozenset({Capability.RMSF})

@@ -1,4 +1,4 @@
-"""In-skill compute must not claim the configured backend in trace/report."""
+"""In-skill compute must not claim the configured backend in stdout/trace/report."""
 
 from __future__ import annotations
 
@@ -16,6 +16,14 @@ runner = CliRunner()
 @pytest.fixture(autouse=True)
 def _run_root_under_tmp_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs"))
+
+
+def test_pca_cli_stdout_does_not_claim_configured_gmx_backend() -> None:
+    result = runner.invoke(app, ["--set", "lang=en", "run", "pca", "--backend", "gmx", "--demo"])
+
+    assert result.exit_code == 0, result.output
+    assert "pca (gmx backend" not in result.stdout
+    assert "pca (mdanalysis backend" not in result.stdout
 
 
 def test_pca_trace_and_report_do_not_claim_configured_gmx_backend(tmp_path: Path) -> None:

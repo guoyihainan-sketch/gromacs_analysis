@@ -1,6 +1,6 @@
 """Model-generated narrative interpretation of already-computed results.
 
-Layering boundary (ticket 26, FR-RPT-4): the model receives only `Metric`
+Layering boundary (FR-RPT-4): the model receives only `Metric`
 values and warning strings a skill has already computed -- nothing in this
 module's public functions accepts a trajectory or topology path, and no
 numeric computation happens here. The model interprets numbers; it never

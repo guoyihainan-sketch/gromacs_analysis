@@ -1,12 +1,9 @@
 """The `gmxa run <skill>` command group.
 
 Each registered skill gets its own subcommand, built dynamically from its
-`Params` model (see `cli.params`). This is a breaking structural change from
-ticket 01's flat `run` placeholder, budgeted for by this ticket.
-
-Multi-skill DAG runs use ``gmxa run rmsd rmsf`` (two or more skill names
-before options). Shared CLI fields with the same name apply to every skill
-in the run.
+`Params` model (see `cli.params`). Multi-skill DAG runs use
+``gmxa run rmsd rmsf`` (two or more skill names before options). Shared CLI
+fields with the same name apply to every skill in the run.
 """
 
 from __future__ import annotations
@@ -39,6 +36,7 @@ from gmx_agent.core.errors import InternalError, classify
 from gmx_agent.core.i18n import Locale, resolve_locale, translate
 from gmx_agent.core.orchestrator import StepExecution
 from gmx_agent.core.params import build_params_for_skills
+from gmx_agent.core.report import IN_SKILL_BACKEND_LABEL
 from gmx_agent.core.run_directory import PlanStepRecord, TraceStep
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
@@ -52,6 +50,7 @@ from gmx_agent.core.run_lifecycle import (
     persist_run_metadata,
     prepare_started_run,
 )
+from gmx_agent.core.run_serialization import serialized_backend
 from gmx_agent.core.skill import Skill, SkillResult, SkillStatus
 from gmx_agent.skills.registry import all_skills, get_skill
 
@@ -118,11 +117,12 @@ def _emit_json_output(payload: dict[str, object]) -> None:
 
 def _print_result(result: SkillResult, run_dir: Path, locale: Locale) -> None:
     cache_note = translate("run.cache_hit_suffix", locale) if result.cache_hit else ""
+    recorded = serialized_backend(result.skill, result.backend_used)
     header = translate(
         "run.result_line",
         locale,
         skill=result.skill,
-        backend=result.backend_used,
+        backend=IN_SKILL_BACKEND_LABEL if recorded is None else recorded,
         backend_label=translate("run.backend_label", locale),
         duration_s=result.duration_s,
         cache_note=cache_note,
@@ -434,8 +434,8 @@ def run_from_targets(
     # From here on, all disk writes for the successful path are protected:
     # a mid-write OSError (full disk, permissions changed, directory
     # removed) must classify and `report_and_exit`, not surface a bare
-    # traceback for a skill that actually finished computing (ticket 01,
-    # item 5). A `KeyboardInterrupt`/`SystemExit` here still has the full,
+    # traceback for a skill that actually finished computing. A
+    # `KeyboardInterrupt`/`SystemExit` here still has the full,
     # real `trace_steps` on hand -- no need to fall back to a placeholder.
     try:
         interpretation_status = (

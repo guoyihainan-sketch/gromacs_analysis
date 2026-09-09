@@ -3,9 +3,9 @@
 Every record carries a `trace_id`, generated once per process. The trace id
 lives in a `contextvars.ContextVar` rather than being threaded through every
 function call. contextvars do NOT cross process boundaries on their own; a
-future `ProcessPoolExecutor`-based orchestrator (ticket 08) must call
+`ProcessPoolExecutor` worker must call
 `set_trace_id()` again inside each worker process with the value passed down
-from the parent. Nothing here prevents that -- it just isn't built yet.
+from the parent.
 """
 
 from __future__ import annotations

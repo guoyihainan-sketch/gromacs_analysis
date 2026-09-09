@@ -1,6 +1,6 @@
 """Hydrogen-bond skill: per-frame hydrogen-bond counts and ranked donor-acceptor pairs.
 
-Uses MDAnalysis's ``HydrogenBondAnalysis`` via ``Backend.compute_hbonds`` (ticket 12).
+Uses MDAnalysis's ``HydrogenBondAnalysis`` via ``Backend.compute_hbonds``.
 ``--demo`` runs against the same bundled AdK trajectory as ``rmsd``/``rmsf``.
 """
 
@@ -75,8 +75,8 @@ class HbondSkill(TrajectorySkill[HbondParams]):
     produces = ("timeseries", "pair_rankings", "table", "plot")
     Params = HbondParams
     required_capabilities = frozenset({Capability.HBOND})
-    # MDAnalysis HydrogenBondAnalysis evaluates bonds frame-by-frame; ticket
-    # 08/16 will wire real parallel execution -- this flag is the ledger record.
+    # MDAnalysis HydrogenBondAnalysis evaluates bonds frame-by-frame, so
+    # this skill opts into frame-level parallel execution.
     supports_frame_parallel: ClassVar[bool] = True
 
     def _compute(

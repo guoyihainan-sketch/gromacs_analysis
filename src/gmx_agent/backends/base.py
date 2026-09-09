@@ -1,8 +1,8 @@
 """Backend abstraction: a compute engine that declares what it can do.
 
 Each capability gets its own method rather than one grab-bag `compute()`
-call. RMSD and RMSF (ticket 05) live here; the `gmx` subprocess backend
-(ticket 10) and richer per-analysis interfaces (PCA, ...) extend this ABC
+call. RMSD and RMSF live here; the `gmx` subprocess backend
+and richer per-analysis interfaces (PCA, ...) extend this ABC
 without needing to change it further.
 """
 

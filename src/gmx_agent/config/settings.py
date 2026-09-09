@@ -1,6 +1,6 @@
 """Process-wide configuration, loaded via pydantic-settings.
 
-Business code must never read `os.environ` directly (enforced by ticket 02's
+Business code must never read `os.environ` directly (enforced by the
 boundary guard); it goes through this object instead.
 
 Five-layer precedence, highest first: CLI > environment > project file
@@ -240,7 +240,7 @@ class Settings(BaseSettings):
     real_system_dir: Path | None = Field(
         default=None,
         description=(
-            "Optional path to a real-system benchmark bundle for ticket-17 parity tests. "
+            "Optional path to a real-system benchmark bundle for gmx↔MDAnalysis parity tests. "
             "When unset, those tests skip. Set via GMXA_REAL_SYSTEM_DIR on the server "
             "that already holds the trajectory (no need to copy data to your laptop)."
         ),

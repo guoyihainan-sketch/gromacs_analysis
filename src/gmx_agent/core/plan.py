@@ -1,4 +1,4 @@
-"""User-authored plan file schema (ticket 22) and NL generation (ticket 23).
+"""User-authored plan file schema and NL generation.
 
 Distinct from ``core.dag.ExecutionPlan`` / ``core.dag.PlanStep``, which
 describe the dependency-expanded execution graph. These models mirror the
@@ -39,7 +39,7 @@ class UserPlan(BaseModel):
 
 
 def load_user_plan(path: Path) -> UserPlan:
-    text = path.expanduser().read_text()
+    text = path.expanduser().read_text(encoding="utf-8")
     try:
         raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:

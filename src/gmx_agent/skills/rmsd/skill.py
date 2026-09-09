@@ -7,7 +7,7 @@ MDAnalysis path fits every frame against **frame 0 of the trajectory**, while
 trajectory whose first frame is that structure the two agree; otherwise the
 absolute values are offset. See ARCHITECTURE.md section 7.
 
-The tracer bullet for the whole framework -- see ticket 03. `--demo` runs
+The tracer bullet for the whole framework. `--demo` runs
 against MDAnalysis's own bundled AdK test trajectory so the command works
 with no GROMACS, no Ollama, and no user-supplied data.
 """
@@ -36,7 +36,7 @@ from gmx_agent.skills.registry import register
 # Plateau heuristic for "has RMSD converged": compare the coefficient of
 # variation (std/mean) of the second half of the trajectory against this
 # threshold. This is a simple, documented heuristic, not a rigorous
-# convergence test -- a fuller treatment is out of scope for this ticket.
+# convergence test -- a fuller treatment is out of scope here.
 CONVERGENCE_COEFFICIENT_OF_VARIATION_THRESHOLD = 0.1
 
 
@@ -69,7 +69,7 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
     # `produces` is artifact *kinds*, not metric names (the PRD's DAG and
     # ArtifactStore.get(kind, ...) both key on this). rmsd emits exactly one
     # artifact here: the per-frame series as machine-readable JSON. The
-    # unit-suffixed CSV table and plots are ticket 18's.
+    # unit-suffixed CSV table and plots are produced alongside that series.
     produces = ("timeseries", "table", "plot")
     Params = RmsdParams
     required_capabilities = frozenset({Capability.RMSD})

@@ -1,4 +1,4 @@
-"""`gmxa chat`: interactive analysis session (ticket 24).
+"""`gmxa chat`: interactive analysis session.
 
 Structured session state (`core.session.ChatSession`), not conversation
 history, is what resolves references a follow-up turn leaves out ("now also
@@ -53,7 +53,7 @@ from gmx_agent.core.run_directory import (
     write_report,
     write_trace,
 )
-from gmx_agent.core.run_serialization import metrics_to_json
+from gmx_agent.core.run_serialization import metrics_to_json, serialized_backend
 from gmx_agent.core.session import SESSION_FILENAME, ChatSession
 from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.core.version import tool_version
@@ -202,7 +202,7 @@ def execute_turn(
                 TraceStep(
                     skill=name,
                     status=SkillStatus.FAILED.value,
-                    backend=backend.name,
+                    backend=serialized_backend(name, backend.name),
                     duration_s=execution.duration_s,
                     cache_hit=False,
                     warnings=list(resolution.warnings),
@@ -223,7 +223,7 @@ def execute_turn(
             TraceStep(
                 skill=result.skill,
                 status=result.status.value,
-                backend=result.backend_used,
+                backend=serialized_backend(result.skill, result.backend_used),
                 duration_s=result.duration_s,
                 cache_hit=result.cache_hit,
                 warnings=[*resolution.warnings, *result.warnings],
@@ -291,7 +291,7 @@ def run_chat_loop(
     """The interactive REPL. `read_input`/`generate_text` are injectable so
     tests can drive a session without a terminal or a real inference
     service -- the same injectable-transport pattern `llm.client.generate`
-    and ticket 23's `generate_user_plan_from_nl` already use.
+    and `generate_user_plan_from_nl` already use.
     """
     state: AppState = ctx.obj
     session = ChatSession()

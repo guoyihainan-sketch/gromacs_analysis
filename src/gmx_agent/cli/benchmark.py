@@ -1,4 +1,4 @@
-"""`gmxa benchmark`: measure and report gmx-agent's parallel speedup (ticket 27).
+"""`gmxa benchmark`: measure and report gmx-agent's parallel speedup.
 
 Kept out of `cli/main.py` for the same reason `cli/run.py`/`cli/plan.py` are
 their own modules: `main.py` stays a thin registry of Typer commands, and

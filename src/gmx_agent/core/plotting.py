@@ -1,4 +1,4 @@
-"""Non-interactive plotting helpers for analysis skills (ticket 18).
+"""Non-interactive plotting helpers for analysis skills.
 
 Each function builds a ``matplotlib.figure.Figure``; callers persist it via
 ``write_figure_artifact``. The Agg backend is set before any pyplot import so

@@ -3,7 +3,7 @@ and diff it, without ever holding the file's data in memory across skills.
 
 `Artifact.fingerprint` is the sha256 of the artifact *file's own content*.
 Its only job is letting two run directories be diffed at the artifact level.
-It is unrelated to (and must never be confused with) a later ticket's step
+It is unrelated to (and must never be confused with) a step
 fingerprint -- `sha256(input file identity + params + skill.version +
 backend.name)`, used for cache invalidation and stored in the execution
 trace, not on `Artifact`. Conflating the two would make the cache think an
@@ -11,7 +11,7 @@ artifact changed just because its file was rewritten byte-for-byte (a new
 timestamp, different floating-point tail) with no real input change.
 
 `ArtifactStore` is the run-scoped registry a `SkillContext` carries: skills
-`add()` what they produce, and any skill (in a later, DAG-aware ticket) can
+`add()` what they produce, and any skill (including a later DAG step) can
 `get()` an upstream artifact by kind. Two skills may produce the same kind;
 `get()` without `producer=` then raises rather than silently picking one.
 """

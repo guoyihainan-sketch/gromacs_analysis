@@ -2,7 +2,7 @@
 
 This is the default precisely because CI and a clean machine (no GROMACS, no
 Ollama, no GPU) must be able to run every analysis. The `gmx` subprocess
-backend arrives in ticket 10 as an alternative, not a replacement.
+backend is an alternative, not a replacement.
 """
 
 from __future__ import annotations
@@ -102,8 +102,7 @@ class MDAnalysisBackend(Backend):
         analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
 
         # results.rmsd columns are (frame, time, rmsd); MDAnalysis reports rmsd in
-        # angstrom natively, the framework works in nm internally (ticket 09 owns
-        # the general-purpose units module, but the conversion must be correct now).
+        # angstrom natively; the framework works in nm internally, so convert here.
         rmsd_angstrom = analysis.results.rmsd[:, 2]
         rmsd_nm = angstrom_to_nm_series(list(rmsd_angstrom))
         return RmsdBackendResult(rmsd_nm=rmsd_nm)

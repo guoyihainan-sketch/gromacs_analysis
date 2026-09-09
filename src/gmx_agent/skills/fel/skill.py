@@ -81,7 +81,7 @@ class FelSkill(TrajectorySkill[FelParams]):
     Params = FelParams
     # Pure-numpy histogram/Boltzmann relation over the whole PC1/PC2
     # projection at once -- there is no per-frame work to split across
-    # workers, so this is serial-only, same as pca/rmsf (ticket 16's support
+    # workers, so this is serial-only, same as pca/rmsf (the support
     # matrix and guard test require every registered skill to declare this).
     supports_frame_parallel = False
     frame_parallel_unsupported_reason = (
@@ -106,7 +106,7 @@ class FelSkill(TrajectorySkill[FelParams]):
                 "which runs pca automatically as a declared dependency)."
             ) from exc
 
-        payload = json.loads((ctx.run_dir / projection_artifact.path).read_text())
+        payload = json.loads((ctx.run_dir / projection_artifact.path).read_text(encoding="utf-8"))
         projection_nm = payload["projection_nm"]
         if "pc2" not in projection_nm:
             raise UserInputError(

@@ -299,7 +299,7 @@ def execute_plan(
     """Runs `plan` layer by layer, appending into `outcome` as steps finish.
 
     `outcome` is mutated in place (not built locally and returned) so that a
-    `KeyboardInterrupt`/`SystemExit` raised mid-layer (ticket 01) still
+    `KeyboardInterrupt`/`SystemExit` raised mid-layer still
     leaves the caller with every step completed so far -- the caller's
     `outcome` reference survives the exception unwinding this function.
     """
