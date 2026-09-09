@@ -16,12 +16,12 @@ from pydantic import ValidationError
 import gmx_agent.skills  # noqa: F401 -- register built-in skills
 from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.config.settings import Settings, load_settings
-from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
+from gmx_agent.core.dag import build_execution_plan
 from gmx_agent.core.errors import GmxAgentError, UserInputError, classify
 from gmx_agent.core.logging_setup import set_trace_id
 from gmx_agent.core.orchestrator import StepExecution
 from gmx_agent.core.params import build_params_for_skills
-from gmx_agent.core.run_directory import PlanStepRecord
+from gmx_agent.core.run_directory import plan_step_records
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
     StartedRun,
@@ -33,22 +33,6 @@ from gmx_agent.core.run_lifecycle import (
 )
 from gmx_agent.core.tool_result import project_tool_result
 from gmx_agent.skills.registry import get_skill
-
-
-def _plan_step_records(plan: ExecutionPlan) -> list[PlanStepRecord]:
-    layer_index: dict[str, int] = {}
-    for layer_num, layer in enumerate(plan.layers):
-        for name in layer:
-            layer_index[name] = layer_num
-    return [
-        PlanStepRecord(
-            skill=step.skill,
-            requires=step.requires,
-            auto_added=step.auto_added,
-            layer=layer_index[step.skill],
-        )
-        for step in plan.steps
-    ]
 
 
 def _failed_envelope(
@@ -113,7 +97,7 @@ def execute_skill_tool(
             resolved_backend=resolution.backend,
             backend_warnings=resolution.warnings,
             resume=None,
-            plan_step_records=_plan_step_records(plan),
+            plan_step_records=plan_step_records(plan),
         )
         outcome = RunOutcome(executions=[], all_input_files=[])
         execute_plan(

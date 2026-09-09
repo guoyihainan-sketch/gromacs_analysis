@@ -1,0 +1,180 @@
+"""Terminal/JSON rendering for `gmxa run`."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+from pathlib import Path
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from gmx_agent.core.i18n import Locale, translate
+from gmx_agent.core.orchestrator import StepExecution
+from gmx_agent.core.report import IN_SKILL_BACKEND_LABEL
+from gmx_agent.core.run_directory import TraceStep
+from gmx_agent.core.run_serialization import serialized_backend
+from gmx_agent.core.skill import SkillResult, SkillStatus
+
+
+def _console() -> Console:
+    return Console()
+
+
+def _rich_terminal_output() -> bool:
+    """True when stdout is an interactive terminal, not a pipe or test capture buffer."""
+    return sys.stdout.isatty() and not isinstance(sys.stdout, io.StringIO)
+
+
+def _json_output_mode(output_format: str) -> bool:
+    return output_format == "json"
+
+
+def _status_spinner_enabled(output_format: str) -> bool:
+    if _json_output_mode(output_format):
+        return sys.stderr.isatty() and not isinstance(sys.stderr, io.StringIO)
+    return _rich_terminal_output()
+
+
+def _status_console(output_format: str) -> Console:
+    if _json_output_mode(output_format):
+        return Console(stderr=True)
+    return _console()
+
+
+def _build_run_output_payload(
+    *,
+    trace_id: str,
+    run_dir: Path | None,
+    resumed_from: str | None,
+    trace_steps: list[TraceStep],
+    status: str,
+    requested_backend: str | None = None,
+    resolved_backend: str | None = None,
+) -> dict[str, object]:
+    from gmx_agent.core.run_directory import _trace_step_to_json
+
+    return {
+        "trace_id": trace_id,
+        "run_dir": str(run_dir) if run_dir is not None else None,
+        "status": status,
+        "resumed_from": resumed_from,
+        "requested_backend": requested_backend,
+        "resolved_backend": resolved_backend,
+        "steps": [_trace_step_to_json(step) for step in trace_steps],
+    }
+
+
+def _emit_json_output(payload: dict[str, object]) -> None:
+    typer.echo(json.dumps(payload, indent=2))
+
+
+def _print_result(result: SkillResult, run_dir: Path, locale: Locale) -> None:
+    cache_note = translate("run.cache_hit_suffix", locale) if result.cache_hit else ""
+    recorded = serialized_backend(result.skill, result.backend_used)
+    header = translate(
+        "run.result_line",
+        locale,
+        skill=result.skill,
+        backend=IN_SKILL_BACKEND_LABEL if recorded is None else recorded,
+        backend_label=translate("run.backend_label", locale),
+        duration_s=result.duration_s,
+        cache_note=cache_note,
+    )
+    if _rich_terminal_output():
+        console = _console()
+        console.print(header)
+        if result.metrics:
+            table = Table(show_header=True, header_style="bold")
+            table.add_column(translate("run.metrics_table_column_name", locale))
+            table.add_column(translate("run.metrics_table_column_value", locale))
+            for metric_name, metric in result.metrics.items():
+                table.add_row(metric_name, metric.render())
+            console.print(table)
+        warning_prefix = translate("run.warning_prefix", locale)
+        for warning in result.warnings:
+            console.print(f"[yellow]{warning_prefix}[/yellow] {warning}")
+        console.print(translate("run.run_directory", locale, run_dir=run_dir), soft_wrap=False)
+    else:
+        typer.echo(header)
+        for metric_name, metric in result.metrics.items():
+            typer.echo(f"  {metric_name}: {metric.render()}")
+        warning_prefix = translate("run.warning_prefix", locale)
+        for warning in result.warnings:
+            typer.echo(f"{warning_prefix} {warning}", err=True)
+        typer.echo(translate("run.run_directory", locale, run_dir=run_dir))
+
+
+def _announce_interrupted(run_dir: Path, locale: Locale) -> None:
+    message = translate("run.interrupted", locale, run_dir=run_dir)
+    if _rich_terminal_output():
+        _console().print(f"[yellow]{message}[/yellow]")
+    else:
+        typer.echo(message, err=True)
+
+
+def _summarize_and_exit(
+    executions: list[StepExecution],
+    *,
+    trace_id: str,
+    verbose: bool,
+    multi_skill: bool,
+    locale: Locale,
+    output_format: str = "text",
+) -> None:
+    failed_executions = [e for e in executions if e.error is not None]
+    blocked = [e.skill for e in executions if e.blocked]
+
+    if not _json_output_mode(output_format) and multi_skill and (failed_executions or blocked):
+        if failed_executions:
+            message = translate(
+                "run.failed_steps",
+                locale,
+                steps=", ".join(e.skill for e in failed_executions),
+            )
+            if _rich_terminal_output():
+                _console().print(message)
+            else:
+                typer.echo(message, err=True)
+        if blocked:
+            message = translate("run.blocked_steps", locale, steps=", ".join(blocked))
+            if _rich_terminal_output():
+                _console().print(message)
+            else:
+                typer.echo(message, err=True)
+        ok = [
+            e.skill
+            for e in executions
+            if not e.blocked
+            and e.error is None
+            and e.result is not None
+            and e.result.status in {SkillStatus.OK, SkillStatus.SKIPPED}
+        ]
+        if ok:
+            message = translate("run.ok_steps", locale, steps=", ".join(ok))
+            if _rich_terminal_output():
+                _console().print(message)
+            else:
+                typer.echo(message)
+
+    if failed_executions:
+        if not _json_output_mode(output_format):
+            for execution in failed_executions:
+                error_line = f"{execution.error} (trace_id: {trace_id})"
+                if _rich_terminal_output():
+                    _console().print(f"[red]{error_line}[/red]", soft_wrap=False)
+                else:
+                    typer.echo(error_line, err=True)
+                if verbose and execution.error is not None:
+                    typer.echo("", err=True)
+                    if execution.error.__cause__ is not None:
+                        import traceback
+
+                        traceback.print_exception(
+                            type(execution.error.__cause__),
+                            execution.error.__cause__,
+                            execution.error.__cause__.__traceback__,
+                        )
+        raise typer.Exit(code=1)

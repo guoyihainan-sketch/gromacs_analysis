@@ -46,6 +46,7 @@ from gmx_agent.core.artifact import (
     artifact_to_json,
     input_file_to_json,
 )
+from gmx_agent.core.dag import ExecutionPlan
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.orchestrator import StepExecution
 from gmx_agent.core.report import REPORT_FILENAME, ReportInterpretation, write_report
@@ -113,6 +114,27 @@ def write_manifest(
     path = run_dir / MANIFEST_FILENAME
     _write_json_atomic(path, payload)
     return path
+
+
+def plan_step_records(
+    plan: ExecutionPlan,
+    *,
+    rationales: dict[str, str] | None = None,
+) -> list[PlanStepRecord]:
+    layer_index: dict[str, int] = {}
+    for layer_num, layer in enumerate(plan.layers):
+        for name in layer:
+            layer_index[name] = layer_num
+    return [
+        PlanStepRecord(
+            skill=step.skill,
+            requires=step.requires,
+            auto_added=step.auto_added,
+            layer=layer_index[step.skill],
+            rationale=(rationales or {}).get(step.skill),
+        )
+        for step in plan.steps
+    ]
 
 
 def write_plan(
@@ -353,6 +375,7 @@ __all__ = [
     "TraceStep",
     "build_report_interpretation",
     "create_run_directory",
+    "plan_step_records",
     "read_manifest",
     "read_trace",
     "resolve_resume_directory",

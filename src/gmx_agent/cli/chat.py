@@ -11,8 +11,8 @@ never replaced afterwards, so artifacts accumulate instead of each turn
 getting its own (unlike `gmxa run`/`gmxa plan`).
 
 This module composes existing, unmodified building blocks -- `core.dag`,
-`core.orchestrator`, `core.plan`'s JSON extraction/validation, and a few
-public helpers re-exported from `cli.run` -- rather than reimplementing DAG
+`core.orchestrator`, `core.plan`'s JSON extraction/validation, and
+`core.run_directory.plan_step_records` -- rather than reimplementing DAG
 expansion or skill execution.
 """
 
@@ -26,7 +26,6 @@ import typer
 
 from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
-from gmx_agent.cli.run import plan_step_records
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import InputFile
@@ -40,7 +39,7 @@ from gmx_agent.core.plan import (
     user_plan_from_model_dict,
     validate_user_plan,
 )
-from gmx_agent.core.run_directory import TraceRecord, TraceStep
+from gmx_agent.core.run_directory import TraceRecord, TraceStep, plan_step_records
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
     StartedRun,

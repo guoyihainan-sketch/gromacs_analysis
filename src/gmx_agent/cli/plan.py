@@ -14,7 +14,7 @@ from rich.tree import Tree
 
 from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
-from gmx_agent.cli.run import run_from_targets
+from gmx_agent.cli.run_execute import run_from_targets
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
