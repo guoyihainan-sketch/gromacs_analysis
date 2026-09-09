@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -289,3 +290,46 @@ def test_pca_plus_pbc_constructs_universe_twice(
         max_workers=1,
     )
     assert constructions == ["universe", "universe"]
+
+
+def test_execute_execution_plan_process_pool_crosses_process_boundary(
+    tmp_path: Path,
+) -> None:
+    """Thread-factory pins never leave the parent PID; C6 hid in that gap."""
+    from gmx_agent.skills.fel.skill import FelParams
+    from gmx_agent.skills.pca.skill import PcaParams
+
+    plan = build_execution_plan(["fel"], get_skill=get_skill)
+    assert plan.layers == (("pca",), ("fel",))
+    trace_id = "process-pool-boundary"
+    outcomes = execute_execution_plan(
+        plan,
+        params_by_skill={
+            "pca": PcaParams(demo=True),
+            "fel": FelParams(demo=True),
+        },
+        trace_id=trace_id,
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=2,
+        force_process_pool=True,
+    )
+    parent_pid = os.getpid()
+    by_skill = {outcome.skill: outcome for outcome in outcomes}
+    pca_outcome = by_skill["pca"]
+    fel_outcome = by_skill["fel"]
+    assert pca_outcome.error is None, pca_outcome.error
+    assert fel_outcome.error is None, fel_outcome.error
+    assert pca_outcome.result is not None
+    assert fel_outcome.result is not None
+    assert fel_outcome.result.status == SkillStatus.OK
+    assert any(artifact.kind == "pca_projection" for artifact in pca_outcome.result.artifacts)
+    assert any(artifact.kind == "free_energy_grid" for artifact in fel_outcome.result.artifacts)
+    assert pca_outcome.worker_trace_id == trace_id
+    assert fel_outcome.worker_trace_id == trace_id
+    assert pca_outcome.worker_pid is not None
+    assert fel_outcome.worker_pid is not None
+    assert pca_outcome.worker_pid != parent_pid
+    assert fel_outcome.worker_pid != parent_pid
