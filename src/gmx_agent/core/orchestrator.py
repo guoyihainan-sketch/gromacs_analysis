@@ -207,7 +207,7 @@ def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
     worker_trace_id = get_trace_id()
     start = time.monotonic()
     settings = Settings.model_validate(payload.settings_dict)
-    backend = resolve_backend(payload.backend_name)
+    backend = resolve_backend(payload.backend_name, settings=settings)
     skill_cls = get_skill(payload.skill_name)
     params = skill_cls.Params.model_validate(payload.params_dict)
     run_dir = Path(payload.run_dir)
@@ -540,7 +540,7 @@ def execute_execution_plan(
     artifact_store = ArtifactStore()
     computed_fingerprints: dict[str, str] = {}
     computed_input_files: dict[str, tuple[InputFile, ...]] = {}
-    backend = resolve_backend(backend_name)
+    backend = resolve_backend(backend_name, settings=settings)
     pbc_cache: dict[tuple[str, str, str], list[str]] = {}
     pbc_warnings_by_skill: dict[str, list[str]] = {}
     for step in plan.steps:
