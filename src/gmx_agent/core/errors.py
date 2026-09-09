@@ -47,6 +47,10 @@ class BackendError(GmxAgentError):
     retry_policy = RetryPolicy.RETRIABLE
 
 
+class StepTimeoutError(BackendError):
+    """This worker exceeded ``--step-timeout`` (POSIX SIGALRM / setitimer)."""
+
+
 class LLMError(GmxAgentError):
     """The LLM orchestration layer failed against a reachable inference service."""
 

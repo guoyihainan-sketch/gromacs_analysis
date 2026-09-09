@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import signal
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,7 @@ from gmx_agent.backends.registry import resolve_backend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.dag import ExecutionPlan
-from gmx_agent.core.errors import BackendError, GmxAgentError, classify
+from gmx_agent.core.errors import GmxAgentError, StepTimeoutError, classify
 from gmx_agent.core.fingerprint import fingerprint_for_skill_step
 from gmx_agent.core.logging_setup import get_trace_id, set_trace_id
 from gmx_agent.core.skill import Skill, SkillContext, SkillResult, SkillStatus
@@ -81,6 +83,7 @@ class _WorkerPayload:
     fingerprint: str = ""
     input_files: tuple[InputFile, ...] = ()
     pbc_warnings: tuple[str, ...] | None = None
+    step_timeout_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -124,20 +127,41 @@ def _default_mp_context() -> multiprocessing.context.BaseContext:
         return multiprocessing.get_context("spawn")
 
 
-def _terminate_timed_out_pool_workers(executor: ProcessPoolExecutor) -> None:
-    """Terminate live pool workers after ``future.result(timeout=...)`` times out.
+def _step_timeout_message(skill_name: str, timeout_s: float) -> str:
+    return (
+        f"Step '{skill_name}' exceeded the per-step timeout of "
+        f"{timeout_s}s. Increase --step-timeout, reduce "
+        "input size, or simplify the analysis."
+    )
 
-    CPython's ``ProcessPoolExecutor`` exposes no public future→pid mapping, so
-    terminating every live worker is the portable kill switch. Completed
-    siblings retain their results in the ``Future`` object, so later
-    ``future.result()`` calls still return immediately.
+
+@contextmanager
+def _worker_step_timeout(skill_name: str, timeout_s: float | None) -> Iterator[None]:
+    """Enforce ``--step-timeout`` inside this worker via POSIX SIGALRM.
+
+    ``setitimer``/``SIGALRM`` fire in the worker's main thread, which is
+    where ``skill.run()`` executes. This is POSIX-oriented (CI is Linux);
+    without ``setitimer`` the deadline is not enforced here.
     """
-    processes = getattr(executor, "_processes", None)
-    if not processes:
+    if (
+        timeout_s is None
+        or not hasattr(signal, "setitimer")
+        or not hasattr(signal, "SIGALRM")
+        or multiprocessing.parent_process() is None
+    ):
+        yield
         return
-    for process in list(processes.values()):
-        if process.is_alive():
-            process.terminate()
+
+    def _on_alarm(_signum: int, _frame: object) -> None:
+        raise StepTimeoutError(_step_timeout_message(skill_name, timeout_s))
+
+    previous = signal.signal(signal.SIGALRM, _on_alarm)
+    signal.setitimer(signal.ITIMER_REAL, timeout_s)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0.0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def _step_broke_process_pool(outcome: StepExecution) -> bool:
@@ -229,11 +253,12 @@ def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
     input_files = payload.input_files
     worker_pid = os.getpid()
     try:
-        if payload.pbc_warnings is not None:
-            pbc_warnings = list(payload.pbc_warnings)
-        else:
-            pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
-        result = skill.run(skill_ctx, params)
+        with _worker_step_timeout(payload.skill_name, payload.step_timeout_s):
+            if payload.pbc_warnings is not None:
+                pbc_warnings = list(payload.pbc_warnings)
+            else:
+                pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
+            result = skill.run(skill_ctx, params)
         result.warnings = [*pbc_warnings, *result.warnings]
         if result.input_files:
             input_files = tuple(result.input_files)
@@ -336,6 +361,7 @@ def execute_plan_layer(
                 fingerprint=fingerprint,
                 input_files=input_files,
                 pbc_warnings=pbc_warnings,
+                step_timeout_s=step_timeout_s,
             )
         )
     factory = executor_factory or (
@@ -360,27 +386,9 @@ def execute_plan_layer(
         try:
             for name, future, payload in zip(layer, futures, payloads, strict=True):
                 try:
-                    if step_timeout_s is not None:
-                        outcomes.append(future.result(timeout=step_timeout_s))
-                    else:
-                        outcomes.append(future.result())
-                except TimeoutError as exc:
-                    _terminate_timed_out_pool_workers(active)
-                    outcomes.append(
-                        StepExecution(
-                            skill=name,
-                            result=None,
-                            error=BackendError(
-                                f"Step '{name}' exceeded the per-step timeout of "
-                                f"{step_timeout_s}s. Increase --step-timeout, reduce "
-                                "input size, or simplify the analysis.",
-                                cause=exc,
-                            ),
-                            duration_s=time.monotonic() - layer_start,
-                            fingerprint=payload.fingerprint,
-                            input_files=payload.input_files,
-                        )
-                    )
+                    # Deadline lives in the worker (POSIX SIGALRM). Waiting
+                    # without a parent timeout avoids SIGTERM of siblings.
+                    outcomes.append(future.result())
                 except Exception as exc:
                     outcomes.append(
                         StepExecution(

@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.dag import ExecutionPlan, PlanStep
-from gmx_agent.core.errors import BackendError, RetryPolicy
+from gmx_agent.core.errors import BackendError, RetryPolicy, StepTimeoutError
 from gmx_agent.core.logging_setup import get_trace_id, set_trace_id
 from gmx_agent.core.orchestrator import (
     LayerInterrupted,
@@ -521,6 +521,50 @@ def test_execute_plan_layer_times_out_slow_step_and_preserves_fast_sibling(
     assert slow_outcome.result is None
     assert isinstance(slow_outcome.error, BackendError)
     assert "--step-timeout" in str(slow_outcome.error)
+
+
+def test_step_timeout_leaves_still_running_sibling_ok(
+    tmp_path: Path, slow_and_fast_stubs: tuple[str, str]
+) -> None:
+    """Timeout must not SIGTERM an in-flight sibling into BrokenProcessPool.
+
+    Both steps share --step-timeout. The sibling sleep is longer than that
+    deadline so it is still running when the hung step expires. A clean
+    per-worker SIGALRM times it out as StepTimeoutError; killing the pool
+    would surface the OOM BrokenProcessPool message instead.
+    """
+    from concurrent.futures.process import BrokenProcessPool
+
+    slow_name, fast_name = slow_and_fast_stubs
+    params = {
+        slow_name: _SleepParams(seconds=2.0),
+        fast_name: _SleepParams(seconds=0.25),
+    }
+    outcomes = execute_plan_layer(
+        [slow_name, fast_name],
+        params_by_skill=params,
+        trace_id="timeout-sibling-alive-trace",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=2,
+        step_timeout_s=0.08,
+        executor_factory=lambda workers: ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("fork")
+        ),
+    )
+    by_skill = {outcome.skill: outcome for outcome in outcomes}
+
+    sibling = by_skill[fast_name]
+    assert sibling.result is None
+    assert isinstance(sibling.error, StepTimeoutError)
+    assert not isinstance(sibling.error.__cause__, BrokenProcessPool)
+
+    timed_out = by_skill[slow_name]
+    assert timed_out.result is None
+    assert isinstance(timed_out.error, StepTimeoutError)
+    assert not isinstance(timed_out.error.__cause__, BrokenProcessPool)
 
 
 def test_timed_out_step_records_the_computed_fingerprint(
