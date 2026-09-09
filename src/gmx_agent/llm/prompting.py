@@ -193,5 +193,4 @@ __all__ = [
     "build_chat_prompt",
     "build_planning_prompt",
     "build_skill_catalog_text",
-    "estimate_token_count",
 ]

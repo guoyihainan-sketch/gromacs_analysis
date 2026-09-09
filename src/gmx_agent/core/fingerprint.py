@@ -152,7 +152,6 @@ def fingerprint_for_skill_step(
 __all__ = [
     "HASH_MODE_CONTENT",
     "HASH_MODE_IDENTITY",
-    "compute_step_fingerprint",
     "fingerprint_for_skill_step",
     "fingerprint_runtime_versions",
 ]

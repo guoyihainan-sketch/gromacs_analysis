@@ -14,7 +14,7 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.orchestrator import run_skill_in_process
 from gmx_agent.core.skill import SkillContext, SkillStatus
-from gmx_agent.skills.rmsd import RmsdParams, RmsdSkill
+from gmx_agent.skills.rmsd.skill import RmsdParams, RmsdSkill
 
 runner = CliRunner()
 

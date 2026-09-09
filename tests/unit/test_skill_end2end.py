@@ -23,7 +23,7 @@ from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.fingerprint import compute_step_fingerprint
 from gmx_agent.core.skill import SkillContext, SkillStatus
-from gmx_agent.skills.end2end import End2EndParams, End2EndSkill
+from gmx_agent.skills.end2end.skill import End2EndParams, End2EndSkill
 
 
 @pytest.fixture

@@ -10,11 +10,11 @@ from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.skill import MetricKind, SkillContext
-from gmx_agent.skills.gyrate import GyrateParams, GyrateSkill
-from gmx_agent.skills.hbond import HbondParams, HbondSkill
-from gmx_agent.skills.pca import PcaParams, PcaSkill
-from gmx_agent.skills.rmsd import RmsdParams, RmsdSkill
-from gmx_agent.skills.rmsf import RmsfParams, RmsfSkill
+from gmx_agent.skills.gyrate.skill import GyrateParams, GyrateSkill
+from gmx_agent.skills.hbond.skill import HbondParams, HbondSkill
+from gmx_agent.skills.pca.skill import PcaParams, PcaSkill
+from gmx_agent.skills.rmsd.skill import RmsdParams, RmsdSkill
+from gmx_agent.skills.rmsf.skill import RmsfParams, RmsfSkill
 
 
 @pytest.fixture

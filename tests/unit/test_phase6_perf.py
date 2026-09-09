@@ -275,7 +275,7 @@ def test_pca_plus_pbc_constructs_universe_twice(
 
     monkeypatch.setattr("gmx_agent.backends.mdanalysis_backend.mda.Universe", _spy)
     monkeypatch.setattr("gmx_agent.skills.pca.skill.mda.Universe", _spy)
-    from gmx_agent.skills.pca import PcaParams
+    from gmx_agent.skills.pca.skill import PcaParams
 
     plan = build_execution_plan(["pca"], get_skill=get_skill)
     execute_execution_plan(

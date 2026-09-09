@@ -32,7 +32,6 @@ and "the process was interrupted before it could write anything".
 from __future__ import annotations
 
 import json
-import os
 import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -49,7 +48,12 @@ from gmx_agent.core.artifact import (
 from gmx_agent.core.dag import ExecutionPlan
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.orchestrator import StepExecution
-from gmx_agent.core.report import REPORT_FILENAME, ReportInterpretation, write_report
+from gmx_agent.core.report import (
+    REPORT_FILENAME,
+    ReportInterpretation,
+    write_atomic_text,
+    write_report,
+)
 from gmx_agent.core.trace_schema import ManifestRecord, PlanStepRecord, TraceRecord, TraceStep
 
 _TIMESTAMP_FORMAT = "%Y%m%dT%H%M%SZ"
@@ -80,19 +84,8 @@ def create_run_directory(root: Path, trace_id: str) -> tuple[Path, str]:
     return run_dir, now.isoformat()
 
 
-def _write_atomic_text(path: Path, content: str) -> None:
-    """Write-then-rename so a reader (notably `--resume`'s `read_trace`/
-    `read_manifest`) never observes a half-written file if the process
-    dies mid-write. The tmp file is created in `path`'s own directory,
-    not `/tmp`: `os.replace()` is only atomic within a single filesystem.
-    """
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(content, encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def _write_json_atomic(path: Path, payload: object) -> None:
-    _write_atomic_text(path, json.dumps(payload, indent=2))
+    write_atomic_text(path, json.dumps(payload, indent=2))
 
 
 def write_manifest(

@@ -16,7 +16,7 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.skill import SkillContext, SkillStatus
-from gmx_agent.skills.pca import PcaParams, PcaSkill
+from gmx_agent.skills.pca.skill import PcaParams, PcaSkill
 
 # A rigid body has no internal motion at all, so an alignment-removed
 # projection should collapse to a point. The tolerance only has to absorb

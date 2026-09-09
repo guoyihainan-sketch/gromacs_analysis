@@ -14,7 +14,7 @@ from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.fingerprint import compute_step_fingerprint
 from gmx_agent.core.skill import SkillContext, SkillStatus
-from gmx_agent.skills.hbond import HbondParams, HbondSkill
+from gmx_agent.skills.hbond.skill import HbondParams, HbondSkill
 
 
 @pytest.fixture

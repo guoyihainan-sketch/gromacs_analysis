@@ -38,7 +38,6 @@ from gmx_agent.llm.prompting import REACT_JSON_BOOLEAN_HINT, build_skill_catalog
 from gmx_agent.skills.registry import get_skill
 
 DEFAULT_MAX_STEPS = 15
-DEFAULT_MAX_DURATION_S = 900.0
 
 Monotonic = Callable[[], float]
 
@@ -434,7 +433,6 @@ def write_react_trace(run_dir: Path, result: ReactResult) -> Path:
 
 
 __all__ = [
-    "DEFAULT_MAX_DURATION_S",
     "DEFAULT_MAX_STEPS",
     "REACT_TRACE_FILENAME",
     "ReactResult",

@@ -15,7 +15,7 @@ from gmx_agent.core.artifact import ArtifactStore, write_json_artifact
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.fel.skill import FelParams, FelSkill, find_free_energy_basins
-from gmx_agent.skills.pca import PcaParams, PcaSkill
+from gmx_agent.skills.pca.skill import PcaParams, PcaSkill
 
 
 @pytest.fixture

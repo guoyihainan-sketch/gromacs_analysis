@@ -14,7 +14,12 @@ REPORT_FILENAME = "report.md"
 IN_SKILL_BACKEND_LABEL = "n/a — computed in-skill"
 
 
-def _write_atomic_text(path: Path, content: str) -> None:
+def write_atomic_text(path: Path, content: str) -> None:
+    """Write-then-rename so a reader never observes a half-written file if
+    the process dies mid-write. The tmp file is created in `path`'s own
+    directory, not `/tmp`: `os.replace()` is only atomic within a single
+    filesystem.
+    """
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(content, encoding="utf-8")
     os.replace(tmp, path)
@@ -144,5 +149,5 @@ def write_report(
         lines += _interpretation_section_lines(interpretation.text)
     content = "\n".join(lines) + "\n"
     path = run_dir / REPORT_FILENAME
-    _write_atomic_text(path, content)
+    write_atomic_text(path, content)
     return path

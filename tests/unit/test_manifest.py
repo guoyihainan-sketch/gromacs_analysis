@@ -19,7 +19,7 @@ from gmx_agent.core.manifest import (
     validate_manifest_matches_class,
 )
 from gmx_agent.core.skill import Skill, SkillContext, SkillResult
-from gmx_agent.skills.rmsd import RmsdSkill
+from gmx_agent.skills.rmsd.skill import RmsdSkill
 
 VALID_MANIFEST_TEXT = """---
 name: toy

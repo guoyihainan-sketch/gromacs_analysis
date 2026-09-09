@@ -36,6 +36,7 @@ from gmx_agent.backends.registry import resolve_backend
 from gmx_agent.config.settings import Settings, load_settings
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import InternalError
+from gmx_agent.core.input_resolution import resolve_demo_trajectory_files
 from gmx_agent.core.logging_setup import set_trace_id
 from gmx_agent.core.orchestrator import execute_execution_plan
 from gmx_agent.core.params import build_params_for_skills
@@ -237,12 +238,6 @@ def run_cross_task_dimension(
     )
 
 
-def _resolve_demo_topology_trajectory() -> tuple[Path, Path]:
-    from MDAnalysis.tests.datafiles import DCD, PSF
-
-    return Path(PSF), Path(DCD)
-
-
 def _call_frame_parallel_backend_method(
     method_name: str,
     method: Any,
@@ -267,7 +262,7 @@ def _measure_frame_parallel_samples(
     backend_name: str,
 ) -> list[float]:
     method_name = FRAME_PARALLEL_BACKEND_METHODS[skill_name]
-    topology, trajectory = _resolve_demo_topology_trajectory()
+    topology, trajectory = resolve_demo_trajectory_files()
     backend = resolve_backend(backend_name)
     method = getattr(backend, method_name)
     # workers == 1 is the serial baseline (mirrors `--no-frame-parallel`,

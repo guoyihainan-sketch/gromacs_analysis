@@ -671,8 +671,8 @@ def test_default_mp_context_is_forkserver() -> None:
 
 
 def test_execute_plan_layer_runs_under_forkserver(tmp_path: Path) -> None:
-    from gmx_agent.skills.rmsd import RmsdParams
-    from gmx_agent.skills.rmsf import RmsfParams
+    from gmx_agent.skills.rmsd.skill import RmsdParams
+    from gmx_agent.skills.rmsf.skill import RmsfParams
 
     outcomes = execute_plan_layer(
         ["rmsd", "rmsf"],

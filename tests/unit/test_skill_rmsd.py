@@ -27,7 +27,7 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.skill import SkillContext, SkillStatus
-from gmx_agent.skills.rmsd import RmsdParams, RmsdSkill
+from gmx_agent.skills.rmsd.skill import RmsdParams, RmsdSkill
 
 
 @pytest.fixture

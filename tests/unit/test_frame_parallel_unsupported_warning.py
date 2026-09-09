@@ -11,7 +11,7 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.skill import SkillContext
 from gmx_agent.skills.fel.skill import FelParams, FelSkill
-from gmx_agent.skills.pca import PcaParams, PcaSkill
+from gmx_agent.skills.pca.skill import PcaParams, PcaSkill
 from gmx_agent.skills.registry import all_skills, get_skill
 
 
