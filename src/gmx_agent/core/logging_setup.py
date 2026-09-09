@@ -93,11 +93,16 @@ def configure_logging(settings: Settings) -> None:
     trace_filter = _TraceIdFilter()
 
     settings.log_file.parent.mkdir(parents=True, exist_ok=True)
+    # Pool workers (forkserver/spawn) each call configure_logging on the same
+    # Settings.log_file. Per-process files would split one configured path
+    # across pids. delay=True keeps that single path and defers the first
+    # open; we accept rare rotation races when two workers roll at once.
     file_handler = RotatingFileHandler(
         settings.log_file,
         maxBytes=settings.log_file_max_bytes,
         backupCount=settings.log_file_backup_count,
         encoding="utf-8",
+        delay=True,
     )
     file_handler.setFormatter(_JsonLinesFormatter())
     file_handler.addFilter(trace_filter)

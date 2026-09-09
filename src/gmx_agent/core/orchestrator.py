@@ -23,7 +23,7 @@ from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.dag import ExecutionPlan
 from gmx_agent.core.errors import GmxAgentError, StepTimeoutError, classify
 from gmx_agent.core.fingerprint import fingerprint_for_skill_step
-from gmx_agent.core.logging_setup import get_trace_id, set_trace_id
+from gmx_agent.core.logging_setup import configure_logging, get_trace_id, set_trace_id
 from gmx_agent.core.skill import Skill, SkillContext, SkillResult, SkillStatus
 from gmx_agent.skills.registry import get_skill
 
@@ -235,6 +235,7 @@ def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
     worker_trace_id = get_trace_id()
     start = time.monotonic()
     settings = Settings.model_validate(payload.settings_dict)
+    configure_logging(settings)
     backend = resolve_backend(payload.backend_name, settings=settings)
     skill_cls = get_skill(payload.skill_name)
     params = skill_cls.Params.model_validate(payload.params_dict)

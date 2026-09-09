@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import multiprocessing
 import os
 import time
@@ -1516,3 +1518,62 @@ def test_cache_hit_skips_pbc_precheck(
     )
 
     assert outcomes == [cached]
+
+
+@pytest.fixture
+def log_stub_skill() -> str:
+    from gmx_agent.skills import registry
+
+    original = dict(registry._REGISTRY)
+
+    class LogStub(Skill[_EmptyParams]):
+        name = "log_stub"
+        description = "logs from the worker so the pool log file can be checked"
+        produces = ()
+        Params = _EmptyParams
+
+        def run(self, ctx: SkillContext, params: _EmptyParams) -> SkillResult:
+            logging.getLogger("gmx_agent.worker").info("worker-pool-log-marker-c6")
+            return SkillResult(
+                skill=self.name,
+                status=SkillStatus.OK,
+                metrics={},
+                backend_used=ctx.backend.name,
+            )
+
+    registry._REGISTRY["log_stub"] = LogStub
+    yield "log_stub"
+    registry._REGISTRY.clear()
+    registry._REGISTRY.update(original)
+
+
+def test_process_pool_worker_writes_configured_log_file(
+    tmp_path: Path, log_stub_skill: str
+) -> None:
+    """forkserver/spawn workers do not inherit parent handlers; they must configure logging."""
+    log_file = tmp_path / "pool-worker.log"
+    logging.getLogger("gmx_agent").handlers.clear()
+    settings = Settings(log_file=log_file)
+    outcomes = execute_plan_layer(
+        [log_stub_skill],
+        params_by_skill={log_stub_skill: _EmptyParams()},
+        trace_id="pool-log-trace-c6",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=settings,
+        strict_hash=False,
+        max_workers=1,
+        executor_factory=lambda workers: ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("fork")
+        ),
+    )
+    assert outcomes[0].error is None, outcomes[0].error
+    assert log_file.is_file()
+    records = [
+        json.loads(line)
+        for line in log_file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    worker_records = [row for row in records if row.get("message") == "worker-pool-log-marker-c6"]
+    assert worker_records
+    assert worker_records[0]["trace_id"] == "pool-log-trace-c6"

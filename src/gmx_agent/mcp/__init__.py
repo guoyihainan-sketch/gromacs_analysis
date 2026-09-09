@@ -15,8 +15,12 @@ def main() -> None:
         raise SystemExit(
             "The MCP extra is not installed. Install with: uv sync --extra mcp"
         ) from exc
+    from gmx_agent.config.settings import load_settings
+    from gmx_agent.core.logging_setup import configure_logging
     from gmx_agent.mcp.server import run_stdio
 
+    settings = load_settings()
+    configure_logging(settings)
     run_stdio()
 
 

@@ -65,7 +65,7 @@ Each skill also ships **`SKILL.md`** with YAML frontmatter (`name`, `requires`, 
 CLI resolves Params
   → build_execution_plan() expands requires
   → orchestrator assigns layer + optional ProcessPool worker
-  → worker: set_trace_id, rebuild SkillContext + ArtifactStore (+ upstream artifacts)
+  → worker: set_trace_id, configure_logging, rebuild SkillContext + ArtifactStore (+ upstream artifacts)
   → describe_inputs() → step fingerprint (cache / --resume)
   → pbc_check_inputs() → orchestrator calls Backend.check_pbc() once per unique (topology, trajectory, selection)
   → skill.run(ctx, params) → SkillResult
@@ -99,7 +99,7 @@ A manifest-only skill would still need an execution entry point somewhere, doubl
 3. Assigns **parallel layers** by longest-path depth: steps in the same layer have no dependency edge between them and may run concurrently.
 4. Marks steps not in the original target list as `auto_added=True` (e.g. `pca` when user asks only for `fel`).
 
-`core/orchestrator.py` executes layer-by-layer with one `ProcessPoolExecutor` created lazily on the first pooled layer and closed when the plan finishes — so `set_forkserver_preload` actually pays off instead of being undone by a new pool (and a cold template) per layer. Each worker receives serialized params, settings, the parent-computed step fingerprint/input files, optional precomputed PBC warnings (computed after blocked/cache-hit skips; a `check_pbc` exception fails that step only), upstream artifacts/fingerprints, and re-establishes `trace_id` via `set_trace_id()` (contextvars do not cross processes). `--step-timeout` is POSIX-oriented: the worker arms `signal.setitimer`/`SIGALRM` and raises `StepTimeoutError`; the parent does not SIGTERM the pool, so in-flight siblings can finish. CI is Linux.
+`core/orchestrator.py` executes layer-by-layer with one `ProcessPoolExecutor` created lazily on the first pooled layer and closed when the plan finishes — so `set_forkserver_preload` actually pays off instead of being undone by a new pool (and a cold template) per layer. Each worker receives serialized params, settings, the parent-computed step fingerprint/input files, optional precomputed PBC warnings (computed after blocked/cache-hit skips; a `check_pbc` exception fails that step only), upstream artifacts/fingerprints, and re-establishes `trace_id` via `set_trace_id()` (contextvars do not cross processes). Workers also call `configure_logging(settings)` after rebuilding Settings so forkserver/spawn processes (which do not inherit parent handlers) write JSON lines. `gmxa-mcp` loads settings and configures logging the same way before `run_stdio()`. `--step-timeout` is POSIX-oriented: the worker arms `signal.setitimer`/`SIGALRM` and raises `StepTimeoutError`; the parent does not SIGTERM the pool, so in-flight siblings can finish. CI is Linux.
 
 `plan.json` records `{trace_id, targets, layers, steps:[{skill, requires, auto_added, layer}]}`.
 
