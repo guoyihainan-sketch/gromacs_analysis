@@ -30,7 +30,7 @@ from gmx_agent.backends.base import Backend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.capability import Capability
-from gmx_agent.core.errors import InternalError
+from gmx_agent.core.errors import InternalError, UserInputError
 
 
 class _SupportsFrameParallelUndeclared:
@@ -88,8 +88,22 @@ class Metric:
         return f"{float(self.value):.6f} {self.unit}"
 
 
-def summary_metrics(prefix: str, values: Sequence[float], *, unit: str) -> dict[str, Metric]:
+def summary_metrics(
+    prefix: str,
+    values: Sequence[float],
+    *,
+    unit: str,
+    what: str | None = None,
+) -> dict[str, Metric]:
     n = len(values)
+    if n == 0:
+        if what == "selection":
+            raise UserInputError(f"empty selection: no {prefix} values to summarize")
+        if what == "trajectory":
+            raise UserInputError(f"empty trajectory: no {prefix} values to summarize")
+        raise UserInputError(
+            f"empty {prefix} series: no values to summarize (empty trajectory or empty selection)"
+        )
     return {
         f"{prefix}_mean": Metric(statistics.fmean(values), unit=unit),
         f"{prefix}_max": Metric(max(values), unit=unit),

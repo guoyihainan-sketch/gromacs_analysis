@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from gmx_agent.backends.base import RmsdBackendResult
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
@@ -166,3 +167,16 @@ def test_single_frame_trajectory_does_not_claim_rmsd_convergence(
         and "convergence was not assessed" in warning
         for warning in result.warnings
     )
+
+
+def test_empty_rmsd_series_from_backend_is_user_input_error(
+    ctx: SkillContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        ctx.backend,
+        "compute_rmsd",
+        lambda *_args, **_kwargs: RmsdBackendResult(rmsd_nm=[]),
+    )
+
+    with pytest.raises(UserInputError, match="empty"):
+        RmsdSkill().run(ctx, RmsdParams(demo=True))
