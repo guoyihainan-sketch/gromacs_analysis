@@ -13,10 +13,19 @@ from pathlib import Path
 from typing import Any
 
 from gmx_agent.config.settings import TOOL_RESULT_MAX_BYTES_DEFAULT
-from gmx_agent.core.errors import RetryPolicy
+from gmx_agent.core.errors import (
+    BackendError,
+    GmxAgentError,
+    InternalError,
+    LLMError,
+    RetryPolicy,
+    UserInputError,
+)
 from gmx_agent.core.orchestrator import StepExecution
-from gmx_agent.core.run_serialization import metrics_to_json, serialized_backend
-from gmx_agent.core.skill import SkillStatus
+from gmx_agent.core.run_directory import read_trace
+from gmx_agent.core.run_serialization import metrics_from_json, metrics_to_json, serialized_backend
+from gmx_agent.core.skill import SkillResult, SkillStatus
+from gmx_agent.core.trace_schema import TraceStep
 
 
 def _target_execution(executions: Sequence[StepExecution], target: str) -> StepExecution | None:
@@ -145,4 +154,57 @@ def project_tool_result(
     return _clip_to_max_bytes(envelope, max_bytes=limit, run_dir=run_dir)
 
 
-__all__ = ["project_tool_result"]
+_ERROR_BY_NAME: dict[str, type[GmxAgentError]] = {
+    "UserInputError": UserInputError,
+    "BackendError": BackendError,
+    "LLMError": LLMError,
+    "InternalError": InternalError,
+}
+
+
+def _execution_from_trace_step(step: TraceStep) -> StepExecution:
+    error: GmxAgentError | None = None
+    result: SkillResult | None = None
+    if step.error is not None:
+        error_cls = _ERROR_BY_NAME.get(str(step.error.get("type") or ""), InternalError)
+        error = error_cls(str(step.error.get("message") or ""))
+    else:
+        result = SkillResult(
+            skill=step.skill,
+            status=SkillStatus(step.status),
+            metrics=metrics_from_json(step.metrics or {}),
+            warnings=list(step.warnings),
+            duration_s=step.duration_s,
+            backend_used=step.backend or "",
+            cache_hit=step.cache_hit,
+            artifacts=list(step.artifacts),
+        )
+    return StepExecution(
+        skill=step.skill,
+        result=result,
+        error=error,
+        duration_s=step.duration_s,
+        fingerprint=step.fingerprint,
+        input_files=(),
+        blocked=step.status == SkillStatus.BLOCKED.value,
+        worker_pid=step.worker_pid,
+    )
+
+
+def project_tool_result_from_run_dir(
+    run_dir: Path,
+    *,
+    target: str,
+    max_bytes: int | None = None,
+) -> dict[str, Any]:
+    record = read_trace(run_dir)
+    return project_tool_result(
+        target=target,
+        executions=[_execution_from_trace_step(step) for step in record.steps],
+        trace_id=record.trace_id,
+        run_dir=run_dir,
+        max_bytes=max_bytes,
+    )
+
+
+__all__ = ["project_tool_result", "project_tool_result_from_run_dir"]

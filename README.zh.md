@@ -36,9 +36,15 @@ run directory: runs/20260903T062435Z-0ebe7e6d
 
 ```bash
 uv run gmxa run rmsd --demo --output json
+uv run gmxa skills list --output json
+uv run gmxa skills show rmsd --output json
 ```
 
-标准输出是一份与 `trace.json` 对齐的单个 JSON 对象（`trace_id`、`run_dir`、`status`、`steps`）。Rich 进度条和警告走 stderr。
+`gmxa run --output json` 是一份与 `trace.json` 对齐的单个 JSON 对象（`trace_id`、`run_dir`、`status`、`steps`）。Rich 进度条和警告走 stderr。
+
+`gmxa skills … --output json` 是**工具 schema**：`name`、`description`、来自 `Params.model_json_schema()` 的 `parameters`，以及 `requires`、`produces`、`required_capabilities`、`supports_frame_parallel`、`calls_backend` 和 SKILL.md 的 `validation`。可选 MCP 服务器广告的就是同一份 schema。
+
+同一批技能也是 MCP 工具（`uv sync --extra mcp`，然后 `gmxa-mcp` 或 `python -m gmx_agent.mcp`）。工具调用走 `execute_plan`，返回一份**结果信封**（`status`、`retriable`、`error_type`、metrics、产物路径引用、`run_dir` ……）。CLI 与 MCP 共用这份 schema 和信封；`tests/contract/` 把二者锁在一起（排除 `trace_id`、时间戳和 duration）。
 
 ### 退出码
 
@@ -53,8 +59,16 @@ uv run gmxa run rmsd --demo --output json
 ```bash
 uv run gmxa skills list          # 所有已注册技能及其验证状态
 uv run gmxa skills show fel      # 单个技能的 SKILL.md 与参数表
+uv run gmxa skills show fel --output json  # 单个技能的工具 schema
 uv run gmxa run fel --demo       # 自动先跑 pca，再跑 fel（见下方「架构」）
 uv run gmxa config show          # 生效配置，及每项值来自哪一层
+```
+
+可选的 MCP extra 把同一批技能暴露成工具（上面这些命令不需要它）：
+
+```bash
+uv sync --extra mcp
+uv run gmxa-mcp                 # 或者：uv run python -m gmx_agent.mcp
 ```
 
 可选的本地 LLM（Ollama）会解锁 `gmxa chat` 与自然语言形式的
@@ -79,6 +93,7 @@ bash scripts/setup_ollama.sh   # 可选，绝不会被自动执行
 ```mermaid
 graph TD
     CLI["CLI (Typer)<br/>gmxa run / plan / chat / skills / benchmark / config"]
+    MCP["MCP（可选 extra）<br/>gmxa-mcp / python -m gmx_agent.mcp"]
     DAG["DAG 编排<br/>core/dag.py, core/orchestrator.py<br/>拓扑排序 · 依赖自动补全 · 进程池并行"]
     Skill["Skill<br/>skills/{rmsd,rmsf,hbond,gyrate,pca,fel,end2end}/skill.py<br/>声明 requires / produces / Params"]
     Backend["Backend<br/>backends/base.py · mdanalysis_backend.py · gmx_backend.py<br/>PBC 检查 · 单位换算 · 帧级并行"]
@@ -86,6 +101,7 @@ graph TD
     LLM["llm/（可选）<br/>probe · client · prompting · interpretation"]
 
     CLI --> DAG
+    MCP --> DAG
     DAG --> Skill
     Skill --> Backend
     Skill --> Artifact
@@ -93,13 +109,14 @@ graph TD
     LLM -. 可选：仅用于报告解读文字 .-> Artifact
 ```
 
-- **CLI**：解析参数（自动从每个技能的 `Params` 模型映射而来，从不手写重复定义）并派发给编排器。默认完全确定性；LLM 只在 `gmxa chat` 与自然语言 `gmxa plan` 中被咨询，且永远不参与数值本身的计算。
+- **CLI**：解析参数（自动从每个技能的 `Params` 模型映射而来，从不手写重复定义）并派发给编排器。默认完全确定性；LLM 只在 `gmxa chat` 与自然语言 `gmxa plan` 中被咨询，且永远不参与数值本身的计算。`gmxa skills --output json` 与 MCP extra 广告的是同一份工具 schema。
+- **MCP**（可选 extra）：每个已注册 Skill 都是一个工具。输入 schema 是 `Params.model_json_schema()`；返回值是结果信封。执行走 `core/run_lifecycle.execute_plan`，不是第四套手写循环。默认 `uv sync`（不带 extras）不会安装 MCP SDK，且仍能跑 `gmxa run rmsd --demo`。
 - **DAG 编排**：把请求的技能集合展开成依赖已解析的执行图（`fel` 声明 `requires=("pca",)` 会自动补上一个 `pca` 步骤），把互不依赖的技能分派到进程池并行执行，并在 `--resume` 时跳过指纹未变化的步骤。
 - **Skill**：每个分析能力一个目录（`skill.py` + `SKILL.md`）；新增一个技能不需要改动任何既有框架文件。
 - **Backend**：技能调用的计算层。仓库里交付了两个后端：`MDAnalysisBackend`（默认，无需外部二进制）和 `GmxBackend`（`--backend gmx`）。PBC 检查、单位换算（Å → nm）、帧级并行（`analysis.run(backend="multiprocessing")`）在 MDAnalysis 路径上。gmx 后端是真实的子进程代码，但**尚未**获得 `verified-against-gmx`。
 - **Artifact / Report**：每个技能把数据、图表、元数据写进一个带时间戳的 run 目录；`report.md` 把这些聚合成一页，评审者不用碰 CLI 就能看完。
 
-上面提到的目录名是 `src/gmx_agent/` 下真实存在的名字（`core/`、`cli/`、`backends/`、`skills/`、`llm/`）——不是早期设计草稿里出现过、但从未真正以那些名字落地的 `orchestration/`/`artifacts/`。
+上面提到的目录名是 `src/gmx_agent/` 下真实存在的名字（`core/`、`cli/`、`backends/`、`skills/`、`llm/`、`mcp/`）——不是早期设计草稿里出现过、但从未真正以那些名字落地的 `orchestration/`/`artifacts/`。
 
 ### 执行图预演（`plan --dry-run`）
 

@@ -42,9 +42,15 @@ Machine-readable output for scripting:
 
 ```bash
 uv run gmxa run rmsd --demo --output json
+uv run gmxa skills list --output json
+uv run gmxa skills show rmsd --output json
 ```
 
-Stdout is a single JSON object aligned with `trace.json` (`trace_id`, `run_dir`, `status`, `steps`). Rich progress and warnings go to stderr.
+`gmxa run --output json` is a single JSON object aligned with `trace.json` (`trace_id`, `run_dir`, `status`, `steps`). Rich progress and warnings go to stderr.
+
+`gmxa skills … --output json` is the **tool schema**: `name`, `description`, `parameters` from `Params.model_json_schema()`, plus `requires`, `produces`, `required_capabilities`, `supports_frame_parallel`, `calls_backend`, and SKILL.md `validation`. The same schema is what the optional MCP server advertises.
+
+The same skills are also MCP tools (`uv sync --extra mcp`, then `gmxa-mcp` or `python -m gmx_agent.mcp`). Tool calls run through `execute_plan` and return a **result envelope** (`status`, `retriable`, `error_type`, metrics, artifact path refs, `run_dir`, …). CLI and MCP share that schema and envelope; `tests/contract/` locks them together (excluding `trace_id`, timestamps, and duration).
 
 ### Exit codes
 
@@ -59,8 +65,16 @@ Explore from there:
 ```bash
 uv run gmxa skills list          # every registered skill + verification status
 uv run gmxa skills show fel      # one skill's SKILL.md and parameters
+uv run gmxa skills show fel --output json  # tool schema for one skill
 uv run gmxa run fel --demo       # auto-runs pca first, then fel (see Architecture)
 uv run gmxa config show          # effective config + which layer each value came from
+```
+
+An optional MCP extra exposes the same skills as tools (not required for the commands above):
+
+```bash
+uv sync --extra mcp
+uv run gmxa-mcp                 # or: uv run python -m gmx_agent.mcp
 ```
 
 An optional local LLM (Ollama) unlocks `gmxa chat` and natural-language
@@ -88,6 +102,7 @@ Default `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.ru
 ```mermaid
 graph TD
     CLI["CLI (Typer)<br/>gmxa run / plan / chat / skills / benchmark / config"]
+    MCP["MCP (optional extra)<br/>gmxa-mcp / python -m gmx_agent.mcp"]
     DAG["DAG orchestration<br/>core/dag.py, core/orchestrator.py<br/>topological sort · auto-dependency completion · process-pool parallelism"]
     Skill["Skill<br/>skills/{rmsd,rmsf,hbond,gyrate,pca,fel,end2end}/skill.py<br/>declares requires / produces / Params"]
     Backend["Backend<br/>backends/base.py · mdanalysis_backend.py · gmx_backend.py<br/>PBC check · unit conversion · frame-level parallelism"]
@@ -95,6 +110,7 @@ graph TD
     LLM["llm/ (optional)<br/>probe · client · prompting · interpretation"]
 
     CLI --> DAG
+    MCP --> DAG
     DAG --> Skill
     Skill --> Backend
     Skill --> Artifact
@@ -105,7 +121,12 @@ graph TD
 - **CLI**: parses arguments (auto-mapped from each skill's `Params` model, never
   hand-duplicated) and dispatches to the orchestrator. Deterministic by default; the
   LLM is only consulted for `gmxa chat` and natural-language `gmxa plan`, and never
-  for the numbers themselves.
+  for the numbers themselves. `gmxa skills --output json` is the same tool schema the
+  MCP extra advertises.
+- **MCP** (optional extra): each registered Skill is a tool. Input schema is
+  `Params.model_json_schema()`; the return value is the result envelope. Execution uses
+  `core/run_lifecycle.execute_plan` — not a fourth handwritten loop. Default
+  `uv sync` (no extras) does not install the MCP SDK and still runs `gmxa run rmsd --demo`.
 - **DAG orchestration**: expands the requested skill set into a dependency-resolved
   execution graph (`requires=("pca",)` on `fel` auto-adds a `pca` step), runs
   independent skills across one process pool (created once per plan so
@@ -125,7 +146,7 @@ graph TD
   reviewer can open without touching the CLI.
 
 Directory names above are the real ones under `src/gmx_agent/` (`core/`, `cli/`,
-`backends/`, `skills/`, `llm/`) — not the `orchestration/`/`artifacts/` names from an
+`backends/`, `skills/`, `llm/`, `mcp/`) — not the `orchestration/`/`artifacts/` names from an
 earlier design draft, which never shipped under those names.
 
 ### Execution plan preview (`plan --dry-run`)
