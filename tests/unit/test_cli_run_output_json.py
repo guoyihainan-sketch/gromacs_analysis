@@ -12,7 +12,7 @@ import typer
 from typer.testing import CliRunner
 
 from gmx_agent.cli.main import app
-from gmx_agent.cli.run import run_from_targets
+from gmx_agent.cli.run_execute import run_from_targets
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 

@@ -265,7 +265,7 @@ def test_resume_after_partial_failure_reruns_failed_step_and_replaces_trace(
 
     import typer
 
-    from gmx_agent.cli.run import run_from_targets
+    from gmx_agent.cli.run_execute import run_from_targets
     from gmx_agent.cli.state import AppState
     from gmx_agent.config.settings import Settings
     from gmx_agent.core.errors import BackendError

@@ -14,7 +14,7 @@ from gmx_agent.cli.chat import chat_command
 from gmx_agent.cli.config import config_app, parse_set_options
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.plan import plan_command
-from gmx_agent.cli.run import register_skill_commands, run_app
+from gmx_agent.cli.run_commands import register_skill_commands, run_app
 from gmx_agent.cli.skills import skills_app
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import load_settings

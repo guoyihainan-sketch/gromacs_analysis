@@ -120,32 +120,23 @@ def test_multi_stub_partial_failure_continues(
 def test_single_stub_main_auto_completes_dependency_in_plan(
     stub_registry: dict[str, type[Skill[Any]]],
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from gmx_agent.cli import run as run_module
+    from types import SimpleNamespace
 
-    def _get_skill(name: str) -> type[Skill[Any]]:
-        if name in stub_registry:
-            return stub_registry[name]
-        from gmx_agent.skills.registry import get_skill as real_get_skill
+    from gmx_agent.cli.run_execute import run_from_targets
+    from gmx_agent.cli.state import AppState
+    from gmx_agent.config.settings import Settings
 
-        return real_get_skill(name)
-
-    monkeypatch.setattr(run_module, "get_skill", _get_skill)
-    monkeypatch.setattr(
-        __import__("gmx_agent.cli.run_group", fromlist=["RunSkillGroup"]),
-        "all_skills",
-        lambda: {
-            **__import__("gmx_agent.skills.registry", fromlist=["all_skills"]).all_skills(),
-            **stub_registry,
-        },
-        raising=False,
+    ctx = SimpleNamespace(
+        obj=AppState(
+            settings=Settings(run_root=tmp_path / "runs"),
+            trace_id="dag-stub",
+            verbose=False,
+        )
     )
+    run_from_targets(ctx, ["stub_main"], use_process_pool=False)
 
-    # Single-skill path for an unregistered stub: invoke _run_targets via a
-    # one-off Typer command is heavy; assert the planner directly instead.
-    from gmx_agent.core.dag import build_execution_plan
-
-    plan = build_execution_plan(["stub_main"], get_skill=_get_skill)
-    assert [step.skill for step in plan.steps] == ["stub_dep", "stub_main"]
-    assert plan.layers == (("stub_dep",), ("stub_main",))
+    run_dir = _single_run_directory(tmp_path / "runs")
+    plan = json.loads((run_dir / "plan.json").read_text())
+    assert [step["skill"] for step in plan["steps"]] == ["stub_dep", "stub_main"]
+    assert plan["layers"] == [["stub_dep"], ["stub_main"]]

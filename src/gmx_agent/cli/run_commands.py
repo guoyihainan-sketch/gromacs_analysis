@@ -8,12 +8,44 @@ from pathlib import Path
 from typing import Any
 
 import typer
+from typer.core import TyperGroup
 
 from gmx_agent.cli.params import build_params_option, build_params_signature
 from gmx_agent.cli.run_execute import run_from_targets
 from gmx_agent.cli.run_output import RunOutputFormat
 from gmx_agent.core.skill import Skill
 from gmx_agent.skills.registry import all_skills
+
+
+class RunSkillGroup(TyperGroup):
+    """Dispatch two or more consecutive skill names to ``_multi``."""
+
+    def resolve_command(self, ctx: Any, args: list[str]) -> tuple[str | None, Any, list[str]]:
+        if not args:
+            return super().resolve_command(ctx, args)
+
+        known = set(all_skills())
+        skill_count = 0
+        for arg in args:
+            if arg.startswith("-"):
+                break
+            if arg not in known:
+                break
+            skill_count += 1
+
+        if skill_count >= 2:
+            cmd = self.get_command(ctx, "_multi")
+            if cmd is not None:
+                return "_multi", cmd, args
+
+        return super().resolve_command(ctx, args)
+
+
+run_app = typer.Typer(
+    cls=RunSkillGroup,
+    no_args_is_help=True,
+    help="Run one or more analysis skills against a trajectory, or --demo for a built-in sample.",
+)
 
 
 def _common_run_parameters() -> list[inspect.Parameter]:
@@ -239,8 +271,6 @@ def _build_multi_run_command() -> Any:
 
 def register_skill_commands() -> None:
     """Wire every registered skill up as a `run_app` subcommand. Call once at CLI startup."""
-    from gmx_agent.cli.run import run_app
-
     for skill_name, skill_cls in all_skills().items():
         run_app.command(name=skill_name)(_build_run_command(skill_cls))
     run_app.command(name="_multi", hidden=True)(_build_multi_run_command())
