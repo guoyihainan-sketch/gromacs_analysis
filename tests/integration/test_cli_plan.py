@@ -423,3 +423,11 @@ def test_plan_fel_expands_pca_and_executes(tmp_path: Path) -> None:
     assert plan_json["steps"][0]["auto_added"] is True
     fel_step = next(s for s in plan_json["steps"] if s["skill"] == "fel")
     assert fel_step["rationale"] == "Landscape from PC projection."
+
+
+def test_plan_max_steps_without_react_is_rejected() -> None:
+    result = runner.invoke(app, ["plan", "analyze rmsd", "--max-steps", "3"])
+
+    assert result.exit_code != 0, result.output
+    assert "--max-steps" in result.output
+    assert "--react" in result.output

@@ -11,6 +11,7 @@ import typer
 
 from gmx_agent.cli.params import build_params_option, build_params_signature
 from gmx_agent.cli.run_execute import run_from_targets
+from gmx_agent.cli.run_output import RunOutputFormat
 from gmx_agent.core.skill import Skill
 from gmx_agent.skills.registry import all_skills
 
@@ -115,11 +116,11 @@ def _common_run_parameters() -> list[inspect.Parameter]:
             "output",
             inspect.Parameter.KEYWORD_ONLY,
             default=typer.Option(
-                "text",
+                RunOutputFormat.text,
                 "--output",
                 help="Output format: text (default, human-readable) or json (machine-readable).",
             ),
-            annotation=str,
+            annotation=RunOutputFormat,
         ),
     ]
 
@@ -137,7 +138,7 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         step_timeout: float | None = None,
         frame_parallel: bool = False,
         backend: str | None = None,
-        output: str = "text",
+        output: RunOutputFormat = RunOutputFormat.text,
         **kwargs: Any,
     ) -> None:
         run_from_targets(
@@ -151,7 +152,7 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
             frame_parallel=frame_parallel,
             backend_choice=backend,
             use_process_pool=False,
-            output_format=output,
+            output_format=output.value,
             **kwargs,
         )
 
@@ -188,7 +189,7 @@ def _build_multi_run_command() -> Any:
         step_timeout: float | None = None,
         frame_parallel: bool = False,
         backend: str | None = None,
-        output: str = "text",
+        output: RunOutputFormat = RunOutputFormat.text,
         **kwargs: Any,
     ) -> None:
         run_from_targets(
@@ -202,7 +203,7 @@ def _build_multi_run_command() -> Any:
             frame_parallel=frame_parallel,
             backend_choice=backend,
             use_process_pool=True,
-            output_format=output,
+            output_format=output.value,
             **kwargs,
         )
 

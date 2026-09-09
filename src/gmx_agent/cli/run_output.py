@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+from enum import StrEnum
 from pathlib import Path
 
 import typer
@@ -17,6 +18,11 @@ from gmx_agent.core.report import IN_SKILL_BACKEND_LABEL
 from gmx_agent.core.run_directory import TraceStep
 from gmx_agent.core.run_serialization import serialized_backend
 from gmx_agent.core.skill import SkillResult, SkillStatus
+
+
+class RunOutputFormat(StrEnum):
+    text = "text"
+    json = "json"
 
 
 def _console() -> Console:

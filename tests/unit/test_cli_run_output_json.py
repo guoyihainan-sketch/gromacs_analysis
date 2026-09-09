@@ -102,3 +102,13 @@ def test_run_text_output_unchanged_without_output_flag() -> None:
     assert "rmsd_mean" in result.stdout
     with pytest.raises(json.JSONDecodeError):
         json.loads(result.stdout)
+
+
+def test_run_output_jsonl_is_rejected() -> None:
+    result = runner.invoke(app, ["run", "rmsd", "--demo", "--output", "jsonl"])
+
+    assert result.exit_code != 0, result.output
+    combined = (result.stdout + result.stderr).lower()
+    assert "jsonl" in combined
+    assert "text" in combined
+    assert "json" in combined

@@ -268,16 +268,16 @@ def plan_command(
         ),
     ] = False,
     max_steps: Annotated[
-        int,
+        int | None,
         typer.Option(
             "--max-steps",
             min=1,
             help=(
-                "Only meaningful with --react: hard cap on autonomous steps before "
-                f"the loop is forcibly stopped. Default: {DEFAULT_MAX_STEPS}."
+                "Requires --react: hard cap on autonomous steps before the loop is "
+                f"forcibly stopped. Default with --react: {DEFAULT_MAX_STEPS}."
             ),
         ),
-    ] = DEFAULT_MAX_STEPS,
+    ] = None,
     backend: Annotated[
         str | None,
         typer.Option(
@@ -298,13 +298,20 @@ def plan_command(
             )
         if from_file is None and request is None:
             raise UserInputError("provide --from-file or a natural language request")
+        if max_steps is not None and not react:
+            raise UserInputError("--max-steps requires --react")
 
         if react:
             if from_file is not None:
                 raise UserInputError("--react is not compatible with --from-file")
             if dry_run:
                 raise UserInputError("--react is not compatible with --dry-run")
-            _run_react_mode(ctx, request or "", max_steps=max_steps, backend_choice=backend)
+            _run_react_mode(
+                ctx,
+                request or "",
+                max_steps=max_steps if max_steps is not None else DEFAULT_MAX_STEPS,
+                backend_choice=backend,
+            )
             return
 
         generation: PlanGenerationResult | None = None
