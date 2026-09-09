@@ -358,7 +358,7 @@ def execute_plan_layer(
         # already-completed sibling results in this layer are lost.
         outcomes: list[StepExecution] = []
         try:
-            for name, future in zip(layer, futures, strict=True):
+            for name, future, payload in zip(layer, futures, payloads, strict=True):
                 try:
                     if step_timeout_s is not None:
                         outcomes.append(future.result(timeout=step_timeout_s))
@@ -377,8 +377,8 @@ def execute_plan_layer(
                                 cause=exc,
                             ),
                             duration_s=time.monotonic() - layer_start,
-                            fingerprint="",
-                            input_files=(),
+                            fingerprint=payload.fingerprint,
+                            input_files=payload.input_files,
                         )
                     )
                 except Exception as exc:
@@ -388,8 +388,8 @@ def execute_plan_layer(
                             result=None,
                             error=classify(exc),
                             duration_s=time.monotonic() - layer_start,
-                            fingerprint="",
-                            input_files=(),
+                            fingerprint=payload.fingerprint,
+                            input_files=payload.input_files,
                         )
                     )
         except KeyboardInterrupt as exc:

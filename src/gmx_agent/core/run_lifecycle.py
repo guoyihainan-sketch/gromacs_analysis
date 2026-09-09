@@ -222,6 +222,7 @@ def persist_exception_failure(
     skill_name: str,
     duration_s: float,
     error: GmxAgentError,
+    input_files: list[InputFile] | None = None,
 ) -> list[TraceStep]:
     failed_trace_steps = [
         failed_trace_step(
@@ -236,7 +237,7 @@ def persist_exception_failure(
         trace_id=trace_id,
         tool_version=tool_version(),
         settings=settings,
-        input_files=[],
+        input_files=input_files or [],
         created_at=started.created_at,
     )
     write_trace(

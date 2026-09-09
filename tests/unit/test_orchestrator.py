@@ -512,6 +512,43 @@ def test_execute_plan_layer_times_out_slow_step_and_preserves_fast_sibling(
     assert "--step-timeout" in str(slow_outcome.error)
 
 
+def test_timed_out_step_records_the_computed_fingerprint(
+    tmp_path: Path, slow_and_fast_stubs: tuple[str, str]
+) -> None:
+    """A timeout must still leave the precomputed step fingerprint on the outcome."""
+    from gmx_agent.core.fingerprint import fingerprint_for_skill_step
+    from gmx_agent.skills.registry import get_skill
+
+    slow_name, fast_name = slow_and_fast_stubs
+    params = {
+        slow_name: _SleepParams(seconds=0.2),
+        fast_name: _SleepParams(seconds=0.0),
+    }
+    expected, _ = fingerprint_for_skill_step(
+        get_skill(slow_name),
+        params[slow_name],
+        backend_name="mdanalysis",
+    )
+    outcomes = execute_plan_layer(
+        [slow_name, fast_name],
+        params_by_skill=params,
+        trace_id="timeout-fp-trace",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=2,
+        step_timeout_s=0.05,
+        executor_factory=lambda workers: ProcessPoolExecutor(max_workers=workers),
+    )
+    by_skill = {outcome.skill: outcome for outcome in outcomes}
+    timed_out = by_skill[slow_name]
+    assert timed_out.result is None
+    assert isinstance(timed_out.error, BackendError)
+    assert timed_out.fingerprint == expected
+    assert len(expected) == 64
+
+
 @pytest.fixture
 def slow_producer_and_consumer_stubs(
     monkeypatch: pytest.MonkeyPatch,
