@@ -6,17 +6,20 @@ import json
 from pathlib import Path
 from typing import Any
 
+import gmx_agent.skills  # noqa: F401 -- register built-in skills
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.react import (
     DEFAULT_MAX_STEPS,
     ReactResult,
+    ReactStepRecord,
     run_react_loop,
     write_react_trace,
 )
 from gmx_agent.core.skill import SkillContext
 from gmx_agent.llm.prompting import build_react_prompt, build_skill_catalog_text
+from gmx_agent.skills.registry import all_skills
 
 
 def _skill_ctx(tmp_path: Path) -> SkillContext:
@@ -210,17 +213,53 @@ def test_react_loop_feeds_history_into_next_prompt(tmp_path: Path) -> None:
 
 
 def test_build_react_prompt_mentions_step_budget() -> None:
+    catalog = build_skill_catalog_text()
     prompt = build_react_prompt(
         "analyze",
-        skill_catalog="- rmsd: ...",
+        skill_catalog=catalog,
         history=[],
         step_number=1,
         max_steps=15,
     )
 
-    assert "1" in prompt
-    assert "15" in prompt
-    assert "analyze" in prompt
+    assert "This is step 1 of at most 15" in prompt
+    assert "User request: analyze" in prompt
+    assert "Registered skills and their parameters:" in prompt
+    names = list(all_skills())
+    assert names
+    for name in names:
+        assert name in prompt
+
+
+def test_build_react_prompt_keeps_catalog_at_step_limit_with_full_history() -> None:
+    catalog = build_skill_catalog_text()
+    history = [
+        ReactStepRecord(
+            step=index,
+            raw_output="",
+            action="parse_error",
+            skill=None,
+            params=None,
+            rationale=None,
+            status="rejected",
+            error="not json",
+        )
+        for index in range(1, 15)
+    ]
+    prompt = build_react_prompt(
+        "analyze",
+        skill_catalog=catalog,
+        history=history,
+        step_number=15,
+        max_steps=15,
+    )
+
+    assert "This is step 15 of at most 15" in prompt
+    assert "Registered skills and their parameters:" in prompt
+    names = list(all_skills())
+    assert names
+    for name in names:
+        assert name in prompt
 
 
 def test_react_result_to_json_round_trips_shape() -> None:

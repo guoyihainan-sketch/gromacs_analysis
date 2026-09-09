@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gmx_agent.skills  # noqa: F401 -- register built-in skills
 from gmx_agent.core.react import ReactStepRecord
 from gmx_agent.llm.prompting import (
     REACT_JSON_BOOLEAN_HINT,
@@ -105,7 +106,8 @@ def test_build_react_prompt_drops_oversized_catalog() -> None:
         max_steps=15,
     )
 
-    assert huge not in prompt
+    assert huge in prompt
+    assert "Registered skills and their parameters:" in prompt
     assert "analyze" in prompt
 
 

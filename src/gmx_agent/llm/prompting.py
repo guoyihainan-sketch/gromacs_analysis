@@ -240,10 +240,11 @@ def build_react_prompt(
         'declare "done": true.',
         "",
         f"User request: {request}",
+        "",
+        "Registered skills and their parameters:",
+        skill_catalog,
     ]
     optional: list[list[str]] = []
-    if skill_catalog:
-        optional.append(["", "Registered skills and their parameters:", skill_catalog])
     if history:
         optional.append(
             [
