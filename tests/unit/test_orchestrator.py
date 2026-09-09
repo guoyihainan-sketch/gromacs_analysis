@@ -1313,6 +1313,33 @@ def three_level_fail_chain_skills(monkeypatch: pytest.MonkeyPatch) -> tuple[str,
     registry._REGISTRY.update(original)
 
 
+def test_partition_layer_blocks_grandchild_when_mid_already_failed(tmp_path: Path) -> None:
+    """C1 at the partition seam: a failed mid must block the grandchild
+    without fingerprinting or running it.
+    """
+    from gmx_agent.core.orchestrator import PlanRunState, _partition_layer
+
+    ran_flag = tmp_path / "grandchild-ran"
+    state = PlanRunState()
+    state.failed.add("mid_stub")
+    to_run, resolved = _partition_layer(
+        ("grandchild_stub",),
+        state,
+        requires_by_skill={"grandchild_stub": {"mid_stub"}},
+        params_by_skill={"grandchild_stub": _RanFlagParams(ran_flag=ran_flag)},
+        backend_name="mdanalysis",
+        strict_hash=False,
+        step_cache_policy=None,
+    )
+
+    assert to_run == []
+    assert [outcome.skill for outcome in resolved] == ["grandchild_stub"]
+    assert resolved[0].blocked is True
+    assert resolved[0].fingerprint == ""
+    assert "grandchild_stub" in state.failed
+    assert not ran_flag.is_file()
+
+
 def test_execute_execution_plan_blocks_grandchild_when_ancestor_fails(
     tmp_path: Path,
     three_level_fail_chain_skills: tuple[str, str, str],
