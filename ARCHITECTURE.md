@@ -176,7 +176,7 @@ Disk paths keep runs **diffable**, **resumable**, and inspectable without a long
 
 `Backend.check_pbc()` returns heuristic warnings (empty default on ABC); MDAnalysis backend implements trajectory box checks. GROMACS backend must override this — a no-op there would **silently** skip warnings.
 
-Two heuristics, both O(N) per frame: adjacent-frame centre-of-mass displacement over half the shortest box edge, and a maximum span over `MOLECULE_SPAN_THRESHOLD_FRACTION` of it.
+Two heuristics, both O(N) per frame: adjacent-frame centre-of-mass displacement over half the shortest box edge, and a maximum span over `MOLECULE_SPAN_THRESHOLD_FRACTION` of it. The MDAnalysis path takes that centre from `AtomGroup.center_of_mass()` (mass-weighted, still in Å before the existing `/ ANGSTROM_PER_NM` conversion), not the geometric mean of coordinates.
 
 The span is the widest bounding-box diagonal over three groupings, resolved once per trajectory into `reduceat` plans rather than re-derived per frame. All three are upper bounds on the true maximum atom-atom distance, which would need an N x N matrix per frame:
 

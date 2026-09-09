@@ -126,6 +126,59 @@ def test_mdanalysis_backend_check_pbc_on_synthetic_jump(tmp_path: Path) -> None:
     assert any("gmx trjconv" in warning for warning in warnings)
 
 
+def test_check_pbc_jump_uses_mass_weighted_com_not_geometric_centre(tmp_path: Path) -> None:
+    """Unequal masses: geometric-centre jump stays under the half-box
+    threshold, mass-weighted COM does not.
+
+    Box edge 10 Å (1 nm) → jump threshold 5 Å. Light atom stays at the
+    origin; heavy atom moves 8 Å. Geometric centre moves 4 Å (silent);
+    COM moves 6 Å with masses 1 and 3 (warns).
+    """
+    import MDAnalysis as mda  # noqa: N813
+    from MDAnalysis.coordinates.DCD import DCDWriter
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+
+    n_atoms = 2
+    topology = tmp_path / "uneven_mass.pdb"
+    trajectory = tmp_path / "uneven_mass.dcd"
+    frame_zero = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]], dtype=np.float32)
+    frame_one = np.array([[0.0, 0.0, 0.0], [8.0, 0.0, 0.0]], dtype=np.float32)
+    box = [10.0, 10.0, 10.0, 90.0, 90.0, 90.0]
+
+    universe = mda.Universe.empty(n_atoms=n_atoms, n_residues=1, atom_resindex=[0] * n_atoms)
+    universe.add_TopologyAttr("name", ["H", "C"])
+    universe.add_TopologyAttr("masses", [1.0, 3.0])
+    universe.load_new(np.stack([frame_zero, frame_one]), format=MemoryReader)
+    universe.trajectory.ts.dimensions = box
+    universe.atoms.write(topology)
+
+    with DCDWriter(str(trajectory), n_atoms) as writer:
+        for _ts in universe.trajectory:
+            universe.trajectory.ts.dimensions = box
+            writer.write(universe)
+
+    warnings = MDAnalysisBackend().check_pbc(topology=topology, trajectory=trajectory)
+
+    assert any("centre-of-mass jump" in warning for warning in warnings), warnings
+
+
+def test_selection_com_angstrom_matches_hand_computed_mass_weighted_centre() -> None:
+    import MDAnalysis as mda  # noqa: N813
+
+    from gmx_agent.backends.mdanalysis_backend import _selection_com_angstrom
+
+    universe = mda.Universe.empty(n_atoms=2, n_residues=1, atom_resindex=[0, 0], trajectory=True)
+    universe.add_TopologyAttr("masses", [1.0, 3.0])
+    universe.add_TopologyAttr("name", ["L", "H"])
+    universe.atoms.positions = np.array([[0.0, 0.0, 0.0], [4.0, 0.0, 0.0]], dtype=np.float32)
+    com = _selection_com_angstrom(universe.atoms)
+    # (1*0 + 3*4) / 4 = 3, not the geometric mean 2.
+    assert com == pytest.approx([3.0, 0.0, 0.0])
+    assert com != pytest.approx([2.0, 0.0, 0.0])
+
+
 def _write_synthetic_universe(tmp_path: Path) -> tuple[Path, Path]:
     import MDAnalysis as mda  # noqa: N813
     from MDAnalysis.coordinates.DCD import DCDWriter

@@ -373,6 +373,11 @@ def _span_groupings(
     return groupings, coverage
 
 
+def _selection_com_angstrom(atoms: mda.AtomGroup) -> np.ndarray:
+    """Mass-weighted centre of mass in Å, matching ``atoms.positions`` units."""
+    return np.asarray(atoms.center_of_mass(), dtype=np.float64)
+
+
 def _max_group_span_angstrom(
     positions: np.ndarray, groupings: list[tuple[np.ndarray | None, np.ndarray]]
 ) -> float:
@@ -413,7 +418,7 @@ def _mdanalysis_pbc_warnings(
             skipped += 1
             continue
         positions_angstrom = atoms.positions
-        com_positions[valid] = positions_angstrom.mean(axis=0)
+        com_positions[valid] = _selection_com_angstrom(atoms)
         molecule_spans_nm[valid] = angstrom_to_nm(
             _max_group_span_angstrom(positions_angstrom, groupings)
         )
