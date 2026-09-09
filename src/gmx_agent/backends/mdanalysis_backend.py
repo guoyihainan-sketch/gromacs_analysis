@@ -170,12 +170,12 @@ class MDAnalysisBackend(Backend):
         analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
 
         hbonds = analysis.results.hbonds
-        # `row[0]` is MDAnalysis's *absolute* trajectory frame number, not a
-        # 0-based position into a `range(n_frames)` list -- those only
-        # coincide today because `start`/`stop` are never passed to
-        # `analysis.run()` above. Counting into a dict keyed by the actual
-        # frame number (not indexing a list by it) stays correct if that
-        # ever changes.
+        # Precondition: do not pass start/stop to analysis.run() without first
+        # mapping `{ts.frame: i for i, ts in enumerate(universe.trajectory)}` and
+        # emitting counts in sliced order. `row[0]` is MDAnalysis's absolute
+        # frame number, not a 0-based index into `range(n_frames)`; those only
+        # coincide today because start/stop are never passed above. Tests pin
+        # that frame 999 is ignored rather than placed in the output series.
         counts_by_frame: Counter[int] = Counter()
         pair_counter: Counter[tuple[str, int, str, int]] = Counter()
 

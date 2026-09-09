@@ -31,6 +31,7 @@ from pydantic import Field
 
 from gmx_agent.backends.mdanalysis_backend import _select_atoms_or_raise
 from gmx_agent.core.artifact import Artifact, write_json_artifact
+from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_pca_scree_and_projection
 from gmx_agent.core.skill import Metric, MetricKind, SkillContext
@@ -117,6 +118,12 @@ class PcaSkill(TrajectorySkill[PcaParams]):
         topology, trajectory = _resolve_input_paths(params)
 
         universe = mda.Universe(str(topology), str(trajectory), in_memory=params.align)
+        if universe.trajectory.n_frames < 2:
+            raise UserInputError(
+                "PCA needs at least two trajectory frames to form a covariance "
+                "matrix; this trajectory has "
+                f"{universe.trajectory.n_frames} frame(s)."
+            )
         atomgroup = _select_atoms_or_raise(universe, params.selection)
         if params.align:
             AlignTraj(universe, universe, select=params.selection, in_memory=True).run()

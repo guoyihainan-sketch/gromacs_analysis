@@ -1,8 +1,8 @@
 """Framework unit conversions.
 
-Internal lengths are nanometres (nm); internal times are picoseconds (ps).
-Backends whose native length unit is the angstrom must route exports through
-``angstrom_to_nm`` so callers never perform ad-hoc division.
+Internal lengths are nanometres (nm). Plots and CSV tables use ``frame_index``,
+not a picosecond axis. Backends whose native length unit is the angstrom must
+route exports through ``angstrom_to_nm`` so callers never perform ad-hoc division.
 """
 
 from __future__ import annotations
