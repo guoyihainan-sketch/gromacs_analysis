@@ -69,3 +69,5 @@ def test_installed_entrypoint_run_rmsd_demo_prints_summary_statistics(
     assert "rmsd_mean" in result.stdout
     assert "n_frames" in result.stdout
     assert "run directory" in result.stdout
+    assert "DeprecationWarning" not in result.stderr
+    assert "DCDReader" not in result.stderr

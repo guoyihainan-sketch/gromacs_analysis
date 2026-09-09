@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+import warnings
 from typing import Annotated
 
 import typer
@@ -19,6 +20,10 @@ from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import load_settings
 from gmx_agent.core.logging_setup import configure_logging, set_trace_id
 from gmx_agent.core.version import tool_version
+
+# MDAnalysis DCDReader emits a 3.0-migration DeprecationWarning on first
+# trajectory open; keep it off CLI stderr without hiding other deprecations.
+warnings.filterwarnings("ignore", category=DeprecationWarning, module="MDAnalysis.*")
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
