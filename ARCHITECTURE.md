@@ -34,10 +34,11 @@ Source lives under `src/gmx_agent/`. Names below are the shipped layout (not the
 | `backends/` | Compute engines implementing `Backend` (`compute_rmsd`, `compute_rmsf`, …). `MDAnalysisBackend` is the default. `GmxBackend` is shipped (`--backend gmx`) but has not earned `verified-against-gmx`. |
 | `config/` | `Settings` via pydantic-settings; **only** place allowed to read environment variables (enforced by `scripts/boundary_guard.py`). |
 | `llm/` | Optional natural-language planning, chat, report interpretation. **Not imported** from skill or backend code. |
+| `mcp/` | Optional MCP server (`uv sync --extra mcp`). Each registered Skill is a tool whose input schema is `Params.model_json_schema()` and whose return value is the tool-result envelope. Execution goes through `core/run_lifecycle.execute_plan` — the same kernel as `gmxa run` / `plan` / `chat`. **Not imported** from `core/`, `skills/`, or `backends/`. |
 
 ### Why not microservices or a plugin host process?
 
-This is a **single-process CLI** (plus worker processes for parallelism). A sidecar service would break “clone repo → `uv sync` → run demo” reproducibility, add deployment surface, and complicate CI. Third-party extension uses Python **entry points** (`gmx_agent.skills` group) instead. *(ADR Q14, Q23)*
+This is a **single-process CLI** (plus worker processes for parallelism, plus an optional MCP stdio server). A sidecar service would break “clone repo → `uv sync` → run demo” reproducibility, add deployment surface, and complicate CI. Third-party extension uses Python **entry points** (`gmx_agent.skills` group) instead. The MCP extra is an optional second *entry*, not a second *kernel*. *(ADR Q14, Q23)*
 
 ---
 
@@ -252,7 +253,16 @@ Full three-domain, three-strategy fault models excel in long-running services bu
 
 Business code reads **`load_settings()`** only — direct `os.environ` access outside `gmx_agent/config/` fails CI boundary guard.
 
-Notable defaults: `default_backend=mdanalysis`, logs under `~/.gmx-agent/gmx-agent.log`, `run_root=runs` (relative to cwd). `lang` localises **`gmxa run` only**; other commands stay in English.
+### Layered web-framework authorization
+
+`scripts/boundary_guard.py` does **not** blanket-ban web frameworks. It is a **layered allow-list**:
+
+- **Imports:** `gradio`, `streamlit`, `fastapi`, `flask`, and the MCP SDK stack (`mcp`, `starlette`, `uvicorn`) may appear only under `gmx_agent/mcp/` and future `gmx_agent/api/`. They remain forbidden in `core/`, `skills/`, `backends/`, and every other package.
+- **Dependencies:** still forbidden in `project.dependencies` (the zero-extra runtime: `uv sync` with no extras). Allowed in `project.optional-dependencies` extras named `mcp` or `api`. Other extras, `[dependency-groups]`, and Poetry/uv-dev tables stay forbidden.
+
+`core/`, `skills/`, and `backends/` also must not import `gmx_agent.mcp`. Default `uv sync` (no extras) must still run `gmxa run rmsd --demo`.
+
+Notable defaults: `default_backend=mdanalysis`, logs under `~/.gmx-agent/gmx-agent.log`, `run_root=runs` (relative to cwd). `lang` localises **`gmxa run` only**; other commands stay in English. `tool_result_max_bytes` (default 65536) caps a serialized tool-result envelope.
 
 ### Why not environment-only configuration?
 

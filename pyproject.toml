@@ -17,6 +17,7 @@ dependencies = [
 
 [project.scripts]
 gmxa = "gmx_agent.cli.main:app"
+gmxa-mcp = "gmx_agent.mcp:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -24,6 +25,11 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gmx_agent"]
+
+[project.optional-dependencies]
+mcp = [
+    "mcp>=2.2.0",
+]
 
 [dependency-groups]
 dev = [
@@ -75,6 +81,10 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["matplotlib", "matplotlib.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["mcp", "mcp.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -131,6 +141,9 @@ module = [
     "test_cli_run_rmsf",
     "test_cli_run_trace_step_invariant",
     "test_cli_skills",
+    "test_mcp_server",
+    "test_mcp_tools",
+    "test_tool_result",
     "test_config_settings",
     "test_corrupt_inputs",
     "test_dag",
@@ -240,6 +253,9 @@ module = [
     "tests.unit.test_cli_run_rmsf",
     "tests.unit.test_cli_run_trace_step_invariant",
     "tests.unit.test_cli_skills",
+    "tests.unit.test_mcp_server",
+    "tests.unit.test_mcp_tools",
+    "tests.unit.test_tool_result",
     "tests.unit.test_config_settings",
     "tests.unit.test_corrupt_inputs",
     "tests.unit.test_dag",

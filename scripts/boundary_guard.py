@@ -18,6 +18,10 @@ function's docstring for exactly what it resolves.
 
 This script's own source necessarily contains the patterns it searches for
 (as string literals), so it always excludes itself from its own scan.
+Web-framework imports and dependencies are a layered allow-list, not a
+blanket ban: `gmx_agent/mcp/` and `gmx_agent/api/` may import them, and
+`project.optional-dependencies` extras named `mcp` or `api` may declare
+them. `project.dependencies` (the zero-extra runtime) stays forbidden.
 """
 
 from __future__ import annotations
@@ -31,6 +35,11 @@ from pathlib import Path
 from typing import Any
 
 FORBIDDEN_FRAMEWORKS = ("gradio", "streamlit", "fastapi", "flask")
+# MCP SDK and the HTTP stack it typically pulls in. Forbidden in core/skills/
+# backends (and every other package except gmx_agent/mcp and gmx_agent/api).
+FORBIDDEN_IN_CORE_FRAMEWORKS = FORBIDDEN_FRAMEWORKS + ("mcp", "starlette", "uvicorn")
+ALLOWED_WEB_FRAMEWORK_PACKAGES = frozenset({"mcp", "api"})
+ALLOWED_WEB_FRAMEWORK_EXTRAS = frozenset({"mcp", "api"})
 SUBPROCESS_CALL_NAMES = {
     "run",
     "Popen",
@@ -355,16 +364,45 @@ def check_absolute_path_literals(files: list[Path]) -> list[Violation]:
     return violations
 
 
-# --- rule 4: web frameworks, in source (static + dynamic) and in deps ------
+# --- rule 4: web frameworks, layered rather than a blanket ban ------------
+#
+# Imports of web frameworks (and the MCP SDK / starlette / uvicorn) are
+# allowed only under gmx_agent/mcp/ and gmx_agent/api/. They remain
+# forbidden in core/, skills/, backends/, and everywhere else.
+#
+# Dependencies stay forbidden in the zero-extra runtime
+# (`project.dependencies` and every non-layered table). They are allowed
+# in `project.optional-dependencies` extras named `mcp` or `api`.
+
+
+def _is_web_framework_allowed_package(path: Path) -> bool:
+    parts = path.parts
+    return any(
+        parts[i] == "gmx_agent"
+        and i + 1 < len(parts)
+        and parts[i + 1] in ALLOWED_WEB_FRAMEWORK_PACKAGES
+        for i in range(len(parts) - 1)
+    )
+
+
+def _matches_forbidden_framework(dep: str, frameworks: tuple[str, ...]) -> str | None:
+    dep_lower = dep.lower()
+    for framework in frameworks:
+        if dep_lower.startswith(framework):
+            return framework
+    return None
 
 
 def check_web_framework_imports(files: list[Path]) -> list[Violation]:
     """Flag `import gradio`/`from fastapi import X`-style static imports,
     and `importlib.import_module("streamlit")`-style dynamic imports
     (however `importlib`/`import_module` itself was imported or aliased).
+    Allowed only under `gmx_agent/mcp/` and `gmx_agent/api/`.
     """
     violations = []
     for file in files:
+        if _is_web_framework_allowed_package(file):
+            continue
         tree = _safe_parse(file)
         if tree is None:
             continue
@@ -373,7 +411,7 @@ def check_web_framework_imports(files: list[Path]) -> list[Violation]:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     name = alias.name.split(".")[0]
-                    if name.lower() in FORBIDDEN_FRAMEWORKS:
+                    if name.lower() in FORBIDDEN_IN_CORE_FRAMEWORKS:
                         violations.append(
                             Violation(
                                 file,
@@ -384,7 +422,7 @@ def check_web_framework_imports(files: list[Path]) -> list[Violation]:
                         )
             elif isinstance(node, ast.ImportFrom) and node.module:
                 name = node.module.split(".")[0]
-                if name.lower() in FORBIDDEN_FRAMEWORKS:
+                if name.lower() in FORBIDDEN_IN_CORE_FRAMEWORKS:
                     violations.append(
                         Violation(
                             file,
@@ -402,7 +440,7 @@ def check_web_framework_imports(files: list[Path]) -> list[Violation]:
                     arg = next((kw.value for kw in node.keywords if kw.arg == "name"), None)
                 if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                     name = arg.value.split(".")[0]
-                    if name.lower() in FORBIDDEN_FRAMEWORKS:
+                    if name.lower() in FORBIDDEN_IN_CORE_FRAMEWORKS:
                         violations.append(
                             Violation(
                                 file,
@@ -428,7 +466,6 @@ class DependencyTable:
 
 DEPENDENCY_TABLES: tuple[DependencyTable, ...] = (
     DependencyTable(("project", "dependencies"), "list"),
-    DependencyTable(("project", "optional-dependencies"), "dict-of-lists"),
     DependencyTable(("dependency-groups",), "dict-of-lists"),
     DependencyTable(("tool", "uv", "dev-dependencies"), "list"),
     DependencyTable(("tool", "poetry", "dependencies"), "table-keys"),
@@ -471,6 +508,20 @@ def _find_line_for_dependency(file: Path, dep_string: str) -> int:
     return 1
 
 
+def _flag_forbidden_dependency(
+    file: Path, dep: str, frameworks: tuple[str, ...]
+) -> Violation | None:
+    matched = _matches_forbidden_framework(dep, frameworks)
+    if matched is None:
+        return None
+    return Violation(
+        file,
+        _find_line_for_dependency(file, dep),
+        "web-framework",
+        f"forbidden web framework dependency '{dep}'",
+    )
+
+
 def check_web_framework_dependencies(toml_files: list[Path]) -> list[Violation]:
     violations = []
     for file in toml_files:
@@ -480,17 +531,22 @@ def check_web_framework_dependencies(toml_files: list[Path]) -> list[Violation]:
             continue
         for table in DEPENDENCY_TABLES:
             for dep in _extract_dependency_names(data, table):
-                dep_lower = dep.lower()
-                for framework in FORBIDDEN_FRAMEWORKS:
-                    if dep_lower.startswith(framework):
-                        violations.append(
-                            Violation(
-                                file,
-                                _find_line_for_dependency(file, dep),
-                                "web-framework",
-                                f"forbidden web framework dependency '{dep}'",
-                            )
-                        )
+                flagged = _flag_forbidden_dependency(file, dep, FORBIDDEN_IN_CORE_FRAMEWORKS)
+                if flagged is not None:
+                    violations.append(flagged)
+        optional = _get_nested(data, ("project", "optional-dependencies"))
+        if isinstance(optional, dict):
+            for extra, deps in optional.items():
+                if extra in ALLOWED_WEB_FRAMEWORK_EXTRAS:
+                    continue
+                if not isinstance(deps, list):
+                    continue
+                for dep in deps:
+                    flagged = _flag_forbidden_dependency(
+                        file, str(dep), FORBIDDEN_IN_CORE_FRAMEWORKS
+                    )
+                    if flagged is not None:
+                        violations.append(flagged)
     return violations
 
 
@@ -506,6 +562,55 @@ def _import_targets_cli(module: str | None) -> bool:
     if module is None:
         return False
     return module == "gmx_agent.cli" or module.startswith("gmx_agent.cli.")
+
+
+def _import_targets_mcp_package(module: str | None) -> bool:
+    if module is None:
+        return False
+    return module == "gmx_agent.mcp" or module.startswith("gmx_agent.mcp.")
+
+
+def _is_domain_package_file(path: Path) -> bool:
+    parts = path.parts
+    return any(
+        parts[i] == "gmx_agent"
+        and i + 1 < len(parts)
+        and parts[i + 1] in {"core", "skills", "backends"}
+        for i in range(len(parts) - 1)
+    )
+
+
+def check_domain_does_not_import_mcp(files: list[Path]) -> list[Violation]:
+    """`core/`, `skills/`, and `backends/` must not import `gmx_agent.mcp`."""
+    violations = []
+    for file in files:
+        if not _is_domain_package_file(file):
+            continue
+        tree = _safe_parse(file)
+        if tree is None:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if _import_targets_mcp_package(alias.name):
+                        violations.append(
+                            Violation(
+                                file,
+                                node.lineno,
+                                "domain-imports-mcp",
+                                f"domain layer must not import {alias.name!r}",
+                            )
+                        )
+            elif isinstance(node, ast.ImportFrom) and _import_targets_mcp_package(node.module):
+                violations.append(
+                    Violation(
+                        file,
+                        node.lineno,
+                        "domain-imports-mcp",
+                        f"domain layer must not import {node.module!r}",
+                    )
+                )
+    return violations
 
 
 def check_core_does_not_import_cli(files: list[Path]) -> list[Violation]:
@@ -552,6 +657,7 @@ def run_checks(paths: list[Path]) -> list[Violation]:
     violations.extend(check_web_framework_imports(files))
     violations.extend(check_web_framework_dependencies(toml_files))
     violations.extend(check_core_does_not_import_cli(files))
+    violations.extend(check_domain_does_not_import_mcp(files))
     return violations
 
 

@@ -172,6 +172,45 @@ def test_flags_web_framework_in_poetry_dependencies() -> None:
     assert "flask" in result.stdout.lower()
 
 
+def test_allows_web_framework_in_mcp_optional_extra() -> None:
+    fixture = FIXTURES / "allowed_framework_deps_mcp_extra" / "pyproject.toml"
+    result = run_guard(fixture)
+
+    assert result.returncode == 0, result.stdout
+
+
+def test_flags_web_framework_in_main_dependencies_including_mcp() -> None:
+    fixture = FIXTURES / "violating_framework_deps_mcp_main" / "pyproject.toml"
+    result = run_guard(fixture)
+
+    assert result.returncode == 1
+    assert "mcp" in result.stdout.lower()
+
+
+def test_flags_web_framework_import_in_core() -> None:
+    fixture = FIXTURES / "violating_framework_core_import"
+    result = run_guard(fixture)
+
+    assert result.returncode == 1
+    assert "[web-framework]" in result.stdout
+    assert "fastapi" in result.stdout.lower()
+
+
+def test_allows_web_framework_import_under_mcp_package() -> None:
+    fixture = FIXTURES / "allowed_framework_mcp_import"
+    result = run_guard(fixture)
+
+    assert result.returncode == 0, result.stdout
+
+
+def test_flags_domain_layer_importing_mcp_package() -> None:
+    fixture = FIXTURES / "violating_domain_imports_mcp"
+    result = run_guard(fixture)
+
+    assert result.returncode == 1
+    assert "[domain-imports-mcp]" in result.stdout
+
+
 def test_flags_file_with_syntax_error_instead_of_silently_skipping_it() -> None:
     """A file that fails to parse must fail the guard and name the file,
     not be silently skipped -- letting every other rule bypass it too."""

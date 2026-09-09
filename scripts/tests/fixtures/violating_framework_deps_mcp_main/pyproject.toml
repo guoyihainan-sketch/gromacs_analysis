@@ -1,0 +1,7 @@
+[project]
+name = "fixture"
+version = "0.0.0"
+dependencies = [
+    "typer>=0.12",
+    "mcp>=2.2.0",
+]
