@@ -34,7 +34,7 @@ Source lives under `src/gmx_agent/`. Names below are the shipped layout (not the
 | `backends/` | Compute engines implementing `Backend` (`compute_rmsd`, `compute_rmsf`, …). `MDAnalysisBackend` is the default. `GmxBackend` is shipped (`--backend gmx`) but has not earned `verified-against-gmx`. |
 | `config/` | `Settings` via pydantic-settings; **only** place allowed to read environment variables (enforced by `scripts/boundary_guard.py`). |
 | `llm/` | Optional natural-language planning, chat, report interpretation. **Not imported** from skill or backend code. |
-| `mcp/` | Optional MCP server (`uv sync --extra mcp`). Each registered Skill is a tool whose input schema is `Params.model_json_schema()` and whose return value is the tool-result envelope. Execution goes through `core/run_lifecycle.execute_plan` — the same kernel as `gmxa run` / `plan` / `chat`. **Not imported** from `core/`, `skills/`, or `backends/`. CLI and MCP share one tool schema and one result envelope; `tests/contract/` locks that (excluding `trace_id`, timestamps, and duration). |
+| `mcp/` | Optional MCP server (`uv sync --extra mcp`). Each registered Skill is a tool whose input schema is `Params.model_json_schema()` and whose return value is the tool-result envelope. Execution goes through `core/run_lifecycle.execute_plan` — the same kernel as `gmxa run` / `plan` / `chat`. **Not imported** from `core/`, `skills/`, or `backends/`. CLI and MCP share one tool schema and one result envelope; `tests/contract/` locks that (excluding `trace_id`, timestamps, and duration). `CallToolResult.is_error` is true for every envelope status other than `ok` and `skipped` (`failed`, `blocked`, `interrupted`). Blocked and interrupted envelopes keep those statuses and fill `user_actionable_message` (upstream failed / interrupted; see `run_dir`). |
 
 ### Why not microservices or a plugin host process?
 
@@ -233,7 +233,7 @@ Four user-visible classes in `core/errors.py`:
 
 Everything passes through **`classify(exc)`** before reaching the CLI — one mapping from raw exceptions (`FileNotFoundError` → `UserInputError`, generic `OSError` → `BackendError`, …). `report_and_exit` appends a retry hint when `error.retry_policy` is `RetryPolicy.RETRIABLE`.
 
-`SkillStatus` in results/trace: `OK`, `FAILED`, `SKIPPED` (cache hit), `BLOCKED` (upstream failed). An uncaught exception after some steps finished is appended as a synthetic `"<run>"` failed step; completed steps stay in `trace.json`.
+`SkillStatus` in results/trace: `OK`, `FAILED`, `SKIPPED` (cache hit), `BLOCKED` (upstream failed), `INTERRUPTED`. An uncaught exception after some steps finished is appended as a synthetic `"<run>"` failed step; completed steps stay in `trace.json`. The tool-result envelope keeps `blocked` / `interrupted` (no synthetic `error_type`) and still fills `user_actionable_message` so MCP can mark `is_error`.
 
 ### Why not MatwingsVenus-style multi-domain fault trees?
 

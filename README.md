@@ -50,7 +50,7 @@ uv run gmxa skills show rmsd --output json
 
 `gmxa skills … --output json` is the **tool schema**: `name`, `description`, `parameters` from `Params.model_json_schema()`, plus `requires`, `produces`, `required_capabilities`, `supports_frame_parallel`, `calls_backend`, and SKILL.md `validation`. The same schema is what the optional MCP server advertises.
 
-The same skills are also MCP tools (`uv sync --extra mcp`, then `gmxa-mcp` or `python -m gmx_agent.mcp`). Tool calls run through `execute_plan` and return a **result envelope** (`status`, `retriable`, `error_type`, metrics, artifact path refs, `run_dir`, …). CLI and MCP share that schema and envelope; `tests/contract/` locks them together (excluding `trace_id`, timestamps, and duration).
+The same skills are also MCP tools (`uv sync --extra mcp`, then `gmxa-mcp` or `python -m gmx_agent.mcp`). Tool calls run through `execute_plan` and return a **result envelope** (`status`, `retriable`, `error_type`, `user_actionable_message`, metrics, artifact path refs, `run_dir`, …). `CallToolResult.is_error` is true for every status other than `ok` and `skipped`. Blocked and interrupted keep those statuses and still fill `user_actionable_message`. CLI and MCP share that schema and envelope; `tests/contract/` locks them together (excluding `trace_id`, timestamps, and duration).
 
 ### Exit codes
 

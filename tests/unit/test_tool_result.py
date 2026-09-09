@@ -39,6 +39,34 @@ def _failed_execution(skill: str, error: UserInputError | BackendError) -> StepE
     )
 
 
+def _blocked_execution(skill: str) -> StepExecution:
+    return StepExecution(
+        skill=skill,
+        result=None,
+        error=None,
+        duration_s=0.0,
+        fingerprint="",
+        input_files=(),
+        blocked=True,
+    )
+
+
+def _interrupted_execution(skill: str) -> StepExecution:
+    return StepExecution(
+        skill=skill,
+        result=SkillResult(
+            skill=skill,
+            status=SkillStatus.INTERRUPTED,
+            metrics={},
+            backend_used="mdanalysis",
+        ),
+        error=None,
+        duration_s=0.2,
+        fingerprint="fp",
+        input_files=(),
+    )
+
+
 def test_envelope_backend_is_null_for_in_skill_compute() -> None:
     run_dir = Path("runs/demo")
     for skill in ("pca", "fel", "end2end"):
@@ -75,6 +103,37 @@ def test_user_input_error_envelope_is_not_retriable() -> None:
     assert envelope["retriable"] is False
     assert envelope["error_type"] == "UserInputError"
     assert envelope["user_actionable_message"] == "bad selection"
+
+
+def test_blocked_envelope_keeps_status_and_has_user_actionable_message() -> None:
+    run_dir = Path("runs/blocked")
+    envelope = project_tool_result(
+        target="fel",
+        executions=[
+            _failed_execution("pca", BackendError("pca died")),
+            _blocked_execution("fel"),
+        ],
+        trace_id="trace-blocked",
+        run_dir=run_dir,
+    )
+    assert envelope["status"] == SkillStatus.BLOCKED.value
+    assert envelope["error_type"] is None
+    assert envelope["user_actionable_message"]
+    assert envelope["status"] not in {SkillStatus.OK.value, SkillStatus.SKIPPED.value}
+
+
+def test_interrupted_envelope_keeps_status_and_has_user_actionable_message() -> None:
+    run_dir = Path("runs/interrupted")
+    envelope = project_tool_result(
+        target="rmsd",
+        executions=[_interrupted_execution("rmsd")],
+        trace_id="trace-interrupted",
+        run_dir=run_dir,
+    )
+    assert envelope["status"] == SkillStatus.INTERRUPTED.value
+    assert envelope["error_type"] is None
+    assert envelope["user_actionable_message"]
+    assert envelope["status"] not in {SkillStatus.OK.value, SkillStatus.SKIPPED.value}
 
 
 def test_backend_error_envelope_is_retriable() -> None:

@@ -17,6 +17,7 @@ from mcp.types import (
     Tool,
 )
 
+from gmx_agent.core.tool_result import envelope_is_error
 from gmx_agent.core.tool_schema import tool_schema_for_skill
 from gmx_agent.mcp.tools import execute_skill_tool
 from gmx_agent.skills.registry import all_skills
@@ -53,7 +54,7 @@ async def _call_tool(
     return CallToolResult(
         content=[TextContent(type="text", text=text)],
         structured_content=envelope,
-        is_error=envelope.get("status") == "failed",
+        is_error=envelope_is_error(envelope.get("status")),
     )
 
 

@@ -35,6 +35,9 @@ def _target_execution(executions: Sequence[StepExecution], target: str) -> StepE
     return None
 
 
+_NON_ERROR_STATUSES = frozenset({SkillStatus.OK.value, SkillStatus.SKIPPED.value})
+
+
 def _status_for(execution: StepExecution | None) -> str:
     if execution is None:
         return SkillStatus.FAILED.value
@@ -45,6 +48,30 @@ def _status_for(execution: StepExecution | None) -> str:
     if execution.result is not None:
         return execution.result.status.value
     return SkillStatus.FAILED.value
+
+
+def envelope_is_error(status: object) -> bool:
+    """MCP `CallToolResult.is_error`: every status except `ok` and `skipped`."""
+    return status not in _NON_ERROR_STATUSES
+
+
+def _run_dir_label(run_dir: Path | None) -> str:
+    return str(run_dir) if run_dir is not None else "(no run directory)"
+
+
+def _user_actionable_message(
+    *,
+    status: str,
+    error: GmxAgentError | None,
+    run_dir: Path | None,
+) -> str | None:
+    if error is not None:
+        return error.message
+    if status == SkillStatus.BLOCKED.value:
+        return f"Upstream step(s) failed; see {_run_dir_label(run_dir)}."
+    if status == SkillStatus.INTERRUPTED.value:
+        return f"Run was interrupted; see {_run_dir_label(run_dir)}."
+    return None
 
 
 def _artifact_refs(executions: Sequence[StepExecution]) -> list[dict[str, str]]:
@@ -134,11 +161,14 @@ def project_tool_result(
     result = execution.result if execution is not None else None
     backend_name = (result.backend_used if result is not None else None) or configured_backend
     limit = max_bytes if max_bytes is not None else TOOL_RESULT_MAX_BYTES_DEFAULT
+    status = _status_for(execution)
     envelope = {
-        "status": _status_for(execution),
+        "status": status,
         "retriable": error.retry_policy is RetryPolicy.RETRIABLE if error is not None else False,
         "error_type": type(error).__name__ if error is not None else None,
-        "user_actionable_message": error.message if error is not None else None,
+        "user_actionable_message": _user_actionable_message(
+            status=status, error=error, run_dir=run_dir
+        ),
         "metrics": metrics_to_json(result.metrics) if result is not None else {},
         "artifacts": _artifact_refs(executions),
         "warnings": _warnings(executions),
@@ -207,4 +237,4 @@ def project_tool_result_from_run_dir(
     )
 
 
-__all__ = ["project_tool_result", "project_tool_result_from_run_dir"]
+__all__ = ["envelope_is_error", "project_tool_result", "project_tool_result_from_run_dir"]

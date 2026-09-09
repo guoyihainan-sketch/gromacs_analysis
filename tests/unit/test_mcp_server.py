@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -42,6 +43,47 @@ def test_list_tools_handler_returns_every_registered_skill() -> None:
 
     result = anyio.run(_run)
     assert {tool.name for tool in result.tools} == set(all_skills())
+
+
+def test_call_tool_sets_is_error_for_blocked_and_interrupted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("mcp")
+    import anyio
+
+    from gmx_agent.mcp import server
+
+    envelopes = {
+        "ok": {"status": "ok"},
+        "skipped": {"status": "skipped"},
+        "failed": {"status": "failed"},
+        "blocked": {"status": "blocked", "user_actionable_message": "upstream failed"},
+        "interrupted": {"status": "interrupted", "user_actionable_message": "interrupted"},
+    }
+
+    monkeypatch.setattr(
+        server,
+        "execute_skill_tool",
+        lambda name, arguments: envelopes[name],
+    )
+
+    async def _call(name: str) -> object:
+        return await server._call_tool(
+            None,  # type: ignore[arg-type]
+            SimpleNamespace(name=name, arguments={}),  # type: ignore[arg-type]
+        )
+
+    ok = anyio.run(_call, "ok")
+    skipped = anyio.run(_call, "skipped")
+    failed = anyio.run(_call, "failed")
+    blocked = anyio.run(_call, "blocked")
+    interrupted = anyio.run(_call, "interrupted")
+
+    assert ok.is_error is False
+    assert skipped.is_error is False
+    assert failed.is_error is True
+    assert blocked.is_error is True
+    assert interrupted.is_error is True
 
 
 def test_mcp_main_configures_logging_before_stdio(
