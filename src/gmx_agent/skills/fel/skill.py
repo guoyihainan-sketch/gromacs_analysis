@@ -8,6 +8,7 @@ the backend directly.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 import numpy as np
@@ -24,15 +25,19 @@ from gmx_agent.skills.registry import register
 
 # CODATA 2019 SI-exact molar gas constant expressed in kJ/(mol·K).
 MOLAR_GAS_CONSTANT_KJ = 8.314462618e-3
+_MIN_AUTO_BINS = 10
+_MAX_AUTO_BINS = 60
+# Warn when the mean occupancy would fall below one count per ten cells.
+_UNDERSAMPLE_CELL_FACTOR = 10
 
 
 class FelParams(TrajectoryInputParams):
-    bins: int = Field(
-        default=100,
+    bins: int | None = Field(
+        default=None,
         ge=2,
         description=(
-            "Number of equal-width bins per PC axis for the 2D occupancy histogram "
-            "that defines the free-energy grid. Default: 100."
+            "Equal-width bins per PC axis for the occupancy histogram. "
+            "Default: None (auto clamp(int(sqrt(n)/2), 10, 60))."
         ),
     )
     temperature_k: float = Field(
@@ -45,16 +50,44 @@ class FelParams(TrajectoryInputParams):
     )
 
 
+def default_fel_bins(n_frames: int) -> int:
+    """Per-axis histogram bins from sample size: clamp(int(sqrt(n)/2), 10, 60)."""
+    raw = int(math.sqrt(max(n_frames, 0)) / 2)
+    return min(_MAX_AUTO_BINS, max(_MIN_AUTO_BINS, raw))
+
+
+def _fel_sampling_warnings(n_frames: int, bins: int, *, bins_were_auto: bool) -> list[str]:
+    warnings: list[str] = []
+    raw_auto = int(math.sqrt(max(n_frames, 0)) / 2)
+    if bins_were_auto and raw_auto < _MIN_AUTO_BINS:
+        warnings.append(
+            f"Undersampled free-energy histogram: {n_frames} frames clamped auto "
+            f"bins to {_MIN_AUTO_BINS} (raw int(sqrt(n_frames)/2)={raw_auto}). "
+            "Basin counts may reflect isolated frames rather than minima."
+        )
+    min_frames = bins * bins / _UNDERSAMPLE_CELL_FACTOR
+    if n_frames < min_frames:
+        warnings.append(
+            f"Undersampled free-energy histogram: {n_frames} frames on a "
+            f"{bins}×{bins} grid (need at least {int(min_frames)} frames for "
+            f"~{_UNDERSAMPLE_CELL_FACTOR} counts per cell on average). "
+            "Basin counts may reflect isolated frames rather than minima."
+        )
+    return warnings
+
+
 def find_free_energy_basins(
-    energy_kj_mol: np.ndarray, *, relative_threshold: float = 0.5
+    energy_kj_mol: np.ndarray, *, above_minimum_kj_mol: float
 ) -> tuple[np.ndarray, int]:
-    """Connected components of low-energy bins. Returns (labels, n_basins);
-    labels is same shape as energy_kj_mol, 0 = background/unsampled/high-energy,
-    1..n_basins = basin id. Uses scipy.ndimage.label on the mask
-    energy_kj_mol <= relative_threshold * nanmax(energy_kj_mol) (finite values only).
+    """Connected components within `above_minimum_kj_mol` of the global minimum.
+
+    Returns (labels, n_basins); labels is same shape as energy_kj_mol,
+    0 = background/unsampled/high-energy, 1..n_basins = basin id.
+    Uses scipy.ndimage.label on the finite mask
+    energy_kj_mol <= nanmin(energy_kj_mol) + above_minimum_kj_mol.
     """
-    threshold = relative_threshold * float(np.nanmax(energy_kj_mol))
-    mask = energy_kj_mol <= threshold
+    minimum = float(np.nanmin(energy_kj_mol))
+    mask = energy_kj_mol <= minimum + above_minimum_kj_mol
     labels, n_basins = ndimage.label(mask)
     return labels, int(n_basins)
 
@@ -111,15 +144,24 @@ class FelSkill(TrajectorySkill[FelParams]):
         pc1 = projection_nm["pc1"]
         pc2 = projection_nm["pc2"]
         n_frames = len(pc1)
+        bins = params.bins if params.bins is not None else default_fel_bins(n_frames)
+        sampling_warnings = _fel_sampling_warnings(
+            n_frames, bins, bins_were_auto=params.bins is None
+        )
 
-        counts, pc1_edges, pc2_edges = np.histogram2d(pc1, pc2, bins=params.bins)
+        counts, pc1_edges, pc2_edges = np.histogram2d(pc1, pc2, bins=bins)
         counts = counts.astype(np.float64)
         with np.errstate(divide="ignore", invalid="ignore"):
             normalized = np.where(counts > 0, counts / counts.max(), np.nan)
             energy_kj_mol = -MOLAR_GAS_CONSTANT_KJ * params.temperature_k * np.log(normalized)
-        energy_kj_mol -= np.nanmin(energy_kj_mol)
+        # F = -RT ln(p/p_max) is already >= 0; clip signed-zero / underflow.
 
-        basin_labels, n_basins = find_free_energy_basins(energy_kj_mol)
+        energy_kj_mol = np.clip(energy_kj_mol, 0.0, None)
+
+        two_rt_kj_mol = 2.0 * MOLAR_GAS_CONSTANT_KJ * params.temperature_k
+        basin_labels, n_basins = find_free_energy_basins(
+            energy_kj_mol, above_minimum_kj_mol=two_rt_kj_mol
+        )
 
         table_rows: list[list[Any]] = []
         pc1_centers = 0.5 * (pc1_edges[:-1] + pc1_edges[1:])
@@ -151,12 +193,12 @@ class FelSkill(TrajectorySkill[FelParams]):
             json_filename="free_energy_grid.json",
             plot_filename="free_energy_landscape.png",
             json_meta={
-                "bins": params.bins,
+                "bins": bins,
                 "temperature_k": params.temperature_k,
                 "n_frames": n_frames,
             },
-            csv_meta={"bins": params.bins, "temperature_k": params.temperature_k},
-            plot_meta={"bins": params.bins, "n_basins": n_basins},
+            csv_meta={"bins": bins, "temperature_k": params.temperature_k},
+            plot_meta={"bins": bins, "n_basins": n_basins},
             json_units="kJ/mol",
             csv_units="kJ/mol",
             plot_units="kJ/mol",
@@ -167,4 +209,4 @@ class FelSkill(TrajectorySkill[FelParams]):
                 "max_free_energy_kj_mol": Metric(max_energy, unit="kJ/mol"),
             },
         )
-        return artifacts, metrics, []
+        return artifacts, metrics, sampling_warnings

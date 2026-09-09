@@ -45,12 +45,14 @@ def test_pca_with_one_component_raises_user_input_error_not_key_error(ctx: Skill
 
 
 def test_bimodal_synthetic_data_yields_two_basins() -> None:
-    """Two well-separated Gaussian clusters at (-3,-3) and (3,3) with tight spread
-    produce two low-energy basins separated by a higher saddle when binned at 40."""
+    """Two well-separated Gaussian clusters at (-3,-3) and (3,3) (σ=0.25)
+    produce two low-energy basins when cells within 5 kJ/mol of the minimum
+    (~2 RT at 300 K) are labeled. The gap between the clusters is unsampled.
+    """
     rng = np.random.default_rng(42)
     n_per_cluster = 500
-    cluster_a = rng.normal(loc=(-3.0, -3.0), scale=0.35, size=(n_per_cluster, 2))
-    cluster_b = rng.normal(loc=(3.0, 3.0), scale=0.35, size=(n_per_cluster, 2))
+    cluster_a = rng.normal(loc=(-3.0, -3.0), scale=0.25, size=(n_per_cluster, 2))
+    cluster_b = rng.normal(loc=(3.0, 3.0), scale=0.25, size=(n_per_cluster, 2))
     pc1 = np.concatenate([cluster_a[:, 0], cluster_b[:, 0]])
     pc2 = np.concatenate([cluster_a[:, 1], cluster_b[:, 1]])
 
@@ -60,9 +62,8 @@ def test_bimodal_synthetic_data_yields_two_basins() -> None:
     with np.errstate(divide="ignore", invalid="ignore"):
         normalized = np.where(counts > 0, counts / counts.max(), np.nan)
         energy = -8.314462618e-3 * 300.0 * np.log(normalized)
-    energy -= np.nanmin(energy)
 
-    labels, n_basins = find_free_energy_basins(energy, relative_threshold=0.5)
+    labels, n_basins = find_free_energy_basins(energy, above_minimum_kj_mol=5.0)
     assert n_basins == 2
     assert labels.shape == energy.shape
     assert set(np.unique(labels)) == {0, 1, 2}
@@ -102,6 +103,46 @@ def test_demo_run_with_pca_artifact_produces_free_energy_grid(ctx: SkillContext)
 def test_skill_declares_pca_dependency_and_produces_grid() -> None:
     assert FelSkill.requires == ("pca",)
     assert FelSkill.produces == ("free_energy_grid", "table", "plot")
+
+
+@pytest.mark.parametrize(
+    ("n_frames", "expected_bins"),
+    [
+        (100, 10),
+        (10000, 50),
+        (40000, 60),
+    ],
+)
+def test_default_bins_scale_with_frame_count(
+    ctx: SkillContext, n_frames: int, expected_bins: int
+) -> None:
+    """Auto bins = clamp(int(sqrt(n_frames)/2), 10, 60). Hand-computed literals:
+    n=100 → int(10/2)=5 → clamp 10; n=10000 → int(100/2)=50; n=40000 → clamp 60.
+    """
+    pc1 = [float(index) for index in range(n_frames)]
+    pc2 = [0.0] * n_frames
+    _add_projection(ctx, pc1, pc2)
+
+    result = FelSkill().run(ctx, FelParams(demo=True))
+
+    grid = next(artifact for artifact in result.artifacts if artifact.kind == "free_energy_grid")
+    assert grid.meta["bins"] == expected_bins
+    payload = json.loads((ctx.run_dir / grid.path).read_text())
+    assert len(payload["pc1_bin_edges"]) == expected_bins + 1
+    assert len(payload["pc2_bin_edges"]) == expected_bins + 1
+
+
+def test_undersampled_projection_emits_a_warning(ctx: SkillContext) -> None:
+    """20 frames on an explicit 20×20 grid is below bins²/10 (=40)."""
+    n_frames = 20
+    pc1 = [float(index) for index in range(n_frames)]
+    pc2 = [0.0] * n_frames
+    _add_projection(ctx, pc1, pc2)
+
+    result = FelSkill().run(ctx, FelParams(demo=True, bins=20))
+
+    assert result.warnings
+    assert any("undersampled" in warning.lower() for warning in result.warnings)
 
 
 def _add_projection(ctx: SkillContext, pc1: list[float], pc2: list[float]) -> None:
