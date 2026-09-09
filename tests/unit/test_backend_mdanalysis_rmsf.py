@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend, _pool_residue_rmsf
 from gmx_agent.core.errors import UserInputError
 
 # A rigid body's atoms do not fluctuate relative to the structure at all;
@@ -72,3 +72,8 @@ def test_compute_rmsf_selection_matching_no_atoms_is_actionable_user_input_error
         backend.compute_rmsf(
             topology=Path(PSF), trajectory=Path(DCD), selection="resname DOES_NOT_EXIST"
         )
+
+
+def test_pool_residue_rmsf_is_root_mean_square_not_arithmetic_mean() -> None:
+    """Two per-atom RMSF values 3 and 4 pool as sqrt((9+16)/2), not 3.5."""
+    assert _pool_residue_rmsf([3.0, 4.0]) == pytest.approx(3.5355339059327378)

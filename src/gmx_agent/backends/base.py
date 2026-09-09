@@ -50,8 +50,9 @@ class HbondBackendResult:
 class RmsfBackendResult:
     """Per-residue RMS fluctuation, already normalized to nm and aggregated
     by residue id (duplicate resids within the selection -- e.g. a
-    multi-atom-per-residue selection -- are averaged together, so the two
-    lists are always the same length and `resids` has no repeats).
+    multi-atom-per-residue selection -- are pooled as the unweighted
+    root-mean-square of the per-atom values, so the two lists are always
+    the same length and `resids` has no repeats).
     """
 
     resids: list[int]
