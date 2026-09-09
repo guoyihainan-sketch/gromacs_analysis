@@ -116,3 +116,38 @@ def test_compute_gyrate_selection_matching_no_atoms_is_user_input_error() -> Non
             trajectory=Path(DCD),
             selection="resname DOESNOTEXIST",
         )
+
+
+def _write_zero_mass_ligand_trajectory(tmp_path: Path) -> tuple[Path, Path]:
+    from MDAnalysis.coordinates.DCD import DCDWriter
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    n_atoms = 3
+    topology = tmp_path / "zero_mass.pdb"
+    trajectory = tmp_path / "zero_mass.dcd"
+    frame = np.array(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        dtype=np.float32,
+    )
+    universe = mda.Universe.empty(n_atoms=n_atoms, n_residues=1, atom_resindex=[0] * n_atoms)
+    # Names MDAnalysis cannot map to an element, so it guesses mass 0.
+    universe.add_TopologyAttr("name", ["LG"] * n_atoms)
+    universe.add_TopologyAttr("resname", ["LIG"])
+    universe.load_new(frame.reshape(1, n_atoms, 3), format=MemoryReader)
+    universe.atoms.write(topology)
+
+    with DCDWriter(str(trajectory), n_atoms) as writer:
+        for _ts in universe.trajectory:
+            writer.write(universe)
+    return topology, trajectory
+
+
+def test_compute_gyrate_zero_total_mass_is_user_input_error(tmp_path: Path) -> None:
+    topology, trajectory = _write_zero_mass_ligand_trajectory(tmp_path)
+
+    with pytest.raises(UserInputError, match="mass"):
+        MDAnalysisBackend().compute_gyrate(
+            topology=topology,
+            trajectory=trajectory,
+            selection="all",
+        )

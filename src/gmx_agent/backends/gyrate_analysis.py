@@ -13,6 +13,8 @@ import numpy as np
 from MDAnalysis.analysis.base import AnalysisBase
 from MDAnalysis.analysis.results import ResultsGroup
 
+from gmx_agent.core.errors import UserInputError
+
 
 class GyrateAnalysis(AnalysisBase):  # type: ignore[misc]
     """Per-frame radius of gyration and gyration-tensor eigenvalues.
@@ -38,6 +40,12 @@ class GyrateAnalysis(AnalysisBase):  # type: ignore[misc]
         super().__init__(atomgroup.universe.trajectory, **kwargs)
         self.atomgroup = atomgroup
         total_mass = float(atomgroup.masses.sum())
+        if total_mass <= 0:
+            raise UserInputError(
+                "total mass of the selected atoms is <= 0; radius of gyration is "
+                "undefined. MDAnalysis assigns mass 0 to atom names it cannot map "
+                "to an element — check the topology or selection."
+            )
         self._weights = atomgroup.masses / total_mass
 
     def _prepare(self) -> None:
