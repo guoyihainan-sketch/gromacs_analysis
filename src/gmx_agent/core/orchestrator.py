@@ -543,13 +543,23 @@ def execute_execution_plan(
     backend = resolve_backend(backend_name, settings=settings)
     pbc_cache: dict[tuple[str, str, str], list[str]] = {}
     pbc_warnings_by_skill: dict[str, list[str]] = {}
-    for step in plan.steps:
-        pbc_warnings_by_skill[step.skill] = memoized_pbc_warnings(
-            get_skill(step.skill)(),
-            params_by_skill[step.skill],
-            backend,
-            pbc_cache,
-        )
+
+    def _absorb_step_outcome(step_outcome: StepExecution) -> None:
+        sink.append(step_outcome)
+        if all_input_files is not None and step_outcome.input_files:
+            all_input_files.extend(step_outcome.input_files)
+        if step_outcome.blocked:
+            return
+        if step_outcome.error is not None or (
+            step_outcome.result is not None
+            and step_outcome.result.status in {SkillStatus.FAILED, SkillStatus.INTERRUPTED}
+        ):
+            failed.add(step_outcome.skill)
+        if step_outcome.result is not None:
+            for artifact in step_outcome.result.artifacts:
+                artifact_store.add(artifact)
+        if hooks is not None and hooks.on_step_done is not None:
+            hooks.on_step_done(step_outcome)
 
     pool: ProcessPoolExecutor | None = None
     try:
@@ -607,27 +617,30 @@ def execute_execution_plan(
                         hooks.on_step_done(cached)
                     continue
 
+                try:
+                    pbc_warnings_by_skill[name] = memoized_pbc_warnings(
+                        skill_cls(),
+                        params,
+                        backend,
+                        pbc_cache,
+                    )
+                except Exception as exc:
+                    _absorb_step_outcome(
+                        StepExecution(
+                            skill=name,
+                            result=None,
+                            error=classify(exc),
+                            duration_s=0.0,
+                            fingerprint=fingerprint,
+                            input_files=input_files,
+                        )
+                    )
+                    continue
+
                 to_run.append(name)
 
             if not to_run:
                 continue
-
-            def _absorb_step_outcome(step_outcome: StepExecution) -> None:
-                sink.append(step_outcome)
-                if all_input_files is not None and step_outcome.input_files:
-                    all_input_files.extend(step_outcome.input_files)
-                if step_outcome.blocked:
-                    return
-                if step_outcome.error is not None or (
-                    step_outcome.result is not None
-                    and step_outcome.result.status in {SkillStatus.FAILED, SkillStatus.INTERRUPTED}
-                ):
-                    failed.add(step_outcome.skill)
-                if step_outcome.result is not None:
-                    for artifact in step_outcome.result.artifacts:
-                        artifact_store.add(artifact)
-                if hooks is not None and hooks.on_step_done is not None:
-                    hooks.on_step_done(step_outcome)
 
             use_pool = (
                 force_process_pool

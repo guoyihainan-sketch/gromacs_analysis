@@ -133,8 +133,10 @@ graph TD
   execution graph (`requires=("pca",)` on `fel` auto-adds a `pca` step), runs
   independent skills across one process pool (created once per plan so
   `forkserver` preload is not thrown away each layer), and skips steps whose
-  fingerprint is unchanged on `--resume`. The PBC heuristic walks each unique
-  `(topology, trajectory, selection)` once, not once per skill.
+  fingerprint is unchanged on `--resume`. The PBC heuristic runs only for
+  steps that actually execute (not cache hits or blocked dependents) and
+  walks each unique `(topology, trajectory, selection)` once, not once per
+  skill. A `check_pbc` exception fails that step instead of aborting the plan.
 - **Skill**: one directory per analysis (`skill.py` + `SKILL.md`); adding a new one
   needs no changes to any existing framework file.
 - **Backend**: the compute layer a skill calls into. Two backends ship:
