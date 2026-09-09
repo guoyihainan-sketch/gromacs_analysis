@@ -42,10 +42,7 @@ class End2EndParams(TrajectorySelectionParams):
     mode: Literal["selection_endpoints", "termini"] = Field(
         default="selection_endpoints",
         description=(
-            "How to pick the two endpoints. 'selection_endpoints' (default) uses the "
-            "first and last atom in selection order, matching the bundled AdK demo. "
-            "'termini' sorts selected atoms by segid then resid and takes the first "
-            "and last of that order (true chain ends)."
+            "selection_endpoints (default, first/last in selection order) or termini (segid/resid)."
         ),
     )
 
@@ -105,10 +102,7 @@ def _endpoint_distances_angstrom(
 @register
 class End2EndSkill(TrajectorySkill[End2EndParams]):
     name = "end2end"
-    description = (
-        "End-to-end distance between two selected atoms (selection-order endpoints "
-        "or true chain termini)."
-    )
+    description = "End-to-end distance between two selected atoms."
     produces = ("timeseries", "table", "plot")
     Params = End2EndParams
     supports_frame_parallel = False
