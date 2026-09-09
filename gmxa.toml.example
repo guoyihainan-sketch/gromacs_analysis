@@ -7,7 +7,7 @@
 #   code defaults (shown next to each key)
 #
 # Keys not listed here keep the value from the next layer down.
-# Unknown keys are ignored.
+# Unknown keys raise an error (with a closest-field suggestion).
 
 # Minimum level written to the log file and shown on the terminal.
 # log_level = "INFO"
@@ -16,8 +16,9 @@
 # same directory as the user config file).
 # log_file = "gmx-agent.log"
 
-# Compute backend a skill runs on when it does not pin one.
-# Default: "mdanalysis" -- the only backend that needs no external binaries.
+# Compute backend a skill runs on when it does not pin one:
+# "mdanalysis", "gmx", or "auto". Default: "mdanalysis" -- the only backend
+# that needs no external binaries.
 # default_backend = "mdanalysis"
 
 # Directory under which each `gmxa run <skill>` creates a timestamped run

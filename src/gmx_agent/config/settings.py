@@ -16,13 +16,14 @@ run before `configure_logging()`, or be the very reason it never runs.
 
 from __future__ import annotations
 
+import difflib
 import os
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -87,11 +88,13 @@ class Settings(BaseSettings):
         ge=0,
         description=("Number of rotated log files to keep alongside the active one. Default: 5."),
     )
-    default_backend: str = Field(
+    default_backend: Literal["mdanalysis", "gmx", "auto"] = Field(
         default="mdanalysis",
         description=(
-            "Compute backend a skill runs on when it does not pin one. Default: "
-            "'mdanalysis', the only backend that requires no external binaries."
+            "Compute backend a skill runs on when it does not pin one: "
+            "'mdanalysis', 'gmx', or 'auto'. Default: 'mdanalysis', the only "
+            "backend that requires no external binaries. 'auto' is resolved "
+            "through resolve_run_backend (same as gmxa run/plan/chat/benchmark)."
         ),
     )
     run_root: Path = Field(
@@ -304,7 +307,18 @@ def _read_toml_file(path: Path) -> dict[str, Any]:
         raise UserInputError(
             f"Invalid configuration - {path} must contain a TOML table at the top level"
         )
-    return {key: value for key, value in loaded.items() if key in Settings.model_fields}
+    unknown = sorted(key for key in loaded if key not in Settings.model_fields)
+    if unknown:
+        known = list(Settings.model_fields)
+        parts: list[str] = []
+        for key in unknown:
+            matches = difflib.get_close_matches(key, known, n=1)
+            if matches:
+                parts.append(f"{key} (did you mean {matches[0]!r}?)")
+            else:
+                parts.append(str(key))
+        raise UserInputError(f"Invalid configuration - {path} unknown setting " + ", ".join(parts))
+    return dict(loaded)
 
 
 def _validate_mapping(data: dict[str, Any]) -> Settings:

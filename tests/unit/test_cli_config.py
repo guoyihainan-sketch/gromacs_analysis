@@ -58,7 +58,7 @@ def test_config_show_names_the_winning_layer_for_each_setting(
     user_file.parent.mkdir(parents=True)
     user_file.write_text('log_file = "user.log"\n', encoding="utf-8")
     project_file = Path.cwd() / "gmxa.toml"
-    project_file.write_text('default_backend = "project-backend"\n', encoding="utf-8")
+    project_file.write_text('default_backend = "gmx"\n', encoding="utf-8")
     monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "env-runs"))
 
     result = runner.invoke(app, ["config", "show", "--set", "log_level=DEBUG"])
@@ -69,7 +69,7 @@ def test_config_show_names_the_winning_layer_for_each_setting(
     assert "source: cli (log_level)" in stdout
     assert "log_file=user.log" in stdout
     assert f"source: user ({user_file})" in stdout
-    assert "default_backend=project-backend" in stdout
+    assert "default_backend=gmx" in stdout
     assert f"source: project ({project_file})" in stdout
     assert f"run_root={tmp_path / 'env-runs'}" in stdout
     assert "source: environment (GMXA_RUN_ROOT)" in stdout

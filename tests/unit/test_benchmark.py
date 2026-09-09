@@ -18,6 +18,7 @@ from gmx_agent.core.benchmark import (
     EnvironmentInfo,
     build_dimension_result,
     collect_environment_info,
+    run_benchmark,
     run_cross_task_dimension,
     select_frame_parallel_skill,
 )
@@ -145,3 +146,23 @@ def test_run_cross_task_dimension_builds_plan_and_params_once(
     )
     assert len(plan_calls) == 1
     assert len(param_calls) == 1
+
+
+def test_auto_default_backend_does_not_raise_internal_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "gmx_agent.core.benchmark.execute_execution_plan",
+        lambda *_args, **_kwargs: [],
+    )
+    monkeypatch.setattr(
+        "gmx_agent.core.benchmark._call_frame_parallel_backend_method",
+        lambda *_args, **_kwargs: None,
+    )
+
+    run_benchmark(
+        skills=["rmsd"],
+        worker_values=[1],
+        repeats=1,
+        settings=Settings(default_backend="auto"),
+    )

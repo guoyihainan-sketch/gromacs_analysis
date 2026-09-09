@@ -262,7 +262,7 @@ Business code reads **`load_settings()`** only — direct `os.environ` access ou
 
 `core/`, `skills/`, and `backends/` also must not import `gmx_agent.mcp`. Default `uv sync` (no extras) must still run `gmxa run rmsd --demo`.
 
-Notable defaults: `default_backend=mdanalysis`, logs under `~/.gmx-agent/gmx-agent.log`, `run_root=runs` (relative to cwd). `lang` localises **`gmxa run` only**; other commands stay in English. `tool_result_max_bytes` (default 65536) caps a serialized tool-result envelope.
+Notable defaults: `default_backend=mdanalysis` (allowed values: `mdanalysis`, `gmx`, `auto` — not a free-form string), logs under `~/.gmx-agent/gmx-agent.log`, `run_root=runs` (relative to cwd). `lang` localises **`gmxa run` only**; other commands stay in English. `tool_result_max_bytes` (default 65536) caps a serialized tool-result envelope. Unknown keys in a TOML layer raise `UserInputError` naming the file path and key, with a closest-field suggestion when one is obvious. `gmxa benchmark` resolves `default_backend` through `resolve_run_backend`, the same as `run` / `plan` / `chat`.
 
 ### Why not environment-only configuration?
 

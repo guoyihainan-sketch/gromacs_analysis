@@ -32,7 +32,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from gmx_agent.backends.registry import resolve_backend
+from gmx_agent.backends.resolution import resolve_run_backend
 from gmx_agent.config.settings import Settings, load_settings
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
 from gmx_agent.core.errors import InternalError
@@ -182,6 +182,15 @@ def _fresh_trace_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def _resolved_backend_name(settings: Settings, skills: Sequence[str]) -> str:
+    required = frozenset().union(*(get_skill(name).required_capabilities for name in skills))
+    return resolve_run_backend(
+        settings.default_backend,
+        prefer_gmx=settings.prefer_gmx,
+        required_capabilities=required,
+    ).backend.name
+
+
 def _measure_cross_task_samples(
     plan: ExecutionPlan,
     params_by_skill: dict[str, BaseModel],
@@ -189,6 +198,7 @@ def _measure_cross_task_samples(
     workers: int,
     repeats: int,
     settings: Settings,
+    backend_name: str,
 ) -> list[float]:
     samples: list[float] = []
     for _ in range(repeats):
@@ -201,7 +211,7 @@ def _measure_cross_task_samples(
                 params_by_skill=params_by_skill,
                 trace_id=trace_id,
                 run_dir=Path(tmp_dir),
-                backend_name=settings.default_backend,
+                backend_name=backend_name,
                 settings=settings,
                 strict_hash=False,
                 max_workers=workers,
@@ -223,10 +233,17 @@ def run_cross_task_dimension(
     # auto-adds `pca` (see `build_execution_plan`), and `execute_execution_plan`
     # needs a params entry for every step it actually runs, not just the
     # ones the caller named on the command line.
-    params_by_skill = build_params_for_skills([step.skill for step in plan.steps], {"demo": True})
+    plan_skills = [step.skill for step in plan.steps]
+    backend_name = _resolved_backend_name(settings, plan_skills)
+    params_by_skill = build_params_for_skills(plan_skills, {"demo": True})
     duration_samples = [
         _measure_cross_task_samples(
-            plan, params_by_skill, workers=workers, repeats=repeats, settings=settings
+            plan,
+            params_by_skill,
+            workers=workers,
+            repeats=repeats,
+            settings=settings,
+            backend_name=backend_name,
         )
         for workers in worker_values
     ]
@@ -259,11 +276,15 @@ def _measure_frame_parallel_samples(
     *,
     workers: int,
     repeats: int,
-    backend_name: str,
+    settings: Settings,
 ) -> list[float]:
     method_name = FRAME_PARALLEL_BACKEND_METHODS[skill_name]
     topology, trajectory = resolve_demo_trajectory_files()
-    backend = resolve_backend(backend_name)
+    backend = resolve_run_backend(
+        settings.default_backend,
+        prefer_gmx=settings.prefer_gmx,
+        required_capabilities=get_skill(skill_name).required_capabilities,
+    ).backend
     method = getattr(backend, method_name)
     # workers == 1 is the serial baseline (mirrors `--no-frame-parallel`,
     # the CLI default); every higher value requests
@@ -291,11 +312,11 @@ def run_frame_parallel_dimension(
     worker_values: Sequence[int],
     *,
     repeats: int,
-    backend_name: str,
+    settings: Settings,
 ) -> DimensionResult:
     duration_samples = [
         _measure_frame_parallel_samples(
-            skill_name, workers=workers, repeats=repeats, backend_name=backend_name
+            skill_name, workers=workers, repeats=repeats, settings=settings
         )
         for workers in worker_values
     ]
@@ -334,7 +355,7 @@ def run_benchmark(
             frame_parallel_skill,
             worker_values,
             repeats=repeats,
-            backend_name=settings.default_backend,
+            settings=settings,
         )
         if frame_parallel_skill is not None
         else None

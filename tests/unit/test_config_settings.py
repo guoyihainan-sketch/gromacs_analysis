@@ -105,28 +105,28 @@ def test_highest_layer_wins_when_all_five_set_the_same_key_then_fallbacks_unwind
 ) -> None:
     user_file = Path.home() / ".gmx-agent" / "gmxa.toml"
     project_file = Path.cwd() / "gmxa.toml"
-    _write_toml(user_file, 'default_backend = "user-backend"\n')
-    _write_toml(project_file, 'default_backend = "project-backend"\n')
-    monkeypatch.setenv("GMXA_DEFAULT_BACKEND", "env-backend")
+    _write_toml(user_file, 'default_backend = "gmx"\n')
+    _write_toml(project_file, 'default_backend = "auto"\n')
+    monkeypatch.setenv("GMXA_DEFAULT_BACKEND", "mdanalysis")
 
-    resolved = resolve_settings(cli_overrides={"default_backend": "cli-backend"})
-    assert resolved.settings.default_backend == "cli-backend"
+    resolved = resolve_settings(cli_overrides={"default_backend": "auto"})
+    assert resolved.settings.default_backend == "auto"
     assert resolved.sources["default_backend"].layer == "cli"
 
     resolved = resolve_settings()
-    assert resolved.settings.default_backend == "env-backend"
+    assert resolved.settings.default_backend == "mdanalysis"
     assert resolved.sources["default_backend"].layer == "environment"
     assert resolved.sources["default_backend"].origin == "GMXA_DEFAULT_BACKEND"
 
     monkeypatch.delenv("GMXA_DEFAULT_BACKEND")
     resolved = resolve_settings()
-    assert resolved.settings.default_backend == "project-backend"
+    assert resolved.settings.default_backend == "auto"
     assert resolved.sources["default_backend"].layer == "project"
     assert resolved.sources["default_backend"].origin == str(project_file)
 
     project_file.unlink()
     resolved = resolve_settings()
-    assert resolved.settings.default_backend == "user-backend"
+    assert resolved.settings.default_backend == "gmx"
     assert resolved.sources["default_backend"].layer == "user"
     assert resolved.sources["default_backend"].origin == str(user_file)
 
@@ -210,12 +210,49 @@ def test_unknown_cli_override_is_rejected() -> None:
 
 
 def test_unknown_toml_keys_are_ignored() -> None:
-    _write_toml(Path.cwd() / "gmxa.toml", 'workers = 8\ndefault_backend = "from-file"\n')
+    path = Path.cwd() / "gmxa.toml"
+    _write_toml(path, 'workers = 8\ndefault_backend = "mdanalysis"\n')
+
+    with pytest.raises(UserInputError) as exc_info:
+        load_settings()
+
+    message = str(exc_info.value)
+    assert str(path) in message
+    assert "workers" in message
+
+
+def test_unknown_toml_typo_names_the_file_key_and_closest_field() -> None:
+    path = Path.cwd() / "gmxa.toml"
+    _write_toml(path, 'deafult_backend = "mdanalysis"\n')
+
+    with pytest.raises(UserInputError) as exc_info:
+        load_settings()
+
+    message = str(exc_info.value)
+    assert str(path) in message
+    assert "deafult_backend" in message
+    assert "default_backend" in message
+
+
+def test_default_backend_auto_is_accepted_from_project_file() -> None:
+    _write_toml(Path.cwd() / "gmxa.toml", 'default_backend = "auto"\n')
 
     settings = load_settings()
 
-    assert settings.default_backend == "from-file"
-    assert not hasattr(settings, "workers")
+    assert settings.default_backend == "auto"
+
+
+def test_default_backend_rejects_unknown_name() -> None:
+    path = Path.cwd() / "gmxa.toml"
+    _write_toml(path, 'default_backend = "numpy"\n')
+
+    with pytest.raises(UserInputError) as exc_info:
+        load_settings()
+
+    message = str(exc_info.value)
+    assert str(path) in message
+    assert "default_backend" in message
+    assert "numpy" in message
 
 
 def test_invalid_toml_syntax_names_the_project_file() -> None:
