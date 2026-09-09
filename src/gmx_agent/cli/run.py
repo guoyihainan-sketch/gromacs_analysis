@@ -11,7 +11,11 @@ from __future__ import annotations
 import typer
 
 from gmx_agent.cli.run_commands import register_skill_commands
-from gmx_agent.cli.run_execute import _persist_interrupted_and_exit, run_from_targets
+from gmx_agent.cli.run_execute import (
+    _persist_interrupted_and_exit,
+    persist_interrupted_and_exit,
+    run_from_targets,
+)
 from gmx_agent.cli.run_group import RunSkillGroup
 from gmx_agent.cli.run_output import (
     _announce_interrupted,
@@ -37,6 +41,7 @@ __all__ = [
     "_emit_json_output",
     "_json_output_mode",
     "_persist_interrupted_and_exit",
+    "persist_interrupted_and_exit",
     "_print_result",
     "_rich_terminal_output",
     "_status_console",

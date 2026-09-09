@@ -220,6 +220,62 @@ def test_chat_reports_model_error_without_crashing_session(monkeypatch: pytest.M
 
     result = runner.invoke(app, ["chat"], input="do something\nexit\n")
 
-    assert result.exit_code == 0, result.output
+    # Failed turns must surface to scripted callers after a normal session end.
+    assert result.exit_code == 1, result.output
+    assert "error:" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_chat_keyboard_interrupt_during_execute_turn_exits_130_with_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from gmx_agent.core.run_directory import (
+        MANIFEST_FILENAME,
+        PLAN_FILENAME,
+        REPORT_FILENAME,
+        TRACE_FILENAME,
+    )
+    from gmx_agent.core.run_lifecycle import execute_plan as real_execute_plan
+
+    monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
+    responses = iter([_plan_json(skill="rmsd"), _plan_json(skill="rmsf")])
+    monkeypatch.setattr("gmx_agent.cli.chat.generate", lambda _prompt, **_kw: next(responses))
+
+    calls = {"n": 0}
+
+    def interrupt_on_second_turn(*args: object, **kwargs: object) -> None:
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise KeyboardInterrupt
+        real_execute_plan(*args, **kwargs)
+
+    monkeypatch.setattr("gmx_agent.cli.chat.execute_plan", interrupt_on_second_turn)
+
+    result = runner.invoke(
+        app,
+        ["chat"],
+        input="analyze the RMSD of this trajectory\nnow also compute RMSF\n",
+    )
+
+    assert result.exit_code == 130, result.output
+    run_dirs = list((Path.cwd() / "runs").iterdir())
+    assert len(run_dirs) == 1
+    run_dir = run_dirs[0]
+    for filename in (MANIFEST_FILENAME, PLAN_FILENAME, TRACE_FILENAME, REPORT_FILENAME):
+        assert (run_dir / filename).is_file()
+    trace = json.loads((run_dir / TRACE_FILENAME).read_text())
+    steps = {step["skill"]: step for step in trace["steps"]}
+    assert steps["rmsd"]["status"] == "ok"
+    assert any(step["status"] == "interrupted" for step in trace["steps"])
+    assert (run_dir / REPORT_FILENAME).read_text()
+
+
+def test_chat_failed_turn_then_eof_exits_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
+    monkeypatch.setattr("gmx_agent.cli.chat.generate", lambda _prompt, **_kw: "not valid json")
+
+    result = runner.invoke(app, ["chat"], input="do something\n")
+
+    assert result.exit_code == 1, result.output
     assert "error:" in result.output
     assert "Traceback" not in result.output

@@ -24,6 +24,7 @@ from gmx_agent.cli.run_output import (
     _summarize_and_exit,
 )
 from gmx_agent.cli.state import AppState
+from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.dag import build_execution_plan
 from gmx_agent.core.errors import GmxAgentError, InternalError, classify
@@ -58,6 +59,43 @@ def _failed_step(skill: str, error: GmxAgentError, *, duration_s: float = 0.0) -
     )
 
 
+def persist_interrupted_and_exit(
+    *,
+    started: StartedRun,
+    trace_id: str,
+    settings: Settings,
+    locale: Locale,
+    trace_steps: list[TraceStep],
+    input_files: list[InputFile],
+    output_format: str = "text",
+    target: str | None = None,
+) -> None:
+    """Finish the run directory for a `KeyboardInterrupt`/`SystemExit` (SIGINT's
+    standard exit code): all four metadata files complete and parsable, then
+    exit 130 with a one-line `--resume` hint instead of a bare traceback.
+
+    Shared by `gmxa run` and `gmxa chat` so an interrupt never leaves a reused
+    run directory looking like a successful complete session.
+    """
+    persist_interrupted_metadata(
+        started,
+        trace_id=trace_id,
+        settings=settings,
+        trace_steps=trace_steps,
+        input_files=input_files,
+    )
+    envelope_target = target if target is not None else started.plan.targets[-1]
+    if _json_output_mode(output_format):
+        _emit_tool_result_json_from_run_dir(
+            started.run_dir,
+            target=envelope_target,
+            max_bytes=settings.tool_result_max_bytes,
+        )
+    else:
+        _announce_interrupted(started.run_dir, locale)
+    raise typer.Exit(code=130)
+
+
 def _persist_interrupted_and_exit(
     *,
     started: StartedRun,
@@ -68,26 +106,16 @@ def _persist_interrupted_and_exit(
     output_format: str = "text",
     target: str,
 ) -> None:
-    """Finish the run directory for a `KeyboardInterrupt`/`SystemExit` (SIGINT's
-    standard exit code): all four metadata files complete and parsable, then
-    exit 130 with a one-line `--resume` hint instead of a bare traceback.
-    """
-    persist_interrupted_metadata(
-        started,
+    persist_interrupted_and_exit(
+        started=started,
         trace_id=state.trace_id,
         settings=state.settings,
+        locale=locale,
         trace_steps=trace_steps,
         input_files=input_files,
+        output_format=output_format,
+        target=target,
     )
-    if _json_output_mode(output_format):
-        _emit_tool_result_json_from_run_dir(
-            started.run_dir,
-            target=target,
-            max_bytes=state.settings.tool_result_max_bytes,
-        )
-    else:
-        _announce_interrupted(started.run_dir, locale)
-    raise typer.Exit(code=130)
 
 
 def run_from_targets(

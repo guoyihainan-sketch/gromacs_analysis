@@ -27,11 +27,13 @@ import typer
 
 from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
+from gmx_agent.cli.run_execute import persist_interrupted_and_exit
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.dag import build_execution_plan
 from gmx_agent.core.errors import UserInputError, classify
+from gmx_agent.core.i18n import resolve_locale
 from gmx_agent.core.plan import (
     UserPlan,
     extract_json_from_model_text,
@@ -52,6 +54,7 @@ from gmx_agent.core.run_lifecycle import (
     StartedRun,
     execute_plan,
     finalize_successful_outcome,
+    interrupted_trace_steps,
     persist_run_metadata,
     prepare_started_run,
 )
@@ -183,20 +186,34 @@ def execute_turn(
     session.created_at = started.created_at
 
     outcome = RunOutcome(executions=[], all_input_files=list(session.input_files))
-    execute_plan(
-        plan,
-        params_by_skill=params_by_skill,
-        trace_id=trace_id,
-        started=started,
-        strict_hash=False,
-        workers=workers,
-        frame_parallel=frame_parallel,
-        previous_trace=previous_trace,
-        use_process_pool=len(plan.targets) > 1,
-        outcome=outcome,
-        settings=settings,
-        step_timeout_s=step_timeout if step_timeout is not None else settings.step_timeout_s,
-    )
+    try:
+        execute_plan(
+            plan,
+            params_by_skill=params_by_skill,
+            trace_id=trace_id,
+            started=started,
+            strict_hash=False,
+            workers=workers,
+            frame_parallel=frame_parallel,
+            previous_trace=previous_trace,
+            use_process_pool=len(plan.targets) > 1,
+            outcome=outcome,
+            settings=settings,
+            step_timeout_s=step_timeout if step_timeout is not None else settings.step_timeout_s,
+        )
+    except BaseException as exc:
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+            session.trace_steps.extend(interrupted_trace_steps(started, outcome))
+            session.save(started.run_dir / SESSION_FILENAME)
+            persist_interrupted_and_exit(
+                started=started,
+                trace_id=trace_id,
+                settings=settings,
+                locale=resolve_locale(settings),
+                trace_steps=list(session.trace_steps),
+                input_files=outcome.all_input_files,
+            )
+        raise
     outcome, new_trace_steps, deduped_inputs = finalize_successful_outcome(started, outcome)
     _apply_turn_results(session, outcome)
     session.input_files = list(deduped_inputs)
@@ -316,12 +333,16 @@ def run_chat_loop(
     text_generator = generate_text or (lambda prompt: generate(prompt, settings=state.settings))
 
     typer.echo(_WELCOME_TEXT)
+    any_turn_failed = False
     while True:
         try:
             message = read_input("gmxa> ").strip()
         except EOFError:
             typer.echo("")
             break
+        except KeyboardInterrupt:
+            typer.echo("")
+            continue
         if not message:
             continue
         lowered = message.lower()
@@ -349,15 +370,22 @@ def run_chat_loop(
             )
         except typer.Exit:
             raise
-        except Exception as exc:
+        except BaseException as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise typer.Exit(code=130) from exc
+            if not isinstance(exc, Exception):
+                raise
             error = classify(exc)
             typer.echo(f"error: {error.message}")
             session.record_message("assistant", f"error: {error.message}")
+            any_turn_failed = True
             continue
 
         summary = _summarize_trace_steps(trace_steps)
         typer.echo(summary)
         session.record_message("assistant", summary)
+    if any_turn_failed:
+        raise typer.Exit(code=1)
 
 
 def chat_command(
@@ -432,6 +460,8 @@ def chat_command(
         )
     except typer.Exit:
         raise
+    except (KeyboardInterrupt, SystemExit) as exc:
+        raise typer.Exit(code=130) from exc
     except Exception as exc:  # pragma: no cover -- defensive; turn errors are caught in-loop
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
 

@@ -57,8 +57,8 @@ The same skills are also MCP tools (`uv sync --extra mcp`, then `gmxa-mcp` or `p
 | Code | Meaning |
 |------|---------|
 | `0` | Success |
-| `1` | Failure (user input, backend, or internal error) |
-| `130` | Interrupted (Ctrl-C / SIGINT). `gmxa plan` / `chat` / `benchmark` re-raise `typer.Exit` instead of remapping it to exit 1. |
+| `1` | Failure (user input, backend, or internal error). `gmxa chat` also exits 1 if any turn failed, even when the session ends normally (`exit` / EOF). |
+| `130` | Interrupted (Ctrl-C / SIGINT). `gmxa run` and `gmxa chat` persist interrupted run-directory metadata (prior successful steps kept) and exit 130. Ctrl-C at the chat prompt starts a new prompt instead of aborting. `gmxa plan` / `benchmark` re-raise `typer.Exit` instead of remapping it to exit 1. |
 
 Explore from there:
 
