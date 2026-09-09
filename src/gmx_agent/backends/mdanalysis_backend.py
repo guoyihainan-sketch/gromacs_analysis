@@ -88,6 +88,25 @@ def _select_atoms_or_raise(
     return atomgroup
 
 
+def _require_hbond_topology(universe: mda.Universe) -> None:
+    """HydrogenBondAnalysis needs charges and bonds; say so before it runs."""
+    missing: list[str] = []
+    try:
+        _ = universe.atoms.charges
+    except NoDataError:
+        missing.append("charges")
+    try:
+        _ = universe.atoms.bonds
+    except NoDataError:
+        missing.append("bonds")
+    if missing:
+        needed = " and ".join(missing)
+        raise UserInputError(
+            f"Hydrogen-bond analysis needs topology {needed}. Use a .tpr or "
+            ".psf with charges and bonds; .gro/.pdb files do not provide them."
+        )
+
+
 class MDAnalysisBackend(Backend):
     name = "mdanalysis"
     capabilities = frozenset(
@@ -171,6 +190,7 @@ class MDAnalysisBackend(Backend):
         n_workers: int | None = None,
     ) -> HbondBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
+        _require_hbond_topology(universe)
         n_frames = universe.trajectory.n_frames
 
         analysis = HydrogenBondAnalysis(

@@ -7,6 +7,7 @@ import pytest
 
 from gmx_agent.backends import mdanalysis_backend as backend_module
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
+from gmx_agent.core.errors import UserInputError
 
 
 def test_compute_hbonds_returns_positive_counts_and_ranked_pairs() -> None:
@@ -66,3 +67,40 @@ def test_compute_hbonds_accumulates_by_frame_number_not_by_list_index(
     assert result.hbond_count[0] == 2
     assert result.hbond_count[97] == 1
     assert sum(result.hbond_count) == 3
+
+
+def _write_pdb_like_trajectory(tmp_path: Path) -> tuple[Path, Path]:
+    import MDAnalysis as mda  # noqa: N813
+    from MDAnalysis.coordinates.DCD import DCDWriter
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    n_atoms = 3
+    topology = tmp_path / "no_charges.pdb"
+    trajectory = tmp_path / "no_charges.dcd"
+    frame = np.array(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        dtype=np.float32,
+    )
+    universe = mda.Universe.empty(n_atoms=n_atoms, n_residues=1, atom_resindex=[0] * n_atoms)
+    universe.add_TopologyAttr("name", ["N", "H", "O"])
+    universe.add_TopologyAttr("resname", ["GLY"])
+    universe.load_new(frame.reshape(1, n_atoms, 3), format=MemoryReader)
+    universe.atoms.write(topology)
+
+    with DCDWriter(str(trajectory), n_atoms) as writer:
+        for _ts in universe.trajectory:
+            writer.write(universe)
+    return topology, trajectory
+
+
+def test_compute_hbonds_topology_without_charges_or_bonds_is_user_input_error(
+    tmp_path: Path,
+) -> None:
+    topology, trajectory = _write_pdb_like_trajectory(tmp_path)
+
+    with pytest.raises(UserInputError, match=r"(?i)(tpr|psf).*(charges|bonds)") as captured:
+        MDAnalysisBackend().compute_hbonds(topology=topology, trajectory=trajectory)
+
+    message = str(captured.value)
+    assert "charges" in message.lower()
+    assert "bonds" in message.lower()
