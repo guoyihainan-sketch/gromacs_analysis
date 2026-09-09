@@ -431,3 +431,52 @@ def test_plan_max_steps_without_react_is_rejected() -> None:
     assert result.exit_code != 0, result.output
     assert "--max-steps" in result.output
     assert "--react" in result.output
+
+
+def test_plan_from_file_workers_reaches_run_from_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    def spy(*_args: object, **kwargs: object) -> None:
+        seen.update(kwargs)
+
+    monkeypatch.setattr("gmx_agent.cli.plan.run_from_targets", spy)
+    plan_path = _write_plan_file(
+        tmp_path,
+        steps=[
+            {
+                "skill": "rmsd",
+                "params": {"demo": True},
+                "rationale": "RMSD",
+            },
+            {
+                "skill": "rmsf",
+                "params": {"demo": True},
+                "rationale": "RMSF",
+            },
+        ],
+    )
+
+    result = runner.invoke(app, ["plan", "--from-file", str(plan_path), "--workers", "4"])
+
+    assert result.exit_code == 0, result.output
+    assert seen["workers"] == 4
+
+
+def test_root_verbose_plan_from_file_is_accepted(tmp_path: Path) -> None:
+    plan_path = _write_plan_file(
+        tmp_path,
+        steps=[
+            {
+                "skill": "rmsd",
+                "params": {"demo": True},
+                "rationale": "dry-run under root verbose",
+            }
+        ],
+    )
+
+    result = runner.invoke(app, ["--verbose", "plan", "--from-file", str(plan_path), "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "No such option" not in result.output

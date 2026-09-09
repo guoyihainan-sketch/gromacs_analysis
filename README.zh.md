@@ -146,6 +146,8 @@ graph TD
 
 `--backend mdanalysis|gmx|auto` 在 `gmxa run`、`gmxa plan`（含 `--from-file`、`--dry-run`、`--react`）和 `gmxa chat` 上选择计算后端。若请求的后端不可用，运行会回退，并把警告记在技能结果（以及 `trace.json`）里，而不是单独打印一行 `WARNING:`。
 
+`gmxa run`、`gmxa plan` 与 `gmxa chat` 共用同一组执行选项：`--workers`、`--step-timeout`、`--frame-parallel`、`--backend`、`--output`、`--strict-hash`、`--resume`。`gmxa plan --from-file … --workers 4` 会传到进程池的 worker 数。`gmxa chat --output json` 可被接受，并使用与 `gmxa run --output json` 相同的信封。`--verbose` 只挂在根 callback 上（`gmxa --verbose plan --from-file …`），子命令后的 `gmxa plan --verbose` 不是合法选项。
+
 ## 能力与验证状态
 
 三档，如实标注，不为了好看虚报：

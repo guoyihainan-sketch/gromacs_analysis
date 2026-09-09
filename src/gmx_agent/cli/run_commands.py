@@ -17,18 +17,12 @@ from gmx_agent.skills.registry import all_skills
 
 
 def _common_run_parameters() -> list[inspect.Parameter]:
+    """Shared execution options for `gmxa run`, `gmxa plan`, and `gmxa chat`.
+
+    `--verbose` is not in this set: it lives only on the root callback
+    (`gmxa --verbose plan ...`).
+    """
     return [
-        inspect.Parameter("ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context),
-        inspect.Parameter(
-            "verbose",
-            inspect.Parameter.KEYWORD_ONLY,
-            default=typer.Option(
-                False,
-                "--verbose",
-                help="On error, print the full traceback instead of a one-line summary.",
-            ),
-            annotation=bool,
-        ),
         inspect.Parameter(
             "resume",
             inspect.Parameter.KEYWORD_ONLY,
@@ -131,7 +125,6 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
 
     def _command(
         ctx: typer.Context,
-        verbose: bool = False,
         resume: Path | None = None,
         strict_hash: bool = False,
         workers: int | None = None,
@@ -144,7 +137,6 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         run_from_targets(
             ctx,
             [skill_cls.name],
-            verbose=verbose,
             resume=resume,
             strict_hash=strict_hash,
             workers=workers,
@@ -157,7 +149,13 @@ def _build_run_command(skill_cls: type[Skill[Any]]) -> Any:
         )
 
     _command.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
-        [*_common_run_parameters(), *params_signature.parameters.values()]
+        [
+            inspect.Parameter(
+                "ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context
+            ),
+            *_common_run_parameters(),
+            *params_signature.parameters.values(),
+        ]
     )
     _command.__doc__ = skill_cls.description
     _command.__name__ = f"run_{skill_cls.name}"
@@ -192,7 +190,6 @@ def _build_multi_run_command() -> Any:
     def _multi_command(
         ctx: typer.Context,
         skills: list[str],
-        verbose: bool = False,
         resume: Path | None = None,
         strict_hash: bool = False,
         workers: int | None = None,
@@ -205,7 +202,6 @@ def _build_multi_run_command() -> Any:
         run_from_targets(
             ctx,
             skills,
-            verbose=verbose,
             resume=resume,
             strict_hash=strict_hash,
             workers=workers,
@@ -225,7 +221,14 @@ def _build_multi_run_command() -> Any:
         annotation=list[str],
     )
     _multi_command.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
-        [skills_parameter, *_common_run_parameters(), *params_signature.parameters.values()]
+        [
+            skills_parameter,
+            inspect.Parameter(
+                "ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context
+            ),
+            *_common_run_parameters(),
+            *params_signature.parameters.values(),
+        ]
     )
     _multi_command.__doc__ = (
         "Run multiple analysis skills in parallel when they have no dependencies."

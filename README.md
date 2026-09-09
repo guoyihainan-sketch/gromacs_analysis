@@ -190,6 +190,14 @@ If the requested backend is unavailable, the run falls back and records the
 warning on the skill result (and in `trace.json`) instead of printing a separate
 `WARNING:` line.
 
+`gmxa run`, `gmxa plan`, and `gmxa chat` share the same execution flags:
+`--workers`, `--step-timeout`, `--frame-parallel`, `--backend`, `--output`,
+`--strict-hash`, and `--resume`. `gmxa plan --from-file … --workers 4` reaches
+the process-pool worker count. `gmxa chat --output json` is accepted and emits
+the same run envelope as `gmxa run --output json`. `--verbose` lives only on
+the root callback (`gmxa --verbose plan --from-file …`), not on the
+subcommand (`gmxa plan --verbose` is not an option).
+
 ## Capabilities and verification status
 
 Three tiers, applied honestly rather than aspirationally:

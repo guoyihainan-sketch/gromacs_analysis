@@ -270,6 +270,18 @@ def test_chat_keyboard_interrupt_during_execute_turn_exits_130_with_metadata(
     assert (run_dir / REPORT_FILENAME).read_text()
 
 
+def test_chat_accepts_output_json_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
+    monkeypatch.setattr(
+        "gmx_agent.cli.chat.generate", lambda _prompt, **_kw: _plan_json(skill="rmsd")
+    )
+
+    result = runner.invoke(app, ["chat", "--output", "json"], input="analyze RMSD\nexit\n")
+
+    assert result.exit_code == 0, result.output
+    assert "No such option" not in result.output
+
+
 def test_chat_failed_turn_then_eof_exits_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("gmx_agent.cli.chat.is_llm_available", lambda _settings: True)
     monkeypatch.setattr("gmx_agent.cli.chat.generate", lambda _prompt, **_kw: "not valid json")

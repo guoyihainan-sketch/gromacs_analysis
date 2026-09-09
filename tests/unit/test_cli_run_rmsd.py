@@ -126,17 +126,12 @@ def test_run_rmsd_shows_traceback_only_with_verbose_before_the_subcommand() -> N
     assert "Traceback" in result.output
 
 
-def test_run_rmsd_shows_traceback_only_with_verbose_after_the_subcommand() -> None:
-    # --verbose must also work where a user naturally re-types it: appended
-    # to the failing command they just ran, not just before `run`.
-    bad_selection = "totally not valid @@@ syntax((("
-
-    result = runner.invoke(
-        app, ["run", "rmsd", "--demo", "--selection", bad_selection, "--verbose"]
-    )
+def test_run_rmsd_verbose_after_subcommand_is_root_only() -> None:
+    # --verbose lives on the root callback: `gmxa --verbose run ...`.
+    result = runner.invoke(app, ["run", "rmsd", "--demo", "--verbose"])
 
     assert result.exit_code != 0
-    assert "Traceback" in result.output
+    assert "no such option" in result.output.lower()
 
 
 def test_bad_settings_env_var_fails_with_prose_and_trace_id_no_traceback(

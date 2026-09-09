@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
 import io
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
 
 import typer
 from pydantic import BaseModel
@@ -14,7 +14,9 @@ from rich.tree import Tree
 
 from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
+from gmx_agent.cli.run_commands import _common_run_parameters
 from gmx_agent.cli.run_execute import run_from_targets
+from gmx_agent.cli.run_output import RunOutputFormat
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
@@ -159,6 +161,12 @@ def _execute_user_plan(
     *,
     generation: PlanGenerationResult,
     backend_choice: str | None = None,
+    workers: int | None = None,
+    step_timeout: float | None = None,
+    frame_parallel: bool = False,
+    strict_hash: bool = False,
+    resume: Path | None = None,
+    output_format: str = "text",
 ) -> None:
     targets = [step.skill for step in user_plan.steps]
     execution_plan = build_execution_plan(targets, get_skill=get_skill)
@@ -171,6 +179,12 @@ def _execute_user_plan(
         generation=generation.to_plan_json_metadata(),
         params_by_skill=params_for_execution_plan(user_plan, execution_plan),
         backend_choice=backend_choice,
+        workers=workers,
+        step_timeout=step_timeout,
+        frame_parallel=frame_parallel,
+        strict_hash=strict_hash,
+        resume=resume,
+        output_format=output_format,
     )
 
 
@@ -249,56 +263,79 @@ def _run_react_mode(
     _print_react_result(result, run_dir)
 
 
+def _plan_unique_parameters() -> list[inspect.Parameter]:
+    return [
+        inspect.Parameter("ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context),
+        inspect.Parameter(
+            "request",
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            default=typer.Argument(None, help="Natural-language analysis request."),
+            annotation=str | None,
+        ),
+        inspect.Parameter(
+            "from_file",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(None, "--from-file", help="Path to a YAML plan file."),
+            annotation=Path | None,
+        ),
+        inspect.Parameter(
+            "dry_run",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                False, "--dry-run", help="Print the expanded execution graph without running it."
+            ),
+            annotation=bool,
+        ),
+        inspect.Parameter(
+            "react",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                False,
+                "--react",
+                help=(
+                    "EXPERIMENTAL, off by default: let the model choose skills one at a "
+                    "time and decide for itself when the request is satisfied, instead "
+                    "of generating one plan and executing it deterministically. See "
+                    "README's 'Experimental: ReAct mode' section before using this."
+                ),
+            ),
+            annotation=bool,
+        ),
+        inspect.Parameter(
+            "max_steps",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                None,
+                "--max-steps",
+                min=1,
+                help=(
+                    "Requires --react: hard cap on autonomous steps before the loop is "
+                    f"forcibly stopped. Default with --react: {DEFAULT_MAX_STEPS}."
+                ),
+            ),
+            annotation=int | None,
+        ),
+    ]
+
+
 def plan_command(
     ctx: typer.Context,
-    request: Annotated[
-        str | None,
-        typer.Argument(help="Natural-language analysis request."),
-    ] = None,
-    from_file: Annotated[
-        Path | None,
-        typer.Option("--from-file", help="Path to a YAML plan file."),
-    ] = None,
-    dry_run: Annotated[
-        bool,
-        typer.Option("--dry-run", help="Print the expanded execution graph without running it."),
-    ] = False,
-    react: Annotated[
-        bool,
-        typer.Option(
-            "--react",
-            help=(
-                "EXPERIMENTAL, off by default: let the model choose skills one at a "
-                "time and decide for itself when the request is satisfied, instead "
-                "of generating one plan and executing it deterministically. See "
-                "README's 'Experimental: ReAct mode' section before using this."
-            ),
-        ),
-    ] = False,
-    max_steps: Annotated[
-        int | None,
-        typer.Option(
-            "--max-steps",
-            min=1,
-            help=(
-                "Requires --react: hard cap on autonomous steps before the loop is "
-                f"forcibly stopped. Default with --react: {DEFAULT_MAX_STEPS}."
-            ),
-        ),
-    ] = None,
-    backend: Annotated[
-        str | None,
-        typer.Option(
-            "--backend",
-            help=(
-                "Compute backend: mdanalysis (default path), gmx (native GROMACS "
-                "when installed), or auto (respect prefer_gmx in config)."
-            ),
-        ),
-    ] = None,
+    request: str | None = None,
+    from_file: Path | None = None,
+    dry_run: bool = False,
+    react: bool = False,
+    max_steps: int | None = None,
+    resume: Path | None = None,
+    strict_hash: bool = False,
+    workers: int | None = None,
+    step_timeout: float | None = None,
+    frame_parallel: bool = False,
+    backend: str | None = None,
+    output: RunOutputFormat = RunOutputFormat.text,
 ) -> None:
     """Load or generate a plan, expand dependencies, preview or execute."""
     state: AppState = ctx.obj
+    output_format = output.value
     try:
         if from_file is not None and request is not None:
             raise UserInputError(
@@ -362,7 +399,18 @@ def plan_command(
             return
 
         if generation is not None:
-            _execute_user_plan(ctx, user_plan, generation=generation, backend_choice=backend)
+            _execute_user_plan(
+                ctx,
+                user_plan,
+                generation=generation,
+                backend_choice=backend,
+                workers=workers,
+                step_timeout=step_timeout,
+                frame_parallel=frame_parallel,
+                strict_hash=strict_hash,
+                resume=resume,
+                output_format=output_format,
+            )
             return
 
         run_from_targets(
@@ -373,8 +421,19 @@ def plan_command(
             use_process_pool=len(targets) > 1,
             params_by_skill=params_by_skill,
             backend_choice=backend,
+            workers=workers,
+            step_timeout=step_timeout,
+            frame_parallel=frame_parallel,
+            strict_hash=strict_hash,
+            resume=resume,
+            output_format=output_format,
         )
     except typer.Exit:
         raise
     except Exception as exc:
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
+
+
+plan_command.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+    [*_plan_unique_parameters(), *_common_run_parameters()]
+)

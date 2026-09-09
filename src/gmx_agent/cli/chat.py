@@ -18,16 +18,22 @@ expansion or skill execution.
 
 from __future__ import annotations
 
+import inspect
 import readline  # noqa: F401 -- import side effect: gives input() history + line editing (Unix)
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
 
 import typer
 
 from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
+from gmx_agent.cli.run_commands import _common_run_parameters
 from gmx_agent.cli.run_execute import persist_interrupted_and_exit
+from gmx_agent.cli.run_output import (
+    RunOutputFormat,
+    _emit_tool_result_json,
+    _emit_tool_result_json_from_run_dir,
+)
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import InputFile
@@ -150,6 +156,8 @@ def execute_turn(
     frame_parallel: bool = False,
     step_timeout: float | None = None,
     backend_choice: str | None = None,
+    strict_hash: bool = False,
+    output_format: str = "text",
 ) -> list[TraceStep]:
     """Run every skill in `user_plan` (dependency-expanded) against the
     session's single, reused run directory, updating `session` in place.
@@ -192,7 +200,7 @@ def execute_turn(
             params_by_skill=params_by_skill,
             trace_id=trace_id,
             started=started,
-            strict_hash=False,
+            strict_hash=strict_hash,
             workers=workers,
             frame_parallel=frame_parallel,
             previous_trace=previous_trace,
@@ -212,6 +220,8 @@ def execute_turn(
                 locale=resolve_locale(settings),
                 trace_steps=list(session.trace_steps),
                 input_files=outcome.all_input_files,
+                output_format=output_format,
+                target=targets[-1],
             )
         raise
     outcome, new_trace_steps, deduped_inputs = finalize_successful_outcome(started, outcome)
@@ -316,6 +326,8 @@ def run_chat_loop(
     step_timeout: float | None = None,
     backend_choice: str | None = None,
     resume_session: Path | None = None,
+    strict_hash: bool = False,
+    output_format: str = "text",
 ) -> None:
     """The interactive REPL. `read_input`/`generate_text` are injectable so
     tests can drive a session without a terminal or a real inference
@@ -367,6 +379,8 @@ def run_chat_loop(
                 frame_parallel=frame_parallel,
                 step_timeout=step_timeout,
                 backend_choice=backend_choice,
+                strict_hash=strict_hash,
+                output_format=output_format,
             )
         except typer.Exit:
             raise
@@ -384,67 +398,39 @@ def run_chat_loop(
         summary = _summarize_trace_steps(trace_steps)
         typer.echo(summary)
         session.record_message("assistant", summary)
+    if output_format == "json":
+        envelope_target = session.trace_steps[-1].skill if session.trace_steps else "<chat>"
+        if session.run_dir is not None:
+            _emit_tool_result_json_from_run_dir(
+                session.run_dir,
+                target=envelope_target,
+                max_bytes=state.settings.tool_result_max_bytes,
+            )
+        else:
+            _emit_tool_result_json(
+                target=envelope_target,
+                executions=[],
+                trace_id=state.trace_id,
+                run_dir=None,
+                max_bytes=state.settings.tool_result_max_bytes,
+            )
     if any_turn_failed:
         raise typer.Exit(code=1)
 
 
 def chat_command(
     ctx: typer.Context,
-    workers: Annotated[
-        int | None,
-        typer.Option(
-            "--workers",
-            min=1,
-            help=(
-                "L1 process-pool size for multi-skill turns, and L2 "
-                "`n_workers` forwarded to `Backend.compute_*`."
-            ),
-        ),
-    ] = None,
-    step_timeout: Annotated[
-        float | None,
-        typer.Option(
-            "--step-timeout",
-            min=0.001,
-            help=(
-                "Maximum seconds each skill step may run before termination. "
-                "Default: unlimited. Applies per step, not per session."
-            ),
-        ),
-    ] = None,
-    frame_parallel: Annotated[
-        bool,
-        typer.Option(
-            "--frame-parallel/--no-frame-parallel",
-            help=(
-                "Split trajectory frames across worker processes within each "
-                "analysis that supports frame-level parallelism. Off by default."
-            ),
-        ),
-    ] = False,
-    backend: Annotated[
-        str | None,
-        typer.Option(
-            "--backend",
-            help=(
-                "Compute backend: mdanalysis (default path), gmx (native GROMACS "
-                "when installed), or auto (respect prefer_gmx in config)."
-            ),
-        ),
-    ] = None,
-    resume_session: Annotated[
-        Path | None,
-        typer.Option(
-            "--resume-session",
-            help=(
-                "Continue a previous `gmxa chat` session from its run directory "
-                "(or the directory name / short id under the run root). Reloads "
-                "session.json and reuses that run directory."
-            ),
-        ),
-    ] = None,
+    resume: Path | None = None,
+    strict_hash: bool = False,
+    workers: int | None = None,
+    step_timeout: float | None = None,
+    frame_parallel: bool = False,
+    backend: str | None = None,
+    output: RunOutputFormat = RunOutputFormat.text,
+    resume_session: Path | None = None,
 ) -> None:
     """Start an interactive analysis session."""
+    _ = resume
     state: AppState = ctx.obj
     if not is_llm_available(state.settings):
         typer.echo(LLM_UNAVAILABLE_HINT)
@@ -457,6 +443,8 @@ def chat_command(
             step_timeout=step_timeout,
             backend_choice=backend,
             resume_session=resume_session,
+            strict_hash=strict_hash,
+            output_format=output.value,
         )
     except typer.Exit:
         raise
@@ -464,6 +452,28 @@ def chat_command(
         raise typer.Exit(code=130) from exc
     except Exception as exc:  # pragma: no cover -- defensive; turn errors are caught in-loop
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
+
+
+chat_command.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+    [
+        inspect.Parameter("ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context),
+        *_common_run_parameters(),
+        inspect.Parameter(
+            "resume_session",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                None,
+                "--resume-session",
+                help=(
+                    "Continue a previous `gmxa chat` session from its run directory "
+                    "(or the directory name / short id under the run root). Reloads "
+                    "session.json and reuses that run directory."
+                ),
+            ),
+            annotation=Path | None,
+        ),
+    ]
+)
 
 
 __all__ = [

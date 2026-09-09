@@ -122,7 +122,6 @@ def run_from_targets(
     ctx: typer.Context,
     targets: list[str],
     *,
-    verbose: bool = False,
     resume: Path | None = None,
     strict_hash: bool = False,
     workers: int | None = None,
@@ -140,7 +139,6 @@ def run_from_targets(
     **kwargs: Any,
 ) -> None:
     state: AppState = ctx.obj
-    effective_verbose = state.verbose or verbose
     locale = resolve_locale(state.settings)
     started: StartedRun | None = None
     outcome: RunOutcome | None = None
@@ -257,7 +255,7 @@ def run_from_targets(
                 run_dir=None,
                 max_bytes=state.settings.tool_result_max_bytes,
             )
-        report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
+        report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose, logger=_logger)
         return
 
     if started is None or outcome is None:
@@ -314,7 +312,7 @@ def run_from_targets(
                 configured_backend=started.backend.name,
                 max_bytes=state.settings.tool_result_max_bytes,
             )
-        report_and_exit(exc, trace_id=state.trace_id, verbose=effective_verbose, logger=_logger)
+        report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose, logger=_logger)
         return
 
     if _json_output_mode(output_format):
@@ -334,7 +332,7 @@ def run_from_targets(
     _summarize_and_exit(
         outcome.executions,
         trace_id=state.trace_id,
-        verbose=effective_verbose,
+        verbose=state.verbose,
         multi_skill=len(plan.targets) > 1,
         locale=locale,
         output_format=output_format,
