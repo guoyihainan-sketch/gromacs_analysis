@@ -87,6 +87,9 @@ def configure_logging(settings: Settings) -> None:
     """Reset and reconfigure the `gmx_agent` logger tree from `settings`."""
     logger = logging.getLogger(_LOGGER_NAME)
     logger.setLevel(settings.log_level.value)
+    # clear() drops refs without closing; RotatingFileHandler then leaks the log fd
+    for handler in logger.handlers:
+        handler.close()
     logger.handlers.clear()
     logger.propagate = False
 

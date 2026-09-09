@@ -10,6 +10,7 @@ asserts the coloured path is real, not dead code.
 from __future__ import annotations
 
 import logging
+import warnings
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -65,6 +66,17 @@ def test_file_handler_is_rotating_with_settings_driven_limits(tmp_path: Path) ->
     assert len(file_handlers) == 1
     assert file_handlers[0].maxBytes == 12_345
     assert file_handlers[0].backupCount == 3
+
+
+def test_reconfigure_closes_previous_log_file_handle(tmp_path: Path) -> None:
+    settings = Settings(log_file=tmp_path / "gmx-agent.log")
+    configure_logging(settings)
+    logging.getLogger(_LOGGER_NAME).info("open the delayed handler")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        configure_logging(settings)
+    leaked = [w for w in caught if issubclass(w.category, ResourceWarning)]
+    assert leaked == []
 
 
 def test_log_file_actually_rotates_once_max_bytes_is_exceeded(tmp_path: Path) -> None:

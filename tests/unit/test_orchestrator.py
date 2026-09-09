@@ -1552,7 +1552,10 @@ def test_process_pool_worker_writes_configured_log_file(
 ) -> None:
     """forkserver/spawn workers do not inherit parent handlers; they must configure logging."""
     log_file = tmp_path / "pool-worker.log"
-    logging.getLogger("gmx_agent").handlers.clear()
+    logger = logging.getLogger("gmx_agent")
+    for handler in logger.handlers:
+        handler.close()
+    logger.handlers.clear()
     settings = Settings(log_file=log_file)
     outcomes = execute_plan_layer(
         [log_stub_skill],

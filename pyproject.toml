@@ -114,8 +114,6 @@ filterwarnings = [
     "ignore::DeprecationWarning:MDAnalysis.*",
     "ignore::PendingDeprecationWarning:MDAnalysis.*",
     "ignore::UserWarning:MDAnalysis.*",
-    "ignore::ResourceWarning",
-    "ignore::pytest.PytestUnraisableExceptionWarning",
 ]
 
 [tool.coverage.run]
