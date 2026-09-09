@@ -195,10 +195,10 @@ def run_from_targets(
                 started,
                 trace_id=state.trace_id,
                 settings=state.settings,
-                skill_name=started.plan.steps[0].skill if started.plan.steps else targets[0],
                 duration_s=time.monotonic() - start,
                 error=error,
                 input_files=outcome.all_input_files if outcome is not None else [],
+                executions=outcome.executions if outcome is not None else None,
             )
             if _json_output_mode(output_format):
                 _emit_json_output(

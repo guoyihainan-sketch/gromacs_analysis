@@ -7,6 +7,7 @@ rendering callbacks for terminal/JSON output.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -231,18 +232,24 @@ def persist_exception_failure(
     *,
     trace_id: str,
     settings: Settings,
-    skill_name: str,
     duration_s: float,
     error: GmxAgentError,
     input_files: list[InputFile] | None = None,
+    executions: Sequence[StepExecution] | None = None,
 ) -> list[TraceStep]:
+    completed_steps = (
+        trace_steps_from_executions(list(executions), backend_name=started.backend.name)
+        if executions
+        else []
+    )
     failed_trace_steps = [
+        *completed_steps,
         failed_trace_step(
-            skill_name=skill_name,
+            skill_name="<run>",
             backend_name=started.backend.name,
             duration_s=duration_s,
             error=error,
-        )
+        ),
     ]
     write_manifest(
         started.run_dir,

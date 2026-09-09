@@ -148,10 +148,10 @@ def execute_skill_tool(
                 started,
                 trace_id=resolved_trace_id,
                 settings=resolved_settings,
-                skill_name=name,
                 duration_s=duration_s,
                 error=error,
                 input_files=outcome.all_input_files if outcome is not None else [],
+                executions=outcome.executions if outcome is not None else None,
             )
             run_dir = started.run_dir
             configured = started.backend.name

@@ -233,7 +233,7 @@ Four user-visible classes in `core/errors.py`:
 
 Everything passes through **`classify(exc)`** before reaching the CLI — one mapping from raw exceptions (`FileNotFoundError` → `UserInputError`, generic `OSError` → `BackendError`, …). `report_and_exit` appends a retry hint when `error.retry_policy` is `RetryPolicy.RETRIABLE`.
 
-`SkillStatus` in results/trace: `OK`, `FAILED`, `SKIPPED` (cache hit), `BLOCKED` (upstream failed).
+`SkillStatus` in results/trace: `OK`, `FAILED`, `SKIPPED` (cache hit), `BLOCKED` (upstream failed). An uncaught exception after some steps finished is appended as a synthetic `"<run>"` failed step; completed steps stay in `trace.json`.
 
 ### Why not MatwingsVenus-style multi-domain fault trees?
 

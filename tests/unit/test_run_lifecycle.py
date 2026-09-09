@@ -10,8 +10,10 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.dag import ExecutionPlan, PlanStep
 from gmx_agent.core.errors import BackendError
-from gmx_agent.core.run_directory import MANIFEST_FILENAME
+from gmx_agent.core.orchestrator import StepExecution
+from gmx_agent.core.run_directory import MANIFEST_FILENAME, TRACE_FILENAME
 from gmx_agent.core.run_lifecycle import StartedRun, persist_exception_failure
+from gmx_agent.core.skill import SkillResult, SkillStatus
 
 
 def test_persist_exception_failure_records_parsed_input_files(tmp_path: Path) -> None:
@@ -36,7 +38,6 @@ def test_persist_exception_failure_records_parsed_input_files(tmp_path: Path) ->
         started,
         trace_id="exc-trace",
         settings=Settings(),
-        skill_name="rmsd",
         duration_s=0.1,
         error=BackendError("boom"),
         input_files=[input_file],
@@ -46,3 +47,57 @@ def test_persist_exception_failure_records_parsed_input_files(tmp_path: Path) ->
     assert data["inputs"] == [
         {"path": str(trajectory), "size_bytes": 42, "mtime_ns": 123},
     ]
+
+
+def test_persist_exception_failure_keeps_completed_steps(tmp_path: Path) -> None:
+    """An uncaught exception must append a synthetic failure, not wipe OK steps."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    started = StartedRun(
+        run_dir=run_dir,
+        created_at="2026-01-01T00:00:00+00:00",
+        backend=resolve_backend("mdanalysis"),
+        backend_warnings=(),
+        resumed_from=None,
+        plan=ExecutionPlan(
+            targets=("rmsd", "rmsf"),
+            layers=(("rmsd",), ("rmsf",)),
+            steps=(
+                PlanStep(skill="rmsd", requires=(), auto_added=False),
+                PlanStep(skill="rmsf", requires=(), auto_added=False),
+            ),
+        ),
+    )
+    completed = StepExecution(
+        skill="rmsd",
+        result=SkillResult(
+            skill="rmsd",
+            status=SkillStatus.OK,
+            metrics={},
+            backend_used="mdanalysis",
+            duration_s=0.4,
+        ),
+        error=None,
+        duration_s=0.4,
+        fingerprint="ok-step-fingerprint-literal-001",
+        input_files=(),
+    )
+
+    persist_exception_failure(
+        started,
+        trace_id="keep-steps-trace",
+        settings=Settings(),
+        executions=[completed],
+        duration_s=0.25,
+        error=BackendError("uncaught boom"),
+    )
+
+    trace = json.loads((run_dir / TRACE_FILENAME).read_text(encoding="utf-8"))
+    steps = trace["steps"]
+    assert len(steps) == 2
+    assert steps[0]["skill"] == "rmsd"
+    assert steps[0]["status"] == "ok"
+    assert steps[0]["fingerprint"] == "ok-step-fingerprint-literal-001"
+    assert steps[1]["skill"] == "<run>"
+    assert steps[1]["status"] == "failed"
+    assert steps[1]["error"] == {"type": "BackendError", "message": "uncaught boom"}
