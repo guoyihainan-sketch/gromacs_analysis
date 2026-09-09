@@ -56,9 +56,13 @@ def describe_trajectory_inputs(
     params: TrajectoryInputParams, *, strict_hash: bool = False
 ) -> list[InputFile]:
     topology, trajectory = _resolve_input_paths(params)
+    # Always hash topology/trajectory content. (path, size, mtime) alone
+    # misses a same-size replacement that preserves mtime (`cp -p`).
+    # `--strict-hash` still hashes any additional non-trajectory inputs.
+    _ = strict_hash
     return [
-        describe_input_file(topology, strict_hash=strict_hash),
-        describe_input_file(trajectory, strict_hash=strict_hash),
+        describe_input_file(topology, strict_hash=True),
+        describe_input_file(trajectory, strict_hash=True),
     ]
 
 

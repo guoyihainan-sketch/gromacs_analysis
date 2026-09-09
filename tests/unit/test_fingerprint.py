@@ -288,3 +288,34 @@ def test_fingerprint_payload_is_canonical_json_sha256(tmp_path: Path) -> None:
         )
         == expected
     )
+
+
+def test_same_size_preserved_mtime_different_bytes_changes_trajectory_fingerprint(
+    tmp_path: Path,
+) -> None:
+    """cp -p of a same-size topology/trajectory must invalidate the step fingerprint."""
+    import os
+
+    from gmx_agent.core.fingerprint import fingerprint_for_skill_step
+    from gmx_agent.skills.rmsd.skill import RmsdParams, RmsdSkill
+
+    topology = tmp_path / "top.psf"
+    trajectory = tmp_path / "traj.dcd"
+    topology.write_bytes(b"TOPOLOGY")
+    original = b"TRAJDATA"
+    trajectory.write_bytes(original)
+    params = RmsdParams(topology=topology, trajectory=trajectory)
+    first, _ = fingerprint_for_skill_step(RmsdSkill, params, backend_name="mdanalysis")
+
+    replacement = b"TRAJXXXX"
+    assert len(replacement) == len(original)
+    assert replacement != original
+    mtime_ns = trajectory.stat().st_mtime_ns
+    atime_ns = trajectory.stat().st_atime_ns
+    trajectory.write_bytes(replacement)
+    os.utime(trajectory, ns=(atime_ns, mtime_ns))
+    assert trajectory.stat().st_size == len(original)
+    assert trajectory.stat().st_mtime_ns == mtime_ns
+
+    second, _ = fingerprint_for_skill_step(RmsdSkill, params, backend_name="mdanalysis")
+    assert first != second
