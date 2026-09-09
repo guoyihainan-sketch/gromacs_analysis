@@ -5,7 +5,7 @@
 Language models are **optional orchestration**, never an execution-layer dependency.
 
 - Analysis skills, backends, artifact writing, and run metadata must run with no inference service installed.
-- The `gmx_agent.llm` package is imported only from LLM-facing CLI paths (for example `gmxa chat`), not from skill or backend code.
+- The `gmx_agent.llm` package is imported only from LLM-facing CLI paths and the `llm/` package itself (for example `gmxa chat`, `gmxa plan`, report interpretation). `core/`, `skills/`, and `backends/` must not import it — CI `boundary_guard` rule `domain-imports-llm` enforces this, including function-local imports.
 - When Ollama is absent, or is up but `llm_model` is not in the tags list, core commands (`run`, `config show`, and others that do not require natural language) keep working; `gmxa chat` prints a one-line optional install hint and exits 1.
 - `LLMError` is reserved for failures against a **reachable** service (HTTP errors, malformed API responses), not for "nothing listening".
 - A completed scientific run never fails because the model misbehaved: report interpretation catches transport and unexpected errors (including `ValueError` / `http.client.HTTPException`) and writes a warning instead of exiting 1.

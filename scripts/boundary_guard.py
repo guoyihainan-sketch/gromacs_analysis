@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Boundary guard: fail CI when source code crosses one of the project's
 hard boundaries (shelling out unsafely, reading env vars outside the config
-module, hardcoding absolute paths, or depending on a web framework).
+module, hardcoding absolute paths, depending on a web framework, or
+domain layers importing the optional LLM package).
 
 Run directly against a set of paths (files or directories), invoked with
 the current working directory set to the repository root:
@@ -646,6 +647,49 @@ def check_core_does_not_import_cli(files: list[Path]) -> list[Violation]:
     return violations
 
 
+def _import_targets_llm(module: str | None) -> bool:
+    if module is None:
+        return False
+    return module == "gmx_agent.llm" or module.startswith("gmx_agent.llm.")
+
+
+def check_core_imports_llm(files: list[Path]) -> list[Violation]:
+    """`core/`, `skills/`, and `backends/` must not import `gmx_agent.llm`.
+
+    Language models are optional orchestration. Function-local imports are
+    still flagged: a static AST walk sees `ImportFrom` inside `FunctionDef`.
+    """
+    violations = []
+    for file in files:
+        if not _is_domain_package_file(file):
+            continue
+        tree = _safe_parse(file)
+        if tree is None:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if _import_targets_llm(alias.name):
+                        violations.append(
+                            Violation(
+                                file,
+                                node.lineno,
+                                "domain-imports-llm",
+                                f"domain layer must not import {alias.name!r}",
+                            )
+                        )
+            elif isinstance(node, ast.ImportFrom) and _import_targets_llm(node.module):
+                violations.append(
+                    Violation(
+                        file,
+                        node.lineno,
+                        "domain-imports-llm",
+                        f"domain layer must not import {node.module!r}",
+                    )
+                )
+    return violations
+
+
 def run_checks(paths: list[Path]) -> list[Violation]:
     files = _iter_python_files(paths)
     toml_files = _iter_toml_files(paths)
@@ -658,6 +702,7 @@ def run_checks(paths: list[Path]) -> list[Violation]:
     violations.extend(check_web_framework_dependencies(toml_files))
     violations.extend(check_core_does_not_import_cli(files))
     violations.extend(check_domain_does_not_import_mcp(files))
+    violations.extend(check_core_imports_llm(files))
     return violations
 
 

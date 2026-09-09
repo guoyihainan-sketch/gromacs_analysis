@@ -9,11 +9,10 @@ import pytest
 
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.plan import (
-    MAX_NL_PLAN_ATTEMPTS,
     PlanGenerationResult,
     extract_json_from_model_text,
-    generate_user_plan_from_nl,
 )
+from gmx_agent.llm.plan_gen import MAX_NL_PLAN_ATTEMPTS, generate_user_plan_from_nl
 from gmx_agent.skills.registry import all_skills
 
 

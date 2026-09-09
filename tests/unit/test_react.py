@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.react import (
     DEFAULT_MAX_STEPS,
-    build_react_prompt,
+    ReactResult,
     run_react_loop,
     write_react_trace,
 )
 from gmx_agent.core.skill import SkillContext
+from gmx_agent.llm.prompting import build_react_prompt, build_skill_catalog_text
 
 
 def _skill_ctx(tmp_path: Path) -> SkillContext:
@@ -24,6 +26,15 @@ def _skill_ctx(tmp_path: Path) -> SkillContext:
         trace_id="test-trace",
         run_dir=tmp_path,
         artifacts=ArtifactStore(),
+    )
+
+
+def _run_react_loop(request: str, **kwargs: Any) -> ReactResult:
+    return run_react_loop(
+        request,
+        skill_catalog=build_skill_catalog_text(),
+        build_prompt=build_react_prompt,
+        **kwargs,
     )
 
 
@@ -50,7 +61,7 @@ def test_react_loop_stops_when_model_declares_done(tmp_path: Path) -> None:
         calls.append(prompt)
         return responses[len(calls) - 1]
 
-    result = run_react_loop(
+    result = _run_react_loop(
         "check trajectory stability",
         generate=generate,
         skill_ctx=_skill_ctx(tmp_path),
@@ -78,7 +89,7 @@ def test_react_loop_forced_stop_at_default_step_limit_returns_completed_results(
         calls.append(prompt)
         return _run_rmsd_action()
 
-    result = run_react_loop(
+    result = _run_react_loop(
         "keep checking forever",
         generate=never_done,
         skill_ctx=_skill_ctx(tmp_path),
@@ -103,7 +114,7 @@ def test_react_loop_step_limit_is_configurable(tmp_path: Path) -> None:
         calls.append(prompt)
         return _run_rmsd_action()
 
-    result = run_react_loop(
+    result = _run_react_loop(
         "keep checking forever",
         generate=never_done,
         skill_ctx=_skill_ctx(tmp_path),
@@ -124,7 +135,7 @@ def test_react_loop_records_unparseable_output_and_continues(tmp_path: Path) -> 
         calls.append(prompt)
         return responses[len(calls) - 1]
 
-    result = run_react_loop(
+    result = _run_react_loop(
         "analyze",
         generate=generate,
         skill_ctx=_skill_ctx(tmp_path),
@@ -147,7 +158,7 @@ def test_react_loop_records_unknown_skill_and_continues(tmp_path: Path) -> None:
         calls.append(prompt)
         return responses[len(calls) - 1]
 
-    result = run_react_loop(
+    result = _run_react_loop(
         "analyze",
         generate=generate,
         skill_ctx=_skill_ctx(tmp_path),
@@ -174,7 +185,7 @@ def test_react_loop_records_invalid_params_and_continues(tmp_path: Path) -> None
         calls.append(prompt)
         return responses[len(calls) - 1]
 
-    result = run_react_loop(
+    result = _run_react_loop(
         "analyze",
         generate=generate,
         skill_ctx=_skill_ctx(tmp_path),
@@ -192,7 +203,7 @@ def test_react_loop_feeds_history_into_next_prompt(tmp_path: Path) -> None:
         prompts.append(prompt)
         return responses[len(prompts) - 1]
 
-    run_react_loop("analyze", generate=generate, skill_ctx=_skill_ctx(tmp_path))
+    _run_react_loop("analyze", generate=generate, skill_ctx=_skill_ctx(tmp_path))
 
     assert "rmsd" in prompts[1]
     assert "step 2" in prompts[1].lower()
@@ -213,7 +224,7 @@ def test_build_react_prompt_mentions_step_budget() -> None:
 
 
 def test_react_result_to_json_round_trips_shape() -> None:
-    result = run_react_loop(
+    result = _run_react_loop(
         "analyze",
         generate=lambda _prompt: _done_action("done"),
         skill_ctx=_skill_ctx(Path.cwd()),
@@ -236,7 +247,7 @@ def test_react_loop_does_not_stop_when_done_is_string_false(tmp_path: Path) -> N
         calls.append(prompt)
         return responses[len(calls) - 1]
 
-    result = run_react_loop(
+    result = _run_react_loop(
         "analyze",
         generate=generate,
         skill_ctx=_skill_ctx(tmp_path),
@@ -259,7 +270,7 @@ def test_react_loop_stops_on_time_limit_with_warning(tmp_path: Path) -> None:
         clock["t"] += 1.0
         return _run_rmsd_action()
 
-    result = run_react_loop(
+    result = _run_react_loop(
         "keep checking forever",
         generate=never_done,
         skill_ctx=_skill_ctx(tmp_path),
@@ -275,7 +286,7 @@ def test_react_loop_stops_on_time_limit_with_warning(tmp_path: Path) -> None:
 
 
 def test_write_react_trace_persists_to_disk(tmp_path: Path) -> None:
-    result = run_react_loop(
+    result = _run_react_loop(
         "analyze",
         generate=lambda _prompt: _done_action("done"),
         skill_ctx=_skill_ctx(tmp_path),

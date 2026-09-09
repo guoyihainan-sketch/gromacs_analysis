@@ -33,7 +33,6 @@ from gmx_agent.core.run_directory import TraceStep, plan_step_records
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
     StartedRun,
-    build_report_interpretation_for_outcome,
     execute_plan,
     finalize_successful_outcome,
     interrupted_trace_steps,
@@ -242,8 +241,10 @@ def run_from_targets(
             else nullcontext()
         )
         with interpretation_status:
-            interpretation = build_report_interpretation_for_outcome(
-                outcome, settings=state.settings
+            from gmx_agent.llm.interpretation import build_report_interpretation
+
+            interpretation = build_report_interpretation(
+                outcome.executions, settings=state.settings
             )
         persist_run_metadata(
             started,

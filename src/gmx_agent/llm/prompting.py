@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic.fields import FieldInfo
 
@@ -187,10 +187,79 @@ def build_chat_prompt(
         kept.pop(0)
 
 
+class _ReactHistoryRecord(Protocol):
+    action: str
+    summary: str | None
+    error: str | None
+    status: str
+    skill: str | None
+    params: dict[str, Any] | None
+    step: int
+
+
+def _history_line(record: _ReactHistoryRecord) -> str:
+    if record.action == "finish":
+        return f"declared done ({record.summary or 'no summary given'})"
+    if record.action in ("parse_error", "invalid_action"):
+        return f"action was rejected: {record.error}"
+    if record.status == "ok":
+        return f"ran skill '{record.skill}' with params {record.params} -> ok: {record.summary}"
+    return f"ran skill '{record.skill}' with params {record.params} -> failed: {record.error}"
+
+
+def build_react_prompt(
+    request: str,
+    *,
+    skill_catalog: str,
+    history: Sequence[_ReactHistoryRecord],
+    step_number: int,
+    max_steps: int,
+) -> str:
+    """Compose the prompt for one ReAct loop iteration."""
+    required = [
+        "You are a molecular dynamics analysis agent operating autonomously.",
+        "At every turn you choose exactly ONE action: run one analysis skill, "
+        "or declare that the user's request is fully satisfied.",
+        "Return ONLY valid JSON (no prose) matching ONE of these two shapes:",
+        "{",
+        '  "done": false,',
+        '  "skill": "<registered skill name>",',
+        '  "params": { ... skill-specific params, including trajectory/topology ... },',
+        '  "rationale": "why this action, right now"',
+        "}",
+        "or",
+        "{",
+        '  "done": true,',
+        '  "summary": "what was accomplished and why the request is satisfied"',
+        "}",
+        "",
+        REACT_JSON_BOOLEAN_HINT,
+        "",
+        f"This is step {step_number} of at most {max_steps}. If you have not "
+        "yet gathered enough information to satisfy the request, do not "
+        'declare "done": true.',
+        "",
+        f"User request: {request}",
+    ]
+    optional: list[list[str]] = []
+    if skill_catalog:
+        optional.append(["", "Registered skills and their parameters:", skill_catalog])
+    if history:
+        optional.append(
+            [
+                "",
+                "Steps taken so far:",
+                *[f"- step {record.step}: {_history_line(record)}" for record in history],
+            ]
+        )
+    return _join_dropping_oversized_optional(required, optional)
+
+
 __all__ = [
     "REACT_JSON_BOOLEAN_HINT",
     "SKILL_CATALOG_TOKEN_BUDGET",
     "build_chat_prompt",
     "build_planning_prompt",
+    "build_react_prompt",
     "build_skill_catalog_text",
 ]

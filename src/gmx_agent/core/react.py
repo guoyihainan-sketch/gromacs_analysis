@@ -34,7 +34,6 @@ from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.orchestrator import StepExecution, run_skill_in_process
 from gmx_agent.core.plan import extract_json_from_model_text
 from gmx_agent.core.skill import SkillContext
-from gmx_agent.llm.prompting import REACT_JSON_BOOLEAN_HINT, build_skill_catalog_text
 from gmx_agent.skills.registry import get_skill
 
 DEFAULT_MAX_STEPS = 15
@@ -143,66 +142,6 @@ def time_limit_warning(max_duration_s: float) -> str:
     )
 
 
-def _history_line(record: ReactStepRecord) -> str:
-    if record.action == "finish":
-        return f"declared done ({record.summary or 'no summary given'})"
-    if record.action in ("parse_error", "invalid_action"):
-        return f"action was rejected: {record.error}"
-    if record.status == "ok":
-        return f"ran skill '{record.skill}' with params {record.params} -> ok: {record.summary}"
-    return f"ran skill '{record.skill}' with params {record.params} -> failed: {record.error}"
-
-
-def build_react_prompt(
-    request: str,
-    *,
-    skill_catalog: str,
-    history: list[ReactStepRecord],
-    step_number: int,
-    max_steps: int,
-) -> str:
-    """Compose the prompt for one ReAct loop iteration."""
-    from gmx_agent.llm.prompting import _join_dropping_oversized_optional
-
-    required = [
-        "You are a molecular dynamics analysis agent operating autonomously.",
-        "At every turn you choose exactly ONE action: run one analysis skill, "
-        "or declare that the user's request is fully satisfied.",
-        "Return ONLY valid JSON (no prose) matching ONE of these two shapes:",
-        "{",
-        '  "done": false,',
-        '  "skill": "<registered skill name>",',
-        '  "params": { ... skill-specific params, including trajectory/topology ... },',
-        '  "rationale": "why this action, right now"',
-        "}",
-        "or",
-        "{",
-        '  "done": true,',
-        '  "summary": "what was accomplished and why the request is satisfied"',
-        "}",
-        "",
-        REACT_JSON_BOOLEAN_HINT,
-        "",
-        f"This is step {step_number} of at most {max_steps}. If you have not "
-        "yet gathered enough information to satisfy the request, do not "
-        'declare "done": true.',
-        "",
-        f"User request: {request}",
-    ]
-    optional: list[list[str]] = []
-    if skill_catalog:
-        optional.append(["", "Registered skills and their parameters:", skill_catalog])
-    if history:
-        optional.append(
-            [
-                "",
-                "Steps taken so far:",
-                *[f"- step {record.step}: {_history_line(record)}" for record in history],
-            ]
-        )
-    return _join_dropping_oversized_optional(required, optional)
-
-
 def _parse_action(raw_text: str) -> dict[str, Any]:
     parsed = extract_json_from_model_text(raw_text)
     if not isinstance(parsed, dict):
@@ -245,9 +184,10 @@ def run_react_loop(
     *,
     generate: GenerateText,
     skill_ctx: SkillContext,
+    skill_catalog: str,
+    build_prompt: Callable[..., str],
     max_steps: int = DEFAULT_MAX_STEPS,
     max_duration_s: float | None = None,
-    skill_catalog: str | None = None,
     monotonic: Monotonic = time.monotonic,
 ) -> ReactResult:
     """Run the autonomous choose-one-skill-per-turn loop.
@@ -264,8 +204,10 @@ def run_react_loop(
     tool call. There is no separate self-correction subroutine (NL planning's
     applies only to that path's single plan-generation call); the
     ReAct loop's own iteration *is* the correction mechanism here.
+
+    `skill_catalog` and `build_prompt` are injected so this module never
+    imports the optional LLM package.
     """
-    catalog = skill_catalog if skill_catalog is not None else build_skill_catalog_text()
     history: list[ReactStepRecord] = []
     duration_budget = (
         max_duration_s if max_duration_s is not None else skill_ctx.settings.react_max_duration_s
@@ -282,9 +224,9 @@ def run_react_loop(
                 warning=time_limit_warning(duration_budget),
             )
 
-        prompt = build_react_prompt(
+        prompt = build_prompt(
             request,
-            skill_catalog=catalog,
+            skill_catalog=skill_catalog,
             history=history,
             step_number=step_number,
             max_steps=max_steps,
@@ -443,7 +385,6 @@ __all__ = [
     "REACT_TRACE_FILENAME",
     "ReactResult",
     "ReactStepRecord",
-    "build_react_prompt",
     "run_react_loop",
     "step_limit_warning",
     "time_limit_warning",

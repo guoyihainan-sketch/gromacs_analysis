@@ -29,7 +29,6 @@ from gmx_agent.core.run_directory import (
     ReportInterpretation,
     TraceRecord,
     TraceStep,
-    build_report_interpretation,
     create_run_directory,
     read_manifest,
     read_trace,
@@ -285,14 +284,6 @@ def finalize_successful_outcome(
     return finalized, trace_steps, deduped_inputs
 
 
-def build_report_interpretation_for_outcome(
-    outcome: RunOutcome,
-    *,
-    settings: Settings,
-) -> ReportInterpretation | None:
-    return build_report_interpretation(outcome.executions, settings=settings)
-
-
 def execute_plan(
     plan: ExecutionPlan,
     *,
@@ -364,7 +355,6 @@ __all__ = [
     "RunOutcome",
     "StartedRun",
     "apply_backend_warnings",
-    "build_report_interpretation_for_outcome",
     "execute_plan",
     "failed_trace_step",
     "finalize_successful_outcome",

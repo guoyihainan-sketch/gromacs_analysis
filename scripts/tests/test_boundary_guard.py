@@ -252,6 +252,26 @@ def test_flags_core_importing_cli() -> None:
     assert "bad.py" in result.stdout
 
 
+def test_flags_domain_layer_importing_llm_package() -> None:
+    fixture = FIXTURES / "violating_domain_imports_llm"
+    result = run_guard(fixture)
+
+    assert result.returncode == 1
+    assert "[domain-imports-llm]" in result.stdout
+    assert "core/bad.py" in result.stdout.replace("\\", "/")
+    assert "skills/bad.py" in result.stdout.replace("\\", "/")
+    assert "backends/bad.py" in result.stdout.replace("\\", "/")
+
+
+def test_flags_function_local_llm_import_in_core() -> None:
+    fixture = FIXTURES / "violating_domain_imports_llm_lazy"
+    result = run_guard(fixture)
+
+    assert result.returncode == 1
+    assert "[domain-imports-llm]" in result.stdout
+    assert "bad.py" in result.stdout
+
+
 def test_passes_on_the_real_repository_source_and_tests() -> None:
     """The guard must be clean against the actual, non-fixture src/, tests/,
     and scripts/ trees (intentional violating fixtures under

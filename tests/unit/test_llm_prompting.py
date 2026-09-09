@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from gmx_agent.core.react import ReactStepRecord, build_react_prompt
+from gmx_agent.core.react import ReactStepRecord
 from gmx_agent.llm.prompting import (
     REACT_JSON_BOOLEAN_HINT,
     SKILL_CATALOG_TOKEN_BUDGET,
     build_chat_prompt,
     build_planning_prompt,
+    build_react_prompt,
     build_skill_catalog_text,
     estimate_token_count,
 )

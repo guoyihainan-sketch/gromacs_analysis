@@ -24,7 +24,6 @@ from gmx_agent.core.fingerprint import fingerprint_for_skill_step
 from gmx_agent.core.plan import (
     PlanGenerationResult,
     UserPlan,
-    generate_user_plan_from_nl,
     load_user_plan,
     params_for_execution_plan,
     rationales_by_skill,
@@ -35,6 +34,8 @@ from gmx_agent.core.run_directory import create_run_directory, write_plan
 from gmx_agent.core.skill import SkillContext
 from gmx_agent.llm.availability import LLM_UNAVAILABLE_HINT, is_llm_available
 from gmx_agent.llm.client import generate
+from gmx_agent.llm.plan_gen import generate_user_plan_from_nl
+from gmx_agent.llm.prompting import build_react_prompt, build_skill_catalog_text
 from gmx_agent.skills.registry import get_skill
 
 
@@ -236,7 +237,14 @@ def _run_react_mode(
         artifacts=ArtifactStore(),
     )
 
-    result = run_react_loop(request, generate=_generate, skill_ctx=skill_ctx, max_steps=max_steps)
+    result = run_react_loop(
+        request,
+        generate=_generate,
+        skill_ctx=skill_ctx,
+        max_steps=max_steps,
+        skill_catalog=build_skill_catalog_text(),
+        build_prompt=build_react_prompt,
+    )
     write_react_trace(run_dir, result)
     _print_react_result(result, run_dir)
 
