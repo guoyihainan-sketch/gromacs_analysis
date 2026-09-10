@@ -41,7 +41,6 @@ def test_non_numeric_data_line_raises_backend_error() -> None:
         parse_xvg_text("0.0 not-a-number\n")
 
 
-def test_parse_xvg_locale_comma_decimals() -> None:
-    series = parse_xvg_text("0,000 1,234\n")
-    assert series.x_values == [0.0]
-    assert series.primary_y == [1.234]
+def test_parse_xvg_rejects_thousands_separator_comma() -> None:
+    with pytest.raises(BackendError, match="malformed .xvg data line"):
+        parse_xvg_text("0.0 1,234\n")

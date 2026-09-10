@@ -10,6 +10,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
+from gmx_agent.config.child_env import child_env
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.errors import BackendError
 
@@ -137,6 +138,7 @@ def run_gmx_command(
             capture_output=True,
             timeout=resolved_timeout_s,
             cwd=cwd,
+            env=child_env(),
             encoding="utf-8",
             errors="replace",
         )

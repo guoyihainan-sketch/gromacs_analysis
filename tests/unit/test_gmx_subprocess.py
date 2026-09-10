@@ -122,6 +122,23 @@ def test_run_gmx_command_none_stdin_sends_eof_not_inherited_terminal(
     assert captured["input"] == ""
 
 
+def test_run_gmx_command_sets_lc_numeric_c(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("gmx_agent.backends.gmx_subprocess.gmx_executable", lambda: "gmx")
+    captured: dict[str, object] = {}
+
+    def _fake_run(*_args: object, **kwargs: object) -> SimpleNamespace:
+        captured["env"] = kwargs.get("env")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.gmx_subprocess.subprocess.run", _fake_run)
+    run_gmx_command(["--version"])
+    env = captured["env"]
+    assert isinstance(env, dict)
+    assert env.get("LC_NUMERIC") == "C"
+
+
 def test_run_gmx_command_explicit_stdin_is_passed_through(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
