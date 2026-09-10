@@ -103,7 +103,7 @@ A manifest-only skill would still need an execution entry point somewhere, doubl
 
 `plan.json` records `{trace_id, targets, layers, steps:[{skill, requires, auto_added, layer}]}`.
 
-User-authored plans (`gmxa plan --from-file` / `gmxa chat`) validate skills/params with `validate_user_plan` (no return value) and keep **per-skill** Params via `params_for_execution_plan`. Flattening every step's kwargs into one dict is forbidden: two steps with different `selection` values would silently execute the last one. Auto-added dependencies inherit inputs only from the authored step that required them (`fel --demo` → auto-`pca` is demo; `fel` on a real trajectory → auto-`pca` uses that trajectory). A sibling's `demo: true` does not leak. If several authored steps caused the same auto-add and they disagree on `demo`, the plan is rejected. Duplicate `step.skill` entries are rejected at validation.
+User-authored plans (`gmxa plan --from-file` / `gmxa chat`) validate skills/params with `validate_user_plan` (no return value) and keep **per-skill** Params via `params_for_execution_plan`. Flattening every step's kwargs into one dict is forbidden: two steps with different `selection` values would silently execute the last one. Auto-added dependencies inherit inputs only from the authored step that required them (`fel --demo` → auto-`pca` is demo; `fel` on a real trajectory → auto-`pca` uses that trajectory). A sibling's `demo: true` does not leak. If several authored steps caused the same auto-add and they disagree on any field that would flow into the auto-added skill's Params (`demo`, `selection`, and the rest), the plan is rejected. Duplicate `step.skill` entries are rejected at validation.
 
 ### Why not sequential-only or ad-hoc shell scripts?
 

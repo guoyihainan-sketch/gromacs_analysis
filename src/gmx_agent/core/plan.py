@@ -114,16 +114,33 @@ def _authored_dependers(plan: UserPlan, auto_skill: str) -> list[UserPlanStep]:
 def _params_for_auto_added_skill(plan: UserPlan, auto_skill: str) -> dict[str, Any]:
     """Inputs for a DAG-inserted skill come only from the authored step(s)
     that required it. A sibling's ``demo: true`` must not leak across.
+    Dependers that would feed different values into the auto-added Params
+    (``demo``, ``selection``, and any other inherited field) are rejected.
     """
     dependers = _authored_dependers(plan, auto_skill)
     if not dependers:
         return {"trajectory": plan.trajectory, "topology": plan.topology}
-    demo_values = {step.params.get("demo") is True for step in dependers}
-    if len(demo_values) > 1:
+    skill_cls = get_skill(auto_skill)
+    field_names = set(skill_cls.Params.model_fields)
+    materialized: list[BaseModel] = []
+    for step in dependers:
+        merged = _merged_params_for_step(plan, step)
+        filtered = {key: value for key, value in merged.items() if key in field_names}
+        try:
+            materialized.append(skill_cls.Params(**filtered))
+        except ValidationError as exc:
+            raise UserInputError(_describe_skill_params_error(auto_skill, exc)) from exc
+    first_dump = materialized[0].model_dump()
+    disagree = sorted(
+        key
+        for key, value in first_dump.items()
+        if any(other.model_dump()[key] != value for other in materialized[1:])
+    )
+    if disagree:
         names = ", ".join(sorted(step.skill for step in dependers))
         raise UserInputError(
             f"auto-added skill '{auto_skill}' is required by {names}, "
-            "which disagree on demo; resolve the contradiction in the plan"
+            f"which disagree on {', '.join(disagree)}; resolve the contradiction in the plan"
         )
     return _merged_params_for_step(plan, dependers[0])
 
