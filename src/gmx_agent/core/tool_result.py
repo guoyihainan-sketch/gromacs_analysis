@@ -98,12 +98,46 @@ def _encode_envelope(payload: dict[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
+_MESSAGE_TRUNCATION_MARK = "...[truncated]"
+
+
 def _clip_warning(max_bytes: int, run_dir: Path | None) -> str:
     run_dir_label = str(run_dir) if run_dir is not None else "(no run directory)"
     return (
         f"Tool result was clipped because serialized JSON exceeded {max_bytes} bytes; "
         f"the full run is in {run_dir_label}."
     )
+
+
+def _clip_user_actionable_message(
+    envelope: dict[str, Any], *, max_bytes: int, warning: str
+) -> dict[str, Any]:
+    message = envelope.get("user_actionable_message")
+
+    def payload_for(text: str | None) -> dict[str, Any]:
+        return {
+            **envelope,
+            "metrics": {},
+            "artifacts": [],
+            "warnings": [warning],
+            "user_actionable_message": text,
+        }
+
+    if not isinstance(message, str) or not message:
+        return payload_for(message if isinstance(message, str) else None)
+
+    low = 0
+    high = len(message)
+    best = payload_for(_MESSAGE_TRUNCATION_MARK)
+    while low <= high:
+        mid = (low + high) // 2
+        candidate = payload_for(message[:mid] + _MESSAGE_TRUNCATION_MARK)
+        if len(_encode_envelope(candidate)) <= max_bytes:
+            best = candidate
+            low = mid + 1
+        else:
+            high = mid - 1
+    return best
 
 
 def _clip_to_max_bytes(
@@ -138,13 +172,7 @@ def _clip_to_max_bytes(
             warnings.pop()
             payload = candidate()
             continue
-        return {
-            **envelope,
-            "metrics": {},
-            "artifacts": [],
-            "warnings": [warning],
-            "user_actionable_message": None,
-        }
+        return _clip_user_actionable_message(envelope, max_bytes=max_bytes, warning=warning)
     return payload
 
 

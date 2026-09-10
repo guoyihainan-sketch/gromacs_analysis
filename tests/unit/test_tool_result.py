@@ -178,3 +178,32 @@ def test_envelope_serialization_is_clipped_to_the_byte_cap() -> None:
     joined = " ".join(envelope["warnings"])
     assert "clip" in joined.lower()
     assert str(run_dir) in joined
+
+
+def test_oversized_backend_error_keeps_truncated_user_actionable_message() -> None:
+    """A 1 MiB backend capture (gmx_capture_max_bytes default) exceeds the
+    65536-byte envelope cap; clipping must keep a truncated message, not None.
+    """
+    run_dir = Path("runs/huge-backend-error")
+    cap = 65_536
+    message_body = "E" * 1_048_576
+    envelope = project_tool_result(
+        target="rmsd",
+        executions=[_failed_execution("rmsd", BackendError(message_body))],
+        trace_id="trace-huge-error",
+        run_dir=run_dir,
+        max_bytes=cap,
+    )
+    serialized = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
+    kept = envelope["user_actionable_message"]
+    assert isinstance(kept, str)
+    assert kept
+    assert kept.startswith("E" * 32)
+    assert "truncated" in kept.lower()
+    assert len(kept) < 1_048_576
+    assert len(serialized) <= cap
+    assert envelope["status"] == SkillStatus.FAILED.value
+    assert envelope["error_type"] == "BackendError"
+    joined = " ".join(envelope["warnings"])
+    assert "clip" in joined.lower()
+    assert str(run_dir) in joined
