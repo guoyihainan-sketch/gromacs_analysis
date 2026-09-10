@@ -219,7 +219,7 @@ Three tiers, applied honestly rather than aspirationally:
 | `rmsd` | `integration-tested` | Runs against the MDAnalysis demo trajectory in `tests/integration/`; regression-anchored (`rmsd_mean=0.437884 nm`, 98 frames, `--demo`). |
 | `rmsf` | `integration-tested` | Same as above; regression-anchored (`rmsf_mean=0.190457 nm` over 214 residues, flexible regions `33-58/124-133/140-158`, `--demo`). |
 | `hbond` | `integration-tested` | Same as above; regression-anchored (`mean=110.795918` H-bonds/frame, top pair `ARG71-ASP76(188)`, `--demo`). |
-| `gyrate` | `integration-tested` | Same as above; regression-anchored (`mean=1.812329 nm`, three principal-axis components `0.781858/0.971337/1.312757 nm`, `--demo`). |
+| `gyrate` | `integration-tested` | Same as above; regression-anchored (`mean=1.812329 nm`, three gyration-tensor eigenvalue square roots `0.781858/0.971337/1.312757 nm` ascending, not `gmx gyrate` Rgx/Rgy/Rgz, `--demo`). |
 | `pca` | `integration-tested` | Same as above; regression-anchored (`cumulated_variance` first three components `0.904496/0.953431/0.966961`, `--demo`). |
 | `fel` | `integration-tested` | Same as above; regression-anchored (`n_basins=7`, `min=0.0`/`max=5.186832 kJ/mol`, `--demo`; auto bins from frame count). Requires `pca` (auto-run). |
 | `end2end` | `integration-tested` | Same as above; regression-anchored (`distance_mean=0.979602 nm`, 98 frames, `--demo`). Direct MDAnalysis inside the skill (`calls_backend = False`). |

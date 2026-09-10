@@ -1,4 +1,4 @@
-"""Gyrate skill: per-frame radius of gyration and principal-axis components.
+"""Gyrate skill: per-frame radius of gyration and gyration-tensor axis lengths.
 
 Uses the project-local ``GyrateAnalysis`` class, which declares
 frame-level parallelism via MDAnalysis's ``AnalysisBase`` extension points.
@@ -37,7 +37,7 @@ class GyrateParams(TrajectorySelectionParams):
 @register
 class GyrateSkill(TrajectorySkill[GyrateParams]):
     name = "gyrate"
-    description = "Radius of gyration with principal-axis components over time."
+    description = "Rg and gyration-tensor eigenvalue square roots over time."
     produces = ("timeseries", "table", "plot")
     Params = GyrateParams
     required_capabilities = frozenset({Capability.GYRATE})

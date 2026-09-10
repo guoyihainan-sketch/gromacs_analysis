@@ -26,7 +26,10 @@ class GyrateAnalysis(AnalysisBase):  # type: ignore[misc]
         R_g = \\sqrt{\\frac{\\sum_i m_i |\\vec{r}_i - \\vec{r}_{com}|^2}{\\sum_i m_i}}
 
     and the three eigenvalues of the gyration tensor (sorted ascending).
-    Principal-axis components are the square roots of those eigenvalues.
+    Exported ``axis1_nm`` / ``axis2_nm`` / ``axis3_nm`` values are the
+    square roots of those eigenvalues (ascending). That is not the same
+    quantity as ``gmx gyrate`` ``Rgx``/``Rgy``/``Rgz``, which are radii
+    of gyration about axes and are typically reported descending.
     Positions are in angstrom internally; callers convert exports to nm.
     """
 
@@ -59,6 +62,8 @@ class GyrateAnalysis(AnalysisBase):  # type: ignore[misc]
         com = np.average(positions, axis=0, weights=self._weights)
         relative = positions - com
         tensor = np.einsum("i,ij,ik->jk", self._weights, relative, relative)
+        # Store gyration-tensor eigenvalues (ascending). Callers export
+        # sqrt(λ) as axis1/2/3 — not gmx gyrate's about-axis Rgx/Rgy/Rgz.
         eigenvalues = np.linalg.eigvalsh(tensor)
         sorted_eigenvalues = np.sort(eigenvalues)
         self.results.rg[self._frame_index, 0] = np.sqrt(np.sum(sorted_eigenvalues))
