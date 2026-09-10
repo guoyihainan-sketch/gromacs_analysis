@@ -90,6 +90,9 @@ class Backend(ABC):
         frame_parallel: bool = False,
         n_workers: int | None = None,
         ref_frame: int = 0,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> RmsdBackendResult: ...
 
     @abstractmethod
@@ -101,6 +104,9 @@ class Backend(ABC):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> RmsfBackendResult: ...
 
     @abstractmethod
@@ -115,6 +121,9 @@ class Backend(ABC):
         top_n_pairs: int = 5,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> HbondBackendResult: ...
 
     @abstractmethod
@@ -126,6 +135,9 @@ class Backend(ABC):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> GyrateBackendResult: ...
 
     @abstractmethod

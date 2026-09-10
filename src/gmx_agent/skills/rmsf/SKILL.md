@@ -26,6 +26,10 @@ makes pooling a no-op. On a multi-atom residue the two backends now answer
 the same pooling question; they still disagree when the fit reference above
 differs.
 
+`--start` / `--stop` / `--stride` restrict which frames enter the
+superposition and the RMSF average (0-based Python slice). The gmx
+backend rejects a non-default slice (`-b/-e` are times, not frames).
+
 Reports the mean, max, min, and standard deviation of the per-residue series
 (all in nm), the residue count, and the contiguous residue ranges whose RMSF
 sits at or above the 75th percentile by default -- the "flexible regions" --

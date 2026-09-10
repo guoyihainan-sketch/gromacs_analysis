@@ -68,11 +68,44 @@ def _pool_residue_rmsf(values: list[float], masses: list[float]) -> float:
     )
 
 
-def _analysis_run_kwargs(*, frame_parallel: bool, n_workers: int | None) -> dict[str, Any]:
+def _sliced_frame_indices(
+    n_frames: int, *, start: int | None, stop: int | None, stride: int
+) -> list[int]:
+    if stride < 1:
+        raise UserInputError(f"--stride {stride} must be >= 1.")
+    frames = list(range(n_frames))[start:stop:stride]
+    if not frames:
+        raise UserInputError(
+            f"frame range start={start!r} stop={stop!r} stride={stride} "
+            f"selected no frames from a trajectory of {n_frames} frame(s)."
+        )
+    return frames
+
+
+def _frame_slice_run_kwargs(*, start: int | None, stop: int | None, stride: int) -> dict[str, int]:
+    run_kwargs: dict[str, int] = {}
+    if start is not None:
+        run_kwargs["start"] = start
+    if stop is not None:
+        run_kwargs["stop"] = stop
+    if stride != 1:
+        run_kwargs["step"] = stride
+    return run_kwargs
+
+
+def _analysis_run_kwargs(
+    *,
+    frame_parallel: bool,
+    n_workers: int | None,
+    start: int | None = None,
+    stop: int | None = None,
+    stride: int = 1,
+) -> dict[str, Any]:
     backend_name = "multiprocessing" if frame_parallel else "serial"
     run_kwargs: dict[str, Any] = {"backend": backend_name}
     if frame_parallel:
         run_kwargs["n_workers"] = n_workers if n_workers is not None else (os.cpu_count() or 1)
+    run_kwargs.update(_frame_slice_run_kwargs(start=start, stop=stop, stride=stride))
     return run_kwargs
 
 
@@ -143,6 +176,9 @@ class MDAnalysisBackend(Backend):
         frame_parallel: bool = False,
         n_workers: int | None = None,
         ref_frame: int = 0,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> RmsdBackendResult:
         if ref_frame < 0:
             raise UserInputError(f"--ref-frame {ref_frame} must be >= 0.")
@@ -153,6 +189,7 @@ class MDAnalysisBackend(Backend):
                     f"--ref-frame {ref_frame} is out of range for a trajectory "
                     f"with {n_frames} frame(s)."
                 )
+            _sliced_frame_indices(n_frames, start=start, stop=stop, stride=stride)
             # Validates (and raises UserInputError for) the selection string up
             # front; rms.RMSD below re-selects internally using the same string.
             _select_atoms_or_raise(universe, selection)
@@ -161,7 +198,15 @@ class MDAnalysisBackend(Backend):
             # is trajectory frame `ref_frame` here (default 0) and the -s
             # structure on the gmx path.
             analysis = rms.RMSD(universe, select=selection, weights="mass", ref_frame=ref_frame)
-            analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
+            analysis.run(
+                **_analysis_run_kwargs(
+                    frame_parallel=frame_parallel,
+                    n_workers=n_workers,
+                    start=start,
+                    stop=stop,
+                    stride=stride,
+                )
+            )
 
             # results.rmsd columns are (frame, time, rmsd); MDAnalysis reports rmsd in
             # angstrom natively; the framework works in nm internally, so convert here.
@@ -177,6 +222,9 @@ class MDAnalysisBackend(Backend):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> RmsfBackendResult:
         # rms.RMSF measures fluctuation about the average position in the
         # trajectory's own frame of reference, so an unsuperposed trajectory
@@ -192,10 +240,12 @@ class MDAnalysisBackend(Backend):
             )
         universe = mda.Universe(str(topology), str(trajectory), in_memory=True)
         atomgroup = _select_atoms_or_raise(universe, selection)
-        align.AlignTraj(universe, universe, select=selection, in_memory=True).run()
+        _sliced_frame_indices(universe.trajectory.n_frames, start=start, stop=stop, stride=stride)
+        slice_kwargs = _frame_slice_run_kwargs(start=start, stop=stop, stride=stride)
+        align.AlignTraj(universe, universe, select=selection, in_memory=True).run(**slice_kwargs)
 
         analysis = rms.RMSF(atomgroup)
-        analysis.run()
+        analysis.run(**slice_kwargs)
 
         # RMSF is per atom, natively in angstrom. Pool atoms that share a
         # resid with the mass-weighted RMS ``gmx rmsf -res`` uses -- a no-op
@@ -230,11 +280,15 @@ class MDAnalysisBackend(Backend):
         top_n_pairs: int = 5,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> HbondBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
         _require_hbond_topology(universe)
         _select_atoms_or_raise(universe, selection)
         n_frames = universe.trajectory.n_frames
+        frames = _sliced_frame_indices(n_frames, start=start, stop=stop, stride=stride)
 
         analysis = HydrogenBondAnalysis(
             universe,
@@ -243,15 +297,21 @@ class MDAnalysisBackend(Backend):
         )
         analysis.hydrogens_sel = analysis.guess_hydrogens(selection)
         analysis.acceptors_sel = analysis.guess_acceptors(selection)
-        analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
+        analysis.run(
+            **_analysis_run_kwargs(
+                frame_parallel=frame_parallel,
+                n_workers=n_workers,
+                start=start,
+                stop=stop,
+                stride=stride,
+            )
+        )
 
         hbonds = analysis.results.hbonds
-        # Precondition: do not pass start/stop to analysis.run() without first
-        # mapping `{ts.frame: i for i, ts in enumerate(universe.trajectory)}` and
-        # emitting counts in sliced order. `row[0]` is MDAnalysis's absolute
-        # frame number, not a 0-based index into `range(n_frames)`; those only
-        # coincide today because start/stop are never passed above. Tests pin
-        # that frame 999 is ignored rather than placed in the output series.
+        # `row[0]` is MDAnalysis's absolute frame number, not a 0-based index
+        # into the sliced output. Emit counts in sliced order so a bond on
+        # frame 6 is series position 2 when start=2, stop=8, stride=2.
+        # Out-of-range numbers (the frame-999 pin) are ignored.
         counts_by_frame: Counter[int] = Counter()
         pair_counter: Counter[tuple[str, int, str, int]] = Counter()
 
@@ -286,7 +346,7 @@ class MDAnalysisBackend(Backend):
                 acceptor_resid,
             ), count in pair_counter.most_common(top_n_pairs)
         )
-        counts = [counts_by_frame.get(frame, 0) for frame in range(n_frames)]
+        counts = [counts_by_frame.get(frame, 0) for frame in frames]
         return HbondBackendResult(hbond_count=counts, top_pairs=top_pairs)
 
     def compute_gyrate(
@@ -297,12 +357,24 @@ class MDAnalysisBackend(Backend):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> GyrateBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
         atomgroup = _select_atoms_or_raise(universe, selection)
+        _sliced_frame_indices(universe.trajectory.n_frames, start=start, stop=stop, stride=stride)
 
         analysis = GyrateAnalysis(atomgroup)
-        analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
+        analysis.run(
+            **_analysis_run_kwargs(
+                frame_parallel=frame_parallel,
+                n_workers=n_workers,
+                start=start,
+                stop=stop,
+                stride=stride,
+            )
+        )
 
         gyrate_nm = angstrom_to_nm_series(list(analysis.results.rg[:, 0]))
         # eigvalsh can return tiny negatives on rank-deficient tensors

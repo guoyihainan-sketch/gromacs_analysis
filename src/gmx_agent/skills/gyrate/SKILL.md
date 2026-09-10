@@ -18,5 +18,8 @@ about axes, typically reported descending). Summary metrics include the
 mean, max, min, and standard deviation of :math:`R_g` and the
 time-averaged gyration-tensor axis lengths.
 
+`--start` / `--stop` / `--stride` keep a 0-based frame slice of the
+per-frame series.
+
 Run with `--demo` to try it against MDAnalysis's own bundled AdK test
 trajectory, with no GROMACS installation and no user-supplied data required.

@@ -23,7 +23,7 @@ from gmx_agent.core.plotting import plot_end2end_timeseries
 from gmx_agent.core.skill import Metric, SkillContext
 from gmx_agent.core.units import angstrom_to_nm
 from gmx_agent.skills.base import TrajectorySkill
-from gmx_agent.skills.params import TrajectorySelectionParams
+from gmx_agent.skills.params import TrajectorySelectionParams, sliced_frame_indices
 from gmx_agent.skills.registry import register
 
 _NO_BOX_WARNING = (
@@ -49,15 +49,15 @@ _MULTI_SEGID_TERMINI_WARNING = (
 class End2EndParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
-        description="Atom selection for the two endpoints. Default: 'protein and name CA'.",
+        description="Atom selection for the two endpoints. Default: protein CA.",
     )
     mode: Literal["selection_endpoints", "termini"] = Field(
         default="selection_endpoints",
-        description="selection_endpoints (index order) or termini (segid/resid).",
+        description="selection_endpoints (index) or termini (segid/resid).",
     )
     minimum_image: bool = Field(
         default=True,
-        description="Minimum-image when boxed (default). False = raw Cartesian.",
+        description="Minimum-image when boxed. Default: True.",
     )
 
 
@@ -160,7 +160,13 @@ class End2EndSkill(TrajectorySkill[End2EndParams]):
         first_positions: list[np.ndarray] = []
         last_positions: list[np.ndarray] = []
         boxes: list[np.ndarray | None] = []
-        for ts in universe.trajectory:
+        sliced_frame_indices(
+            universe.trajectory.n_frames,
+            start=params.start,
+            stop=params.stop,
+            stride=params.stride,
+        )
+        for ts in universe.trajectory[params.start : params.stop : params.stride]:
             if ts.dimensions is None and not no_box_warning_added:
                 warnings.append(_NO_BOX_WARNING)
                 no_box_warning_added = True

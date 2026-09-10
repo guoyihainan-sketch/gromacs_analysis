@@ -20,5 +20,9 @@ runs. Distance (default 0.3 nm, MDAnalysis's 3.0 Å default) and angle
 Reports the mean, max, min, and standard deviation of the per-frame series,
 and the most frequent donor-acceptor residue pairs across the trajectory.
 
+`--start` / `--stop` / `--stride` analyse a 0-based frame slice. Counts
+are aligned to that sliced sequence; MDAnalysis's absolute frame column
+is not used as a 0-based list index.
+
 Run with `--demo` to try it against MDAnalysis's own bundled AdK test
 trajectory, with no GROMACS installation and no user-supplied data required.

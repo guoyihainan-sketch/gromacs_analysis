@@ -26,19 +26,19 @@ from gmx_agent.skills.registry import register
 class HbondParams(TrajectorySelectionParams):
     selection: str = Field(
         default="all",
-        description="Atoms to count H-bonds on. Default all, not CA. Use protein to drop solvent.",
+        description="Atoms to count H-bonds on. Default all, not CA.",
     )
     distance_cutoff_nm: float = Field(
         default=0.3,
-        description="Max donor-acceptor distance (nm). Default 0.3 (MDA 3.0 Å).",
+        description="Max donor-acceptor distance in nm. Default: 0.3.",
     )
     angle_cutoff_deg: float = Field(
         default=150.0,
-        description="Min D-H-A angle (degrees). Default 150 (MDA default).",
+        description="Min D-H-A angle in degrees. Default: 150.",
     )
     top_n_pairs: int = Field(
         default=5,
-        description="Most frequent donor-acceptor pairs to report. Default 5.",
+        description="Most frequent donor-acceptor pairs. Default: 5.",
     )
 
 
@@ -82,6 +82,9 @@ class HbondSkill(TrajectorySkill[HbondParams]):
             top_n_pairs=params.top_n_pairs,
             frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
             n_workers=ctx.n_workers,
+            start=params.start,
+            stop=params.stop,
+            stride=params.stride,
         )
         hbond_count = [float(count) for count in backend_result.hbond_count]
         top_pairs = backend_result.top_pairs

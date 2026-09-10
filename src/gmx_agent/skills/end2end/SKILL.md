@@ -17,6 +17,9 @@ and last atoms. On a single chain that is N-to-C. On more than one segid
 it is first-chain N to last-chain C (an inter-chain distance); the skill
 keeps those endpoints and emits a warning.
 
+`--start` / `--stop` / `--stride` keep a 0-based frame slice of the
+distance series.
+
 Reports mean, max, min, and std of the per-frame series (nm) and the frame
 count. The bundled AdK `--demo` path uses the default mode so its historical
 distance_mean is unchanged.

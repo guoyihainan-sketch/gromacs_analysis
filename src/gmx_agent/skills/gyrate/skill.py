@@ -26,11 +26,7 @@ from gmx_agent.skills.registry import register
 class GyrateParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
-        description=(
-            "MDAnalysis atom selection string used to compute radius of gyration. "
-            "Default: 'protein and name CA', the same alpha-carbon convention "
-            "the rmsd and rmsf skills use."
-        ),
+        description="MDAnalysis atom selection. Default: protein and name CA.",
     )
 
 
@@ -54,6 +50,9 @@ class GyrateSkill(TrajectorySkill[GyrateParams]):
             selection=params.selection,
             frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
             n_workers=ctx.n_workers,
+            start=params.start,
+            stop=params.stop,
+            stride=params.stride,
         )
         gyrate_nm = backend_result.gyrate_nm
         axis1_nm = backend_result.axis1_nm

@@ -29,6 +29,9 @@ class _ComputeOnlyBackend(Backend):
         frame_parallel: bool = False,
         n_workers: int | None = None,
         ref_frame: int = 0,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> RmsdBackendResult:
         return RmsdBackendResult(rmsd_nm=[])
 
@@ -40,6 +43,9 @@ class _ComputeOnlyBackend(Backend):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> RmsfBackendResult:
         return RmsfBackendResult(resids=[], rmsf_nm=[])
 
@@ -54,6 +60,9 @@ class _ComputeOnlyBackend(Backend):
         top_n_pairs: int = 5,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> HbondBackendResult:
         return HbondBackendResult(hbond_count=[], top_pairs=())
 
@@ -65,6 +74,9 @@ class _ComputeOnlyBackend(Backend):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> GyrateBackendResult:
         return GyrateBackendResult(gyrate_nm=[], axis1_nm=[], axis2_nm=[], axis3_nm=[])
 

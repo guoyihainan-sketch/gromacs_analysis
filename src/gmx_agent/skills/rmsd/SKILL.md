@@ -28,5 +28,11 @@ The reference differs by backend, and this is a real difference in the numbers:
 | `mdanalysis` | trajectory frame `ref_frame` (default 0; `MDAnalysis.analysis.rms.RMSD`) | `weights="mass"` |
 | `gmx` | the structure passed as `-s`, i.e. the topology (`gmx rms`); non-zero `ref_frame` is rejected | `-mw yes`, GROMACS's default |
 
+`--start` / `--stop` / `--stride` keep a 0-based frame slice (Python
+semantics: inclusive start, exclusive stop) so an equilibration window can
+be dropped before the convergence heuristic sees the series. The gmx
+backend rejects a non-default slice because `gmx rms -b/-e` are times,
+not frame indices.
+
 Run with `--demo` to try it against MDAnalysis's own bundled AdK test
 trajectory, with no GROMACS installation and no user-supplied data required.

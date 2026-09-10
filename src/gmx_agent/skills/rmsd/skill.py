@@ -46,26 +46,23 @@ _CONVERGENCE_NOT_ASSESSED_WARNING = (
 class RmsdParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
-        description="MDAnalysis atom selection.",
+        description="MDAnalysis atom selection. Default: protein and name CA.",
     )
     convergence_cv_threshold: float = Field(
         default=0.1,
         gt=0.0,
-        description="Tail CV threshold for converged.",
+        description="Tail CV threshold for converged. Default: 0.1.",
     )
     convergence_tail_fraction: float = Field(
         default=0.5,
         gt=0.0,
         le=1.0,
-        description="Trailing window fraction.",
+        description="Trailing window fraction. Default: 0.5.",
     )
     ref_frame: int = Field(
         default=0,
         ge=0,
-        description=(
-            "Trajectory frame used as the RMSD reference (MDAnalysis). "
-            "Default: 0. gmx always uses -s and rejects a non-zero value."
-        ),
+        description="RMSD reference frame (MDA). Default: 0. gmx rejects nonzero.",
     )
 
 
@@ -112,6 +109,9 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
             frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
             n_workers=ctx.n_workers,
             ref_frame=params.ref_frame,
+            start=params.start,
+            stop=params.stop,
+            stride=params.stride,
         )
         rmsd_nm = backend_result.rmsd_nm
         n_frames = len(rmsd_nm)

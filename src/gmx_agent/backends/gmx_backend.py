@@ -55,6 +55,17 @@ def _ndx_argv(topology: Path) -> list[str]:
     return ["-n", str(ndx)]
 
 
+def _reject_frame_slice(*, start: int | None, stop: int | None, stride: int) -> None:
+    if start is None and stop is None and stride == 1:
+        return
+    raise UserInputError(
+        "The gmx backend does not support --start/--stop/--stride: "
+        "gmx -b/-e are times in ps, not 0-based frame indices, and this "
+        "path does not map frames onto time. Use --backend mdanalysis "
+        "to slice by frame."
+    )
+
+
 class GmxBackend(Backend):
     name = "gmx"
     capabilities = frozenset({Capability.RMSD, Capability.RMSF})
@@ -82,7 +93,11 @@ class GmxBackend(Backend):
         frame_parallel: bool = False,
         n_workers: int | None = None,
         ref_frame: int = 0,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> RmsdBackendResult:
+        _reject_frame_slice(start=start, stop=stop, stride=stride)
         if ref_frame != 0:
             raise UserInputError(
                 "The gmx backend cannot extract a trajectory frame as the RMSD "
@@ -132,7 +147,11 @@ class GmxBackend(Backend):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> RmsfBackendResult:
+        _reject_frame_slice(start=start, stop=stop, stride=stride)
         _ = (frame_parallel, n_workers)
         selection_warnings = _warn_approximate_selection(selection)
         group_name = rmsf_group_name(selection)
@@ -187,7 +206,11 @@ class GmxBackend(Backend):
         top_n_pairs: int = 5,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> HbondBackendResult:
+        _reject_frame_slice(start=start, stop=stop, stride=stride)
         _ = (
             topology,
             trajectory,
@@ -208,7 +231,11 @@ class GmxBackend(Backend):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        start: int | None = None,
+        stop: int | None = None,
+        stride: int = 1,
     ) -> GyrateBackendResult:
+        _reject_frame_slice(start=start, stop=stop, stride=stride)
         _ = (topology, trajectory, selection, frame_parallel, n_workers)
         raise BackendError("gmx backend does not implement radius of gyration yet")
 

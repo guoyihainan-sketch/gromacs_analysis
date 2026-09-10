@@ -62,6 +62,7 @@ uv run gmxa skills show fel      # 单个技能的 SKILL.md 与参数表
 uv run gmxa skills show fel --output json  # 单个技能的工具 schema
 uv run gmxa run fel --demo       # 自动先跑 pca，再跑 fel（见下方「架构」）
 uv run gmxa run rmsd rmsf --demo # 多技能；选项必须属于本次运行中的某个技能
+uv run gmxa run rmsd --demo --start 10 --stop 80 --stride 2  # 0-based 帧号，不是 ps
 uv run gmxa config show          # 生效配置，及每项值来自哪一层
 ```
 

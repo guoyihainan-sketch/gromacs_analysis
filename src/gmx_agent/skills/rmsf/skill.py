@@ -28,20 +28,11 @@ from gmx_agent.skills.registry import register
 class RmsfParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
-        description=(
-            "MDAnalysis atom selection string used to compute per-residue RMSF. "
-            "Default: 'protein and name CA', the same alpha-carbon convention "
-            "the rmsd skill uses, so results are directly comparable."
-        ),
+        description="MDAnalysis atom selection. Default: protein and name CA.",
     )
     threshold_percentile: float = Field(
         default=75.0,
-        description=(
-            "Percentile of the per-residue RMSF distribution above which a residue "
-            "counts as flexible, for grouping into contiguous regions. Default: 75.0, "
-            "ported from the legacy project's find_flexible_regions default "
-            "(utils/xvg_parser.py, pre-rewrite) -- not re-derived here."
-        ),
+        description="RMSF percentile for flexible regions. Default: 75.0.",
     )
 
 
@@ -118,6 +109,9 @@ class RmsfSkill(TrajectorySkill[RmsfParams]):
             selection=params.selection,
             frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
             n_workers=ctx.n_workers,
+            start=params.start,
+            stop=params.stop,
+            stride=params.stride,
         )
         resids = backend_result.resids
         rmsf_nm = backend_result.rmsf_nm

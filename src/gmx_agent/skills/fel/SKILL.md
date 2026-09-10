@@ -27,5 +27,10 @@ The grid is indexed `[pc1][pc2]` throughout: `free_energy_kj_mol` and
 free_energy_kj_mol)` triples in `free_energy_grid.csv`, and the contour plot
 all describe the same cell for the same pair of coordinates.
 
+`--start` / `--stop` / `--stride` filter the PCA projection by the
+absolute `frame_index` values pca wrote, so dropping an equilibration
+window changes occupancy and `n_basins`. If pca already applied the same
+slice, the stored indices still match and the points are not sliced twice.
+
 Run with `--demo` against MDAnalysis's bundled AdK test trajectory when no
 user data is available; the CLI automatically runs `pca` first.

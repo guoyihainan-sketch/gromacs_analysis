@@ -20,7 +20,7 @@ from gmx_agent.core.errors import InternalError, UserInputError
 from gmx_agent.core.plotting import plot_fel_contour
 from gmx_agent.core.skill import Metric, MetricKind, Skill, SkillContext
 from gmx_agent.skills.base import TrajectorySkill
-from gmx_agent.skills.params import TrajectoryInputParams
+from gmx_agent.skills.params import TrajectoryInputParams, select_absolute_frames
 from gmx_agent.skills.registry import register
 
 # CODATA 2019 SI-exact molar gas constant expressed in kJ/(mol·K).
@@ -40,12 +40,12 @@ class FelParams(TrajectoryInputParams):
     temperature_k: float = Field(
         default=300.0,
         gt=0.0,
-        description="Kelvin for F = -RT ln(p/p_max). Default: 300.0.",
+        description="Kelvin for F = -RT ln(p/p_max). Default: 300.",
     )
     above_minimum_kj_mol: float | None = Field(
         default=None,
         ge=0.0,
-        description="Basin cutoff above the global minimum, kJ/mol. Default: 2 RT.",
+        description="Basin cutoff above the minimum, kJ/mol. Default: 2 RT.",
     )
 
 
@@ -140,8 +140,20 @@ class FelSkill(TrajectorySkill[FelParams]):
                 "fel requires a two-dimensional PCA projection, but the 'pca_projection' "
                 "artifact only has one component. Re-run pca with --n-components >= 2."
             )
-        pc1 = projection_nm["pc1"]
-        pc2 = projection_nm["pc2"]
+        pc1 = list(projection_nm["pc1"])
+        pc2 = list(projection_nm["pc2"])
+        raw_index = payload.get("frame_index")
+        if isinstance(raw_index, list):
+            frame_index = [int(value) for value in raw_index]
+        else:
+            frame_index = list(range(len(pc1)))
+        if len(frame_index) != len(pc1):
+            frame_index = list(range(len(pc1)))
+        kept = select_absolute_frames(
+            frame_index, start=params.start, stop=params.stop, stride=params.stride
+        )
+        pc1 = [pc1[index] for index in kept]
+        pc2 = [pc2[index] for index in kept]
         n_frames = len(pc1)
         bins = params.bins if params.bins is not None else default_fel_bins(n_frames)
         sampling_warnings = _fel_sampling_warnings(

@@ -37,7 +37,7 @@ from gmx_agent.core.plotting import plot_pca_scree_and_projection
 from gmx_agent.core.skill import Metric, MetricKind, SkillContext
 from gmx_agent.core.units import angstrom_to_nm_series
 from gmx_agent.skills.base import TrajectorySkill
-from gmx_agent.skills.params import TrajectorySelectionParams
+from gmx_agent.skills.params import TrajectorySelectionParams, sliced_frame_indices
 from gmx_agent.skills.registry import register
 
 _PROJECTION_COMPONENTS = 2
@@ -46,30 +46,16 @@ _PROJECTION_COMPONENTS = 2
 class PcaParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
-        description=(
-            "MDAnalysis atom selection string used to fit PCA and project coordinates. "
-            "Default: 'protein and name CA', matching the rmsd/rmsf alpha-carbon "
-            "convention on the bundled demo trajectory."
-        ),
+        description="MDAnalysis atom selection. Default: protein and name CA.",
     )
     n_components: int = Field(
         default=10,
         ge=1,
-        description=(
-            "Number of principal components to fit and report variance fractions for. "
-            "Default: 10. Projection artifacts always use the first two fitted "
-            "components when available."
-        ),
+        description="Principal components to fit. Default: 10.",
     )
     align: bool = Field(
         default=True,
-        description=(
-            "Least-squares superpose every frame onto the first frame (over the "
-            "same selection) before accumulating the covariance matrix, so the "
-            "components describe internal motion instead of rigid-body drift. "
-            "Default: True, matching `gmx covar`, which fits by default. Disable "
-            "with --no-align only when the rigid-body motion is itself the subject."
-        ),
+        description="Fit onto the first frame before PCA. Default: True.",
     )
 
 
@@ -118,26 +104,43 @@ class PcaSkill(TrajectorySkill[PcaParams]):
         topology, trajectory = _resolve_input_paths(params)
 
         universe = mda.Universe(str(topology), str(trajectory), in_memory=params.align)
-        if universe.trajectory.n_frames < 2:
+        frames = sliced_frame_indices(
+            universe.trajectory.n_frames,
+            start=params.start,
+            stop=params.stop,
+            stride=params.stride,
+        )
+        if len(frames) < 2:
             raise UserInputError(
                 "PCA needs at least two trajectory frames to form a covariance "
-                "matrix; this trajectory has "
-                f"{universe.trajectory.n_frames} frame(s)."
+                "matrix; this frame range has "
+                f"{len(frames)} frame(s)."
             )
         atomgroup = _select_atoms_or_raise(universe, params.selection)
+        slice_kwargs: dict[str, int] = {}
+        if params.start is not None:
+            slice_kwargs["start"] = params.start
+        if params.stop is not None:
+            slice_kwargs["stop"] = params.stop
+        if params.stride != 1:
+            slice_kwargs["step"] = params.stride
         if params.align:
-            AlignTraj(universe, universe, select=params.selection, in_memory=True).run()
+            AlignTraj(universe, universe, select=params.selection, in_memory=True).run(
+                **slice_kwargs
+            )
 
         analysis = PCA(universe, select=params.selection, n_components=params.n_components)
-        analysis.run()
+        analysis.run(**slice_kwargs)
 
         cumulated_variance = [float(value) for value in analysis.results.cumulated_variance]
         variance_fraction = _variance_fractions(cumulated_variance)
         n_components = len(variance_fraction)
-        n_frames = universe.trajectory.n_frames
+        n_frames = len(frames)
 
         n_projection_components = min(_PROJECTION_COMPONENTS, n_components)
-        projection_angstrom = analysis.transform(atomgroup, n_components=n_projection_components)
+        projection_angstrom = analysis.transform(
+            atomgroup, n_components=n_projection_components, **slice_kwargs
+        )
         projection_nm = [
             angstrom_to_nm_series([float(row[component]) for row in projection_angstrom])
             for component in range(n_projection_components)
@@ -182,7 +185,7 @@ class PcaSkill(TrajectorySkill[PcaParams]):
         projection_artifacts, metrics = self._emit_timeseries_bundle(
             ctx,
             payload={
-                "frame_index": list(range(n_frames)),
+                "frame_index": frames,
                 "projection_nm": {
                     f"pc{index + 1}": projection_nm[index]
                     for index in range(n_projection_components)

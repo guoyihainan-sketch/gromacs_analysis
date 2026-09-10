@@ -74,6 +74,7 @@ uv run gmxa skills show fel      # one skill's SKILL.md and parameters
 uv run gmxa skills show fel --output json  # tool schema for one skill
 uv run gmxa run fel --demo       # auto-runs pca first, then fel (see Architecture)
 uv run gmxa run rmsd rmsf --demo # multi-skill; flags must belong to a skill in this run
+uv run gmxa run rmsd --demo --start 10 --stop 80 --stride 2  # 0-based frames, not ps
 uv run gmxa config show          # effective config + which layer each value came from
 ```
 

@@ -23,7 +23,11 @@ The superposition is applied to the coordinates themselves (loaded with
 `PCA.transform` re-reads the trajectory without aligning it: the projection
 artifact would otherwise still carry the rigid-body motion the fit removed.
 
-This analysis requires the full-trajectory mean structure to define the
+`--start` / `--stop` / `--stride` fit and project only that 0-based frame
+slice; `pca_projection.json` stores the absolute frame numbers so `fel`
+can apply the same window without double-slicing.
+
+This analysis requires the (sliced) trajectory mean structure to define the
 covariance matrix, so it cannot be split into independent per-frame chunks
 without passing intermediate sufficient statistics between workers.
 `supports_frame_parallel` is therefore `False`; a caller that requests
