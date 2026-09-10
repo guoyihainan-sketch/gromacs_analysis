@@ -34,6 +34,32 @@ from gmx_agent.core.errors import InternalError
 _HASH_CHUNK_BYTES = 1024 * 1024
 
 
+def contained_artifact_path(run_dir: Path, artifact_path: Path) -> Path | None:
+    """Join ``artifact_path`` onto ``run_dir`` when the result stays inside.
+
+    Absolute paths and any ``..`` that would leave ``run_dir`` return
+    ``None``. The check is lexical: it does not ``stat`` or hash files
+    outside ``run_dir``. Callers that join a recorded artifact path onto
+    a run directory (resume reuse, report rendering) must use this helper
+    so a tampered ``trace.json`` cannot point at ``/tmp`` or ``../..``.
+    """
+    if artifact_path.is_absolute():
+        return None
+    relative_parts: list[str] = []
+    for part in artifact_path.parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not relative_parts:
+                return None
+            relative_parts.pop()
+            continue
+        relative_parts.append(part)
+    if not relative_parts:
+        return None
+    return run_dir.joinpath(*relative_parts)
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -279,6 +305,7 @@ __all__ = [
     "InputFile",
     "artifact_from_json",
     "artifact_to_json",
+    "contained_artifact_path",
     "dedupe_input_files",
     "describe_input_file",
     "input_file_from_json",

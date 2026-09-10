@@ -11,7 +11,7 @@ import logging
 from collections.abc import Sequence
 from pathlib import Path
 
-from gmx_agent.core.artifact import InputFile, sha256_file
+from gmx_agent.core.artifact import InputFile, contained_artifact_path, sha256_file
 from gmx_agent.core.dag import PlanStep
 from gmx_agent.core.errors import InternalError, UserInputError
 from gmx_agent.core.orchestrator import StepCachePolicy, StepExecution
@@ -79,7 +79,9 @@ def _cached_artifact_reuse_blocker(run_dir: Path, step: TraceStep) -> str | None
     Artifact.fingerprint was written.
     """
     for artifact in step.artifacts:
-        path = run_dir / artifact.path
+        path = contained_artifact_path(run_dir, artifact.path)
+        if path is None:
+            return f"artifact {artifact.path} is outside the run directory"
         if not path.is_file():
             return f"artifact {artifact.path} is missing from the run directory"
         if not artifact.fingerprint:

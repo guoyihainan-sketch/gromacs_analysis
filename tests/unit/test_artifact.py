@@ -12,6 +12,7 @@ import pytest
 from gmx_agent.core.artifact import (
     Artifact,
     ArtifactStore,
+    contained_artifact_path,
     write_csv_artifact,
     write_figure_artifact,
     write_json_artifact,
@@ -220,3 +221,45 @@ def test_write_figure_artifact_writes_png_and_closes_figure(tmp_path: Path) -> N
     expected = hashlib.sha256(written.read_bytes()).hexdigest()
     assert artifact.fingerprint == expected
     assert plt.fignum_exists(figure.number) is False
+
+
+def test_contained_artifact_path_keeps_relative_file_inside_run_dir(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+
+    resolved = contained_artifact_path(run_dir, Path("artifacts/rmsd/rmsd.json"))
+
+    assert resolved == run_dir / "artifacts" / "rmsd" / "rmsd.json"
+
+
+def test_contained_artifact_path_rejects_absolute_path(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+
+    assert contained_artifact_path(run_dir, tmp_path / "evil") is None
+
+
+def test_contained_artifact_path_rejects_parent_escape(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+
+    assert contained_artifact_path(run_dir, Path("../../outside")) is None
+
+
+def test_contained_artifact_path_allows_dotdot_that_stays_inside(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+
+    resolved = contained_artifact_path(run_dir, Path("artifacts/rmsd/../rmsd/rmsd.json"))
+
+    assert resolved == run_dir / "artifacts" / "rmsd" / "rmsd.json"
+
+
+def test_contained_artifact_path_rejects_dot_only_and_self_canceling_relative(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+
+    assert contained_artifact_path(run_dir, Path(".")) is None
+    assert contained_artifact_path(run_dir, Path("artifacts/..")) is None
