@@ -15,6 +15,7 @@ from gmx_agent.core.run_directory import MANIFEST_FILENAME, TRACE_FILENAME
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
     StartedRun,
+    apply_backend_warnings,
     execute_plan,
     persist_exception_failure,
 )
@@ -143,3 +144,30 @@ def test_execute_plan_fires_start_and_done_without_cache(tmp_path: Path) -> None
         on_step_done=lambda ex: events.append(f"done:{ex.skill}"),
     )
     assert events == ["start:rmsd", "done:rmsd"]
+
+
+def test_apply_backend_warnings_does_not_mutate_input_result() -> None:
+    execution = StepExecution(
+        skill="rmsd",
+        result=SkillResult(
+            skill="rmsd",
+            status=SkillStatus.OK,
+            metrics={},
+            backend_used="mdanalysis",
+            duration_s=0.1,
+            warnings=["skill"],
+        ),
+        error=None,
+        duration_s=0.1,
+        fingerprint="k5-fingerprint-literal-001",
+        input_files=(),
+    )
+    assert execution.result is not None
+    original = execution.result.warnings
+
+    patched = apply_backend_warnings([execution], ("backend warning",))
+
+    assert execution.result.warnings is original
+    assert original == ["skill"]
+    assert patched[0].result is not None
+    assert patched[0].result.warnings == ["backend warning", "skill"]

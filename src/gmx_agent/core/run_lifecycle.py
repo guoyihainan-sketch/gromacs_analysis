@@ -8,7 +8,7 @@ rendering callbacks for terminal/JSON output.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -82,8 +82,11 @@ def apply_backend_warnings(
         if execution.result is None or execution.blocked:
             patched.append(execution)
             continue
-        execution.result.warnings = [*backend_warnings, *execution.result.warnings]
-        patched.append(execution)
+        result = replace(
+            execution.result,
+            warnings=[*backend_warnings, *execution.result.warnings],
+        )
+        patched.append(replace(execution, result=result))
     return patched
 
 
