@@ -178,7 +178,6 @@ class FelSkill(TrajectorySkill[FelParams]):
                 if np.isnan(energy_value):
                     continue
                 table_rows.append([float(pc1_center), float(pc2_center), float(energy_value)])
-        min_energy = float(np.nanmin(energy_kj_mol))
         max_energy = float(np.nanmax(energy_kj_mol))
         artifacts, metrics = self._emit_timeseries_bundle(
             ctx,
@@ -208,7 +207,6 @@ class FelSkill(TrajectorySkill[FelParams]):
             extra_metrics={
                 "n_basins": Metric(float(n_basins), kind=MetricKind.COUNT),
                 "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
-                "min_free_energy_kj_mol": Metric(min_energy, unit="kJ/mol"),
                 "max_free_energy_kj_mol": Metric(max_energy, unit="kJ/mol"),
             },
         )

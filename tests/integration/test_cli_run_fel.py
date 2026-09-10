@@ -32,7 +32,8 @@ def test_run_fel_demo_auto_runs_pca_first_and_succeeds(tmp_path: Path) -> None:
     assert "pca" in result.stdout
     assert "fel" in result.stdout
     assert "n_basins:" in result.stdout
-    assert "min_free_energy_kj_mol: 0.000000 kJ/mol" in result.stdout
+    assert "min_free_energy_kj_mol" not in result.stdout
+    assert "max_free_energy_kj_mol:" in result.stdout
     assert "pca_projection" not in result.stdout.lower() or "UserInputError" not in result.stdout
 
     run_dir = _single_run_directory(tmp_path / "runs")

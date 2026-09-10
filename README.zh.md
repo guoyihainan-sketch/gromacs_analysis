@@ -165,7 +165,7 @@ graph TD
 | `hbond` | `integration-tested` | 同上；已钉死回归锚点（每帧平均 `110.795918` 个氢键，榜首供受体对 `ARG71-ASP76(188)`，`--demo`）。 |
 | `gyrate` | `integration-tested` | 同上；已钉死回归锚点（`mean=1.812329 nm`，回转张量特征值开方升序 `0.781858/0.971337/1.312757 nm`，不是 `gmx gyrate` 的 Rgx/Rgy/Rgz，`--demo`）。 |
 | `pca` | `integration-tested` | 同上；已钉死回归锚点（前三个主成分的 `cumulated_variance` 为 `0.904496/0.953431/0.966961`，`--demo`）。 |
-| `fel` | `integration-tested` | 同上；已钉死回归锚点（`n_basins=7`，`min=0.0`/`max=5.186832 kJ/mol`，`--demo`；bin 数随帧数自动选取）。依赖 `pca`（自动跑）。 |
+| `fel` | `integration-tested` | 同上；已钉死回归锚点（`n_basins=7`，`max=5.186832 kJ/mol`，`--demo`；bin 数随帧数自动选取）。依赖 `pca`（自动跑）。 |
 | `end2end` | `integration-tested` | 同上；已钉死回归锚点（`distance_mean=0.979602 nm`，98 帧，`--demo`）。技能内直接调用 MDAnalysis（`calls_backend = False`）。 |
 | `--react` 模式（`gmxa plan ... --react`） | `experimental` | 自主选择、不预先出计划的编排方式；在本项目面向的本地 7B 级模型上不稳定——见下方[实验特性：ReAct 模式](#实验特性react-模式gmxa-plan---react)。默认关闭。 |
 

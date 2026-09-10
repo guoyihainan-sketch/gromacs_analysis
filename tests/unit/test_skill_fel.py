@@ -75,7 +75,8 @@ def test_demo_run_with_pca_artifact_produces_free_energy_grid(ctx: SkillContext)
 
     assert result.skill == "fel"
     assert result.status == SkillStatus.OK
-    assert result.metrics["min_free_energy_kj_mol"].value == pytest.approx(0.0)
+    assert "min_free_energy_kj_mol" not in result.metrics
+    assert result.metrics["max_free_energy_kj_mol"].value == pytest.approx(5.186832)
     assert result.metrics["n_frames"].value == 98
     assert result.metrics["n_basins"].value >= 1
 
