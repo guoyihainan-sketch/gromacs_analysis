@@ -35,18 +35,17 @@ class FelParams(TrajectoryInputParams):
     bins: int | None = Field(
         default=None,
         ge=2,
-        description=(
-            "Equal-width bins per PC axis for the occupancy histogram. "
-            "Default: None (auto clamp(int(sqrt(n)/2), 10, 60))."
-        ),
+        description="Equal-width bins per PC axis. Default: auto.",
     )
     temperature_k: float = Field(
         default=300.0,
         gt=0.0,
-        description=(
-            "Temperature in Kelvin used in the Boltzmann free-energy relation "
-            "F = -R T ln(p/p_max). Default: 300.0 K (room temperature)."
-        ),
+        description="Kelvin for F = -RT ln(p/p_max). Default: 300.0.",
+    )
+    above_minimum_kj_mol: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Basin cutoff above the global minimum, kJ/mol. Default: 2 RT.",
     )
 
 
@@ -158,9 +157,13 @@ class FelSkill(TrajectorySkill[FelParams]):
 
         energy_kj_mol = np.clip(energy_kj_mol, 0.0, None)
 
-        two_rt_kj_mol = 2.0 * MOLAR_GAS_CONSTANT_KJ * params.temperature_k
+        above_minimum_kj_mol = (
+            params.above_minimum_kj_mol
+            if params.above_minimum_kj_mol is not None
+            else 2.0 * MOLAR_GAS_CONSTANT_KJ * params.temperature_k
+        )
         basin_labels, n_basins = find_free_energy_basins(
-            energy_kj_mol, above_minimum_kj_mol=two_rt_kj_mol
+            energy_kj_mol, above_minimum_kj_mol=above_minimum_kj_mol
         )
 
         table_rows: list[list[Any]] = []

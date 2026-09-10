@@ -215,3 +215,30 @@ def test_nan_bins_serialize_as_null(ctx: SkillContext) -> None:
     result = FelSkill().run(ctx, FelParams(demo=True, bins=2, temperature_k=300.0))
     raw = (ctx.run_dir / result.artifacts[0].path).read_text()
     assert "NaN" not in raw
+
+
+def test_basin_cutoff_param_changes_n_basins_on_a_known_grid(ctx: SkillContext) -> None:
+    """Three wells of 100 counts at (0,0), (2,0), (0,2) and a 10-count bridge
+    at (1,0) on a 3×3 histogram. At 300 K the bridge energy is
+    -RT ln(10/100) = RT ln(10) ≈ 5.743 kJ/mol (R = 8.314462618e-3 kJ/(mol·K)).
+    A 5.0 kJ/mol cutoff leaves three basins; 6.0 merges the bridged pair.
+    Default (2 RT ≈ 4.989 kJ/mol at 300 K) stays below the bridge.
+    """
+    pc1 = [0.0] * 100 + [1.0] * 10 + [2.0] * 100 + [0.0] * 100
+    pc2 = [0.0] * 100 + [0.0] * 10 + [0.0] * 100 + [2.0] * 100
+    _add_projection(ctx, pc1, pc2)
+
+    tight = FelSkill().run(
+        ctx,
+        FelParams(demo=True, bins=3, temperature_k=300.0, above_minimum_kj_mol=5.0),
+    )
+    loose = FelSkill().run(
+        ctx,
+        FelParams(demo=True, bins=3, temperature_k=300.0, above_minimum_kj_mol=6.0),
+    )
+    default = FelSkill().run(ctx, FelParams(demo=True, bins=3, temperature_k=300.0))
+
+    assert tight.metrics["n_basins"].value == 3
+    assert loose.metrics["n_basins"].value == 2
+    assert default.metrics["n_basins"].value == 3
+    assert "above_minimum_kj_mol" in FelParams.model_fields

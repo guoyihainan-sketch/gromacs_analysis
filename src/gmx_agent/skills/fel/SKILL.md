@@ -12,7 +12,8 @@ Computes a two-dimensional free-energy surface from the first two principal
 component projections produced by the `pca` skill. Builds an equal-width
 histogram over PC1/PC2, converts occupancies to free energies via
 `F = -RT ln(p/p_max)` (already zero at the most-occupied cell), and labels
-connected basins within 2 RT of that global minimum.
+connected basins within `--above-minimum-kj-mol` of that global minimum
+(default: 2 RT at `--temperature-k`).
 
 `--bins` defaults to `None`: the grid uses
 `clamp(int(sqrt(n_frames)/2), 10, 60)` so a short trajectory is not painted
