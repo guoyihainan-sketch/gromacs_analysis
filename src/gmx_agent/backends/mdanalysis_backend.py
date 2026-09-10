@@ -183,6 +183,7 @@ class MDAnalysisBackend(Backend):
         topology: Path,
         trajectory: Path,
         *,
+        selection: str = "all",
         distance_cutoff_nm: float = 0.3,
         angle_cutoff_deg: float = 150.0,
         top_n_pairs: int = 5,
@@ -191,6 +192,7 @@ class MDAnalysisBackend(Backend):
     ) -> HbondBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
         _require_hbond_topology(universe)
+        _select_atoms_or_raise(universe, selection)
         n_frames = universe.trajectory.n_frames
 
         analysis = HydrogenBondAnalysis(
@@ -198,6 +200,8 @@ class MDAnalysisBackend(Backend):
             d_a_cutoff=nm_to_angstrom(distance_cutoff_nm),
             d_h_a_angle_cutoff=angle_cutoff_deg,
         )
+        analysis.hydrogens_sel = analysis.guess_hydrogens(selection)
+        analysis.acceptors_sel = analysis.guess_acceptors(selection)
         analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
 
         hbonds = analysis.results.hbonds

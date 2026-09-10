@@ -174,6 +174,7 @@ class GmxBackend(Backend):
         topology: Path,
         trajectory: Path,
         *,
+        selection: str = "all",
         distance_cutoff_nm: float = 0.3,
         angle_cutoff_deg: float = 150.0,
         top_n_pairs: int = 5,
@@ -183,6 +184,7 @@ class GmxBackend(Backend):
         _ = (
             topology,
             trajectory,
+            selection,
             distance_cutoff_nm,
             angle_cutoff_deg,
             top_n_pairs,

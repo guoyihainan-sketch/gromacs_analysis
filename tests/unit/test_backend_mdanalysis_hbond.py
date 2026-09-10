@@ -10,6 +10,77 @@ from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.core.errors import UserInputError
 
 
+def _protein_and_solvent_hbond_paths(tmp_path: Path) -> tuple[Path, Path]:
+    """One protein N-H···O bond plus one water-water bond; charges and bonds.
+
+    Independent geometry (Å): protein N(0,0,0)–H(1,0,0)–O(2.8,0,0);
+    waters O(20,0,0)–H(20.96,0,0)···O(22.8,0,0). Each D–A is 2.8 Å, D–H–A
+    is 180°, so both pairs meet the 0.3 nm / 150° defaults. Water is SOL,
+    so ``protein`` excludes it.
+    """
+    import MDAnalysis as mda  # noqa: N813
+    from MDAnalysis.coordinates.DCD import DCDWriter
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    names = ["N", "H", "O", "OW", "HW1", "HW2", "OW", "HW1", "HW2"]
+    positions = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [2.8, 0.0, 0.0],
+            [20.0, 0.0, 0.0],
+            [20.96, 0.0, 0.0],
+            [20.3, 0.9, 0.0],
+            [22.8, 0.0, 0.0],
+            [23.76, 0.0, 0.0],
+            [23.3, 0.9, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    n_atoms = len(names)
+    universe = mda.Universe.empty(
+        n_atoms=n_atoms,
+        n_residues=3,
+        atom_resindex=[0, 0, 0, 1, 1, 1, 2, 2, 2],
+        trajectory=True,
+    )
+    universe.add_TopologyAttr("name", names)
+    universe.load_new(positions.reshape(1, n_atoms, 3), format=MemoryReader)
+
+    topology = tmp_path / "protein_water.psf"
+    topology.write_text(
+        "\n".join(
+            [
+                "PSF",
+                "",
+                "       1 !NTITLE",
+                " REMARKS protein N-H...O plus one water-water H-bond",
+                "",
+                f"{n_atoms:8d} !NATOM",
+                "       1 A    1    ALA  N    N         -0.600000        14.0070           0",
+                "       2 A    1    ALA  H    H          0.400000         1.0080           0",
+                "       3 A    1    ALA  O    O         -0.600000        15.9990           0",
+                "       4 A    2    SOL  OW   O         -0.834000        15.9990           0",
+                "       5 A    2    SOL  HW1  H          0.417000         1.0080           0",
+                "       6 A    2    SOL  HW2  H          0.417000         1.0080           0",
+                "       7 A    3    SOL  OW   O         -0.834000        15.9990           0",
+                "       8 A    3    SOL  HW1  H          0.417000         1.0080           0",
+                "       9 A    3    SOL  HW2  H          0.417000         1.0080           0",
+                "",
+                "       5 !NBOND: bonds",
+                "       1       2       4       5       4       6       7       8",
+                "       7       9",
+                "",
+            ]
+        )
+    )
+    trajectory = tmp_path / "protein_water.dcd"
+    with DCDWriter(str(trajectory), n_atoms) as writer:
+        for _ts in universe.trajectory:
+            writer.write(universe)
+    return topology, trajectory
+
+
 def test_compute_hbonds_returns_positive_counts_and_ranked_pairs() -> None:
     from MDAnalysis.tests.datafiles import DCD, PSF
 
@@ -104,3 +175,18 @@ def test_compute_hbonds_topology_without_charges_or_bonds_is_user_input_error(
     message = str(captured.value)
     assert "charges" in message.lower()
     assert "bonds" in message.lower()
+
+
+def test_compute_hbonds_protein_selection_excludes_water_water_bonds(
+    tmp_path: Path,
+) -> None:
+    topology, trajectory = _protein_and_solvent_hbond_paths(tmp_path)
+    backend = MDAnalysisBackend()
+
+    whole = backend.compute_hbonds(topology=topology, trajectory=trajectory)
+    protein = backend.compute_hbonds(topology=topology, trajectory=trajectory, selection="protein")
+
+    assert whole.hbond_count == [2]
+    assert protein.hbond_count == [1]
+    assert {pair.donor_resname for pair in protein.top_pairs} == {"ALA"}
+    assert {pair.acceptor_resname for pair in protein.top_pairs} == {"ALA"}

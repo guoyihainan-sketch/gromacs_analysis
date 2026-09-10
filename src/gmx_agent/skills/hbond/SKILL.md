@@ -9,11 +9,14 @@ validation: integration-tested
 # hbond
 
 Computes hydrogen-bond counts per frame using
-`MDAnalysis.analysis.hydrogenbonds.HydrogenBondAnalysis`. The topology must
-include charges and bonds (a `.tpr` or `.psf`); a bare `.gro`/`.pdb` is
-rejected with a user-facing error before the analysis runs. Distance
-(default 0.3 nm, MDAnalysis's 3.0 Å default) and angle (default 150°,
-MDAnalysis default) cutoffs are configurable.
+`MDAnalysis.analysis.hydrogenbonds.HydrogenBondAnalysis`. Donors and
+acceptors are guessed only inside `--selection` (default `all`, the whole
+system — not the CA convention used by rmsd/rmsf, because CA atoms do not
+hydrogen-bond). Pass `--selection protein` to exclude solvent–solvent
+bonds. The topology must include charges and bonds (a `.tpr` or `.psf`); a
+bare `.gro`/`.pdb` is rejected with a user-facing error before the analysis
+runs. Distance (default 0.3 nm, MDAnalysis's 3.0 Å default) and angle
+(default 150°, MDAnalysis default) cutoffs are configurable.
 Reports the mean, max, min, and standard deviation of the per-frame series,
 and the most frequent donor-acceptor residue pairs across the trajectory.
 

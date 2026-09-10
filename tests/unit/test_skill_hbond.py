@@ -135,3 +135,22 @@ def test_fingerprint_changes_when_hbond_trajectory_file_changes(tmp_path: Path) 
 
 def test_supports_frame_parallel_is_declared() -> None:
     assert HbondSkill.supports_frame_parallel is True
+
+
+def test_default_selection_is_whole_system_not_alpha_carbon() -> None:
+    assert HbondParams.model_fields["selection"].default == "all"
+
+
+def test_protein_selection_excludes_solvent_hydrogen_bonds(
+    ctx: SkillContext, tmp_path: Path
+) -> None:
+    from test_backend_mdanalysis_hbond import _protein_and_solvent_hbond_paths
+
+    topology, trajectory = _protein_and_solvent_hbond_paths(tmp_path)
+    result = HbondSkill().run(
+        ctx,
+        HbondParams(topology=topology, trajectory=trajectory, selection="protein"),
+    )
+
+    assert result.metrics["hbond_mean"].value == 1.0
+    assert "SOL" not in result.metrics["top_pairs"].render()

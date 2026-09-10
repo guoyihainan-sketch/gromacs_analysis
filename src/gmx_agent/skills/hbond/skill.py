@@ -1,7 +1,8 @@
 """Hydrogen-bond skill: per-frame hydrogen-bond counts and ranked donor-acceptor pairs.
 
 Uses MDAnalysis's ``HydrogenBondAnalysis`` via ``Backend.compute_hbonds``.
-``--demo`` runs against the same bundled AdK trajectory as ``rmsd``/``rmsf``.
+``--selection`` defaults to the whole system (``all``); ``--demo`` still
+runs against the same bundled AdK trajectory as ``rmsd``/``rmsf``.
 """
 
 from __future__ import annotations
@@ -18,33 +19,26 @@ from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _r
 from gmx_agent.core.plotting import plot_hbond_timeseries
 from gmx_agent.core.skill import Metric, MetricKind, SkillContext
 from gmx_agent.skills.base import TrajectorySkill
-from gmx_agent.skills.params import TrajectoryInputParams
+from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
 
 
-class HbondParams(TrajectoryInputParams):
+class HbondParams(TrajectorySelectionParams):
+    selection: str = Field(
+        default="all",
+        description="Atoms to count H-bonds on. Default all, not CA. Use protein to drop solvent.",
+    )
     distance_cutoff_nm: float = Field(
         default=0.3,
-        description=(
-            "Maximum donor-acceptor distance (nm) for a hydrogen bond. Default: 0.3 nm "
-            "(3.0 Å), matching MDAnalysis HydrogenBondAnalysis's default d_a_cutoff "
-            "(see MDAnalysis.analysis.hydrogenbonds.HydrogenBondAnalysis documentation)."
-        ),
+        description="Max donor-acceptor distance (nm). Default 0.3 (MDA 3.0 Å).",
     )
     angle_cutoff_deg: float = Field(
         default=150.0,
-        description=(
-            "Minimum donor-hydrogen-acceptor angle (degrees) for a hydrogen bond. "
-            "Default: 150.0°, matching MDAnalysis HydrogenBondAnalysis's default "
-            "d_h_a_angle_cutoff (see its class documentation)."
-        ),
+        description="Min D-H-A angle (degrees). Default 150 (MDA default).",
     )
     top_n_pairs: int = Field(
         default=5,
-        description=(
-            "Number of most frequent donor-acceptor residue pairs to report. "
-            "Default: 5, a concise summary size for CLI output and artifacts."
-        ),
+        description="Most frequent donor-acceptor pairs to report. Default 5.",
     )
 
 
@@ -82,6 +76,7 @@ class HbondSkill(TrajectorySkill[HbondParams]):
         backend_result = ctx.backend.compute_hbonds(
             topology=topology,
             trajectory=trajectory,
+            selection=params.selection,
             distance_cutoff_nm=params.distance_cutoff_nm,
             angle_cutoff_deg=params.angle_cutoff_deg,
             top_n_pairs=params.top_n_pairs,
