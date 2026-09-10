@@ -29,21 +29,28 @@ _NO_BOX_WARNING = (
     "carries no periodic box dimensions; cross-box atom pairs may be incorrect "
     "until the trajectory is processed with PBC-aware coordinates."
 )
+# Warn when a MIC distance sits at ≥90% of half the shortest box edge, or
+# when the raw separation already exceeds that half-box length (wrapped).
+_HALF_BOX_WARN_FRACTION = 0.9
+_HALF_BOX_WARNING = (
+    "end2end distance is near or beyond half the periodic box length; "
+    "minimum-image convention may truncate an extended conformation. "
+    "Pass --no-minimum-image for raw Cartesian distances."
+)
 
 
 class End2EndParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
-        description=(
-            "MDAnalysis atom selection string. Together with --mode, this chooses "
-            "the two atoms whose distance is measured. Default: 'protein and name CA'."
-        ),
+        description="Atom selection for the two endpoints. Default: 'protein and name CA'.",
     )
     mode: Literal["selection_endpoints", "termini"] = Field(
         default="selection_endpoints",
-        description=(
-            "selection_endpoints (default, first/last in selection order) or termini (segid/resid)."
-        ),
+        description="selection_endpoints (index order) or termini (segid/resid).",
+    )
+    minimum_image: bool = Field(
+        default=True,
+        description="Minimum-image when boxed (default). False = raw Cartesian.",
     )
 
 
@@ -55,9 +62,13 @@ def _endpoint_atoms(atoms: mda.AtomGroup, mode: str) -> tuple[mda.Atom, mda.Atom
 
 
 def _endpoint_distance_angstrom(
-    first_position: np.ndarray, last_position: np.ndarray, dimensions: np.ndarray | None
+    first_position: np.ndarray,
+    last_position: np.ndarray,
+    dimensions: np.ndarray | None,
+    *,
+    minimum_image: bool = True,
 ) -> float:
-    if dimensions is None:
+    if dimensions is None or not minimum_image:
         delta = first_position - last_position
         return float(np.linalg.norm(delta))
     return float(
@@ -69,10 +80,23 @@ def _endpoint_distance_angstrom(
     )
 
 
+def _half_box_length_angstrom(dimensions: np.ndarray) -> float:
+    return 0.5 * float(min(dimensions[0], dimensions[1], dimensions[2]))
+
+
+def _needs_half_box_warning(
+    raw_angstrom: float, mic_angstrom: float, dimensions: np.ndarray
+) -> bool:
+    half = _half_box_length_angstrom(dimensions)
+    return raw_angstrom > half or mic_angstrom >= _HALF_BOX_WARN_FRACTION * half
+
+
 def _endpoint_distances_angstrom(
     first_positions: np.ndarray,
     last_positions: np.ndarray,
     boxes: list[np.ndarray | None],
+    *,
+    minimum_image: bool = True,
 ) -> np.ndarray:
     """Pairwise first/last distances. One `calc_bonds` when the box is shared.
 
@@ -83,7 +107,7 @@ def _endpoint_distances_angstrom(
     """
     if first_positions.size == 0:
         return np.asarray([], dtype=float)
-    if all(box is None for box in boxes):
+    if not minimum_image or all(box is None for box in boxes):
         return np.atleast_1d(distances.calc_bonds(first_positions, last_positions))
     first_box = boxes[0]
     if first_box is not None and all(
@@ -92,7 +116,7 @@ def _endpoint_distances_angstrom(
         return np.atleast_1d(distances.calc_bonds(first_positions, last_positions, box=first_box))
     return np.asarray(
         [
-            _endpoint_distance_angstrom(first, last, box)
+            _endpoint_distance_angstrom(first, last, box, minimum_image=minimum_image)
             for first, last, box in zip(first_positions, last_positions, boxes, strict=True)
         ],
         dtype=float,
@@ -134,14 +158,23 @@ class End2EndSkill(TrajectorySkill[End2EndParams]):
             first_positions.append(np.array(first.position, copy=True))
             last_positions.append(np.array(last.position, copy=True))
             boxes.append(None if ts.dimensions is None else np.array(ts.dimensions, copy=True))
-        distances_nm = [
-            angstrom_to_nm(float(value))
-            for value in _endpoint_distances_angstrom(
-                np.asarray(first_positions),
-                np.asarray(last_positions),
-                boxes,
+        first_xyz = np.asarray(first_positions)
+        last_xyz = np.asarray(last_positions)
+        used_angstrom = _endpoint_distances_angstrom(
+            first_xyz,
+            last_xyz,
+            boxes,
+            minimum_image=params.minimum_image,
+        )
+        if params.minimum_image and any(box is not None for box in boxes):
+            raw_angstrom = _endpoint_distances_angstrom(
+                first_xyz, last_xyz, boxes, minimum_image=False
             )
-        ]
+            for raw, mic, box in zip(raw_angstrom, used_angstrom, boxes, strict=True):
+                if box is not None and _needs_half_box_warning(float(raw), float(mic), box):
+                    warnings.append(_HALF_BOX_WARNING)
+                    break
+        distances_nm = [angstrom_to_nm(float(value)) for value in used_angstrom]
 
         n_frames = len(distances_nm)
         artifacts, metrics = self._emit_timeseries_bundle(

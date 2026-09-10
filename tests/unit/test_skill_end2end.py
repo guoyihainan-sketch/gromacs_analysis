@@ -165,6 +165,84 @@ def test_cross_box_trajectory_uses_minimum_image_distance_not_raw_cartesian(
     assert result.metrics["distance_min"].value == pytest.approx(1.0, abs=1e-5)
 
 
+def test_minimum_image_off_reports_raw_cartesian_not_mic(ctx: SkillContext, tmp_path: Path) -> None:
+    """Box 10 nm; atoms 9 nm apart along x. MIC is 1 nm; raw Cartesian is 9 nm."""
+    topology, trajectory = _write_cross_box_pbc_fixture(tmp_path)
+    mic = End2EndSkill().run(
+        ctx,
+        End2EndParams(topology=topology, trajectory=trajectory, selection="all"),
+    )
+    raw = End2EndSkill().run(
+        ctx,
+        End2EndParams(
+            topology=topology,
+            trajectory=trajectory,
+            selection="all",
+            minimum_image=False,
+        ),
+    )
+
+    assert mic.metrics["distance_mean"].value == pytest.approx(1.0, abs=1e-5)
+    assert raw.metrics["distance_mean"].value == pytest.approx(9.0, abs=1e-5)
+    assert raw.metrics["distance_mean"].value != pytest.approx(
+        mic.metrics["distance_mean"].value, abs=1e-5
+    )
+
+
+def _write_near_half_box_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    """Two atoms 48 Å apart in a 100 Å cubic box (half-box = 50 Å = 5.0 nm).
+
+    Raw and MIC distances are both 4.8 nm — close to the half-box limit
+    where the minimum-image convention becomes ambiguous.
+    """
+    import MDAnalysis as mda  # noqa: N813
+    from MDAnalysis.coordinates.DCD import DCDWriter
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    topology = tmp_path / "nearhalf.pdb"
+    trajectory = tmp_path / "nearhalf.dcd"
+    box = np.array([100.0, 100.0, 100.0, 90.0, 90.0, 90.0], dtype=np.float64)
+    frame = np.array([[0.0, 0.0, 0.0], [48.0, 0.0, 0.0]], dtype=np.float32)
+    raw_nm = float(np.linalg.norm(frame[0] - frame[1])) / 10.0
+    half_box_nm = 100.0 / 2.0 / 10.0
+    assert raw_nm == pytest.approx(4.8)
+    assert half_box_nm == pytest.approx(5.0)
+
+    universe = mda.Universe.empty(n_atoms=2, n_residues=1, atom_resindex=[0, 0])
+    universe.add_TopologyAttr("name", ["CA1", "CA2"])
+    universe.load_new(frame.reshape(1, 2, 3), format=MemoryReader)
+    universe.trajectory.ts.dimensions = box
+    universe.atoms.write(topology)
+
+    with DCDWriter(str(trajectory), universe.atoms.n_atoms) as writer:
+        for _ts in universe.trajectory:
+            universe.trajectory.ts.dimensions = box
+            writer.write(universe)
+
+    return topology, trajectory
+
+
+def test_near_half_box_distance_warns_when_minimum_image_is_on(
+    ctx: SkillContext, tmp_path: Path
+) -> None:
+    topology, trajectory = _write_near_half_box_fixture(tmp_path)
+    result = End2EndSkill().run(
+        ctx,
+        End2EndParams(topology=topology, trajectory=trajectory, selection="all"),
+    )
+
+    assert result.metrics["distance_mean"].value == pytest.approx(4.8, abs=1e-5)
+    assert any(
+        "half" in warning.lower() and "box" in warning.lower() for warning in result.warnings
+    )
+
+
+def test_end2end_params_exposes_minimum_image_on_schema() -> None:
+    properties = End2EndParams.model_json_schema()["properties"]
+    assert "minimum_image" in properties
+    assert properties["minimum_image"]["default"] is True
+
+
 def test_frame_parallel_requested_emits_warning_without_failing(ctx: SkillContext) -> None:
     parallel_ctx = SkillContext(
         backend=ctx.backend,

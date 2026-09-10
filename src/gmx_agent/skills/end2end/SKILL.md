@@ -20,5 +20,12 @@ Reports mean, max, min, and std of the per-frame series (nm) and the frame
 count. The bundled AdK `--demo` path uses the default mode so its historical
 distance_mean is unchanged.
 
+When the trajectory carries a periodic box, distances default to the
+minimum-image convention (`--minimum-image`, the CLI default). That keeps
+cross-box pairs from looking like they span most of the cell, but it also
+caps a stretched chain at half the box. `--no-minimum-image` reports the
+raw Cartesian separation instead. If a minimum-image distance is near or
+beyond half the shortest box edge, the skill emits a warning.
+
 Run with `--demo` to try it against MDAnalysis's own bundled AdK test
 trajectory, with no GROMACS installation and no user-supplied data required.
