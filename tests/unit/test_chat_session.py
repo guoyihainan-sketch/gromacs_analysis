@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from gmx_agent.core.artifact import Artifact, InputFile
 from gmx_agent.core.session import ChatSession
 
@@ -118,3 +120,30 @@ def test_save_writes_valid_json(tmp_path: Path) -> None:
     payload = json.loads(path.read_text())
     assert payload["trajectory"] is None
     assert payload["completed_capabilities"] == []
+
+
+def test_save_does_not_leave_partial_file_on_mid_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = ChatSession()
+    path = tmp_path / "session.json"
+    original = Path.write_text
+
+    def write_half_then_fail(
+        self: Path,
+        data: str,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> int:
+        original(
+            self, data[: max(1, len(data) // 2)], encoding=encoding, errors=errors, newline=newline
+        )
+        raise OSError("simulated mid-write failure")
+
+    monkeypatch.setattr(Path, "write_text", write_half_then_fail)
+
+    with pytest.raises(OSError, match="simulated mid-write failure"):
+        session.save(path)
+
+    assert not path.exists()

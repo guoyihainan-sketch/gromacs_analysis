@@ -33,6 +33,7 @@ from pydantic import ValidationError
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.orchestrator import StepExecution, run_skill_in_process
 from gmx_agent.core.plan import extract_json_from_model_text
+from gmx_agent.core.report import write_atomic_text
 from gmx_agent.core.skill import SkillContext
 from gmx_agent.skills.registry import get_skill
 
@@ -376,7 +377,7 @@ def write_react_trace(run_dir: Path, result: ReactResult) -> Path:
     rather than a new field folded into `trace.json`.
     """
     path = run_dir / REACT_TRACE_FILENAME
-    path.write_text(json.dumps(result.to_json(), indent=2), encoding="utf-8")
+    write_atomic_text(path, json.dumps(result.to_json(), indent=2))
     return path
 
 

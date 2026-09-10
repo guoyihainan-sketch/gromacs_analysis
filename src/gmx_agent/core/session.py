@@ -27,6 +27,7 @@ from gmx_agent.core.artifact import (
     input_file_from_json,
     input_file_to_json,
 )
+from gmx_agent.core.report import write_atomic_text
 from gmx_agent.core.trace_schema import TraceStep
 
 # Small enough to leave most of a local model's context budget for the skill
@@ -129,7 +130,7 @@ class ChatSession:
         }
 
     def save(self, path: Path) -> None:
-        path.write_text(json.dumps(self.to_json(), indent=2), encoding="utf-8")
+        write_atomic_text(path, json.dumps(self.to_json(), indent=2))
 
     @classmethod
     def from_json(cls, raw: dict[str, Any]) -> ChatSession:

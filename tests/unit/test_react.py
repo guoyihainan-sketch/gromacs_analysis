@@ -6,12 +6,15 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 import gmx_agent.skills  # noqa: F401 -- register built-in skills
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.react import (
     DEFAULT_MAX_STEPS,
+    REACT_TRACE_FILENAME,
     ReactResult,
     ReactStepRecord,
     run_react_loop,
@@ -336,3 +339,35 @@ def test_write_react_trace_persists_to_disk(tmp_path: Path) -> None:
     assert path.is_file()
     payload = json.loads(path.read_text())
     assert payload["stopped_reason"] == "declared_done"
+
+
+def test_write_react_trace_does_not_leave_partial_file_on_mid_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = ReactResult(
+        request="analyze",
+        steps=[],
+        max_steps=DEFAULT_MAX_STEPS,
+        stopped_reason="declared_done",
+        warning=None,
+    )
+    original = Path.write_text
+
+    def write_half_then_fail(
+        self: Path,
+        data: str,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> int:
+        original(
+            self, data[: max(1, len(data) // 2)], encoding=encoding, errors=errors, newline=newline
+        )
+        raise OSError("simulated mid-write failure")
+
+    monkeypatch.setattr(Path, "write_text", write_half_then_fail)
+
+    with pytest.raises(OSError, match="simulated mid-write failure"):
+        write_react_trace(tmp_path, result)
+
+    assert not (tmp_path / REACT_TRACE_FILENAME).exists()
