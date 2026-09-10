@@ -26,7 +26,11 @@ from gmx_agent.backends.gmx_selection import (
     rmsf_group_name,
 )
 from gmx_agent.backends.gmx_subprocess import GmxCommandResult, run_gmx_command
-from gmx_agent.backends.index_groups import load_index_groups, resolve_group_index
+from gmx_agent.backends.index_groups import (
+    load_index_groups,
+    resolve_group_index,
+    sibling_index_file,
+)
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.backends.xvg import parse_xvg_file
 from gmx_agent.config.settings import Settings
@@ -40,6 +44,13 @@ def _warn_approximate_selection(selection: str) -> None:
     message = approximate_selection_warning(selection)
     if message is not None:
         _logger.warning(message)
+
+
+def _ndx_argv(topology: Path) -> list[str]:
+    ndx = sibling_index_file(topology)
+    if ndx is None:
+        return []
+    return ["-n", str(ndx)]
 
 
 class GmxBackend(Backend):
@@ -87,6 +98,7 @@ class GmxBackend(Backend):
                     str(topology),
                     "-f",
                     str(trajectory),
+                    *_ndx_argv(topology),
                     "-o",
                     str(out_xvg),
                     "-xvg",
@@ -127,6 +139,7 @@ class GmxBackend(Backend):
                     str(topology),
                     "-f",
                     str(trajectory),
+                    *_ndx_argv(topology),
                     "-o",
                     str(out_xvg),
                     "-res",

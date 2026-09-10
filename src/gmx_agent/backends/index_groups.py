@@ -79,6 +79,18 @@ def _default_ndx_candidates(topology: Path) -> list[Path]:
     return candidates
 
 
+def sibling_index_file(topology: Path) -> Path | None:
+    """Return the sibling ``.ndx`` that ``load_index_groups`` would parse, if any.
+
+    ``gmx make_ndx`` fallbacks write a temp file that is deleted on return, so
+    those have no path to pass as ``gmx rms -n``.
+    """
+    for candidate in _default_ndx_candidates(topology.resolve()):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 @functools.lru_cache(maxsize=32)
 def _load_index_groups_cached(topology: str, mtime_ns: int) -> dict[str, int]:
     path = Path(topology)
