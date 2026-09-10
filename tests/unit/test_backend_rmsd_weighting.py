@@ -4,9 +4,9 @@
 its own convention, the MDAnalysis path was switched on to match, so the two
 backends answer the same question for the same inputs.
 
-The reference frame still differs and cannot be reconciled from here: the
-MDAnalysis path fits against frame 0 of the trajectory, `gmx rms` against
-whatever structure `-s` names. See ARCHITECTURE.md section 7.
+The reference still differs and cannot be reconciled from here: the
+MDAnalysis path fits against trajectory frame ``ref_frame`` (default 0),
+`gmx rms` against whatever structure `-s` names. See ARCHITECTURE.md section 7.
 """
 
 from __future__ import annotations
@@ -82,3 +82,30 @@ def test_compute_rmsd_is_mass_weighted(breathing_system: tuple[Path, Path]) -> N
     assert result.rmsd_nm[1] == pytest.approx(MASS_WEIGHTED_RMSD_NM, abs=1e-6)
     # The fixture is only informative because the two conventions disagree.
     assert abs(MASS_WEIGHTED_RMSD_NM - UNWEIGHTED_RMSD_NM) > 1e-3
+
+
+def test_compute_rmsd_ref_frame_one_is_not_frame_zero_reference(
+    breathing_system: tuple[Path, Path],
+) -> None:
+    """A non-zero reference must change the series.
+
+    A pure rigid translation is removed by the existing least-squares fit, so
+    both frames would report ~0 nm against either reference. This fixture
+    instead uniformly scales the same four atoms (orthogonal to rigid-body
+    motion). The mass-weighted RMSD of that scale is the hand-worked
+    ``MASS_WEIGHTED_RMSD_NM`` above; swapping the reference frame swaps which
+    row is zero.
+    """
+    topology, trajectory = breathing_system
+    backend = MDAnalysisBackend()
+
+    against_frame_zero = backend.compute_rmsd(
+        topology=topology, trajectory=trajectory, selection="all"
+    )
+    against_frame_one = backend.compute_rmsd(
+        topology=topology, trajectory=trajectory, selection="all", ref_frame=1
+    )
+
+    assert against_frame_zero.rmsd_nm != pytest.approx(against_frame_one.rmsd_nm)
+    assert against_frame_one.rmsd_nm[1] == pytest.approx(0.0, abs=1e-6)
+    assert against_frame_one.rmsd_nm[0] == pytest.approx(MASS_WEIGHTED_RMSD_NM, abs=1e-6)

@@ -11,6 +11,8 @@ import math
 import os
 import statistics
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -63,6 +65,16 @@ def _analysis_run_kwargs(*, frame_parallel: bool, n_workers: int | None) -> dict
     if frame_parallel:
         run_kwargs["n_workers"] = n_workers if n_workers is not None else (os.cpu_count() or 1)
     return run_kwargs
+
+
+@contextmanager
+def _closing_universe(*args: Any, **kwargs: Any) -> Iterator[mda.Universe]:
+    """MDAnalysis Universe has no ``close()``; the reader lives on the trajectory."""
+    universe = mda.Universe(*args, **kwargs)
+    try:
+        yield universe
+    finally:
+        universe.trajectory.close()
 
 
 def _select_atoms_or_raise(
@@ -121,22 +133,32 @@ class MDAnalysisBackend(Backend):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        ref_frame: int = 0,
     ) -> RmsdBackendResult:
-        universe = mda.Universe(str(topology), str(trajectory))
-        # Validates (and raises UserInputError for) the selection string up
-        # front; rms.RMSD below re-selects internally using the same string.
-        _select_atoms_or_raise(universe, selection)
-        # Mass-weighted, because `gmx rms` mass-weights by default (-mw yes)
-        # and the two backends must answer the same question. The reference
-        # frame still differs (frame 0 here, the -s structure there).
-        analysis = rms.RMSD(universe, select=selection, weights="mass")
-        analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
+        if ref_frame < 0:
+            raise UserInputError(f"--ref-frame {ref_frame} must be >= 0.")
+        with _closing_universe(str(topology), str(trajectory)) as universe:
+            n_frames = universe.trajectory.n_frames
+            if ref_frame >= n_frames:
+                raise UserInputError(
+                    f"--ref-frame {ref_frame} is out of range for a trajectory "
+                    f"with {n_frames} frame(s)."
+                )
+            # Validates (and raises UserInputError for) the selection string up
+            # front; rms.RMSD below re-selects internally using the same string.
+            _select_atoms_or_raise(universe, selection)
+            # Mass-weighted, because `gmx rms` mass-weights by default (-mw yes)
+            # and the two backends must answer the same question. The reference
+            # is trajectory frame `ref_frame` here (default 0) and the -s
+            # structure on the gmx path.
+            analysis = rms.RMSD(universe, select=selection, weights="mass", ref_frame=ref_frame)
+            analysis.run(**_analysis_run_kwargs(frame_parallel=frame_parallel, n_workers=n_workers))
 
-        # results.rmsd columns are (frame, time, rmsd); MDAnalysis reports rmsd in
-        # angstrom natively; the framework works in nm internally, so convert here.
-        rmsd_angstrom = analysis.results.rmsd[:, 2]
-        rmsd_nm = angstrom_to_nm_series(list(rmsd_angstrom))
-        return RmsdBackendResult(rmsd_nm=rmsd_nm)
+            # results.rmsd columns are (frame, time, rmsd); MDAnalysis reports rmsd in
+            # angstrom natively; the framework works in nm internally, so convert here.
+            rmsd_angstrom = analysis.results.rmsd[:, 2]
+            rmsd_nm = angstrom_to_nm_series(list(rmsd_angstrom))
+            return RmsdBackendResult(rmsd_nm=rmsd_nm)
 
     def compute_rmsf(
         self,

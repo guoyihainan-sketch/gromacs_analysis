@@ -35,7 +35,7 @@ from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.backends.xvg import parse_xvg_file
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.capability import Capability
-from gmx_agent.core.errors import BackendError
+from gmx_agent.core.errors import BackendError, UserInputError
 
 _logger = logging.getLogger(__name__)
 
@@ -81,7 +81,14 @@ class GmxBackend(Backend):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        ref_frame: int = 0,
     ) -> RmsdBackendResult:
+        if ref_frame != 0:
+            raise UserInputError(
+                "The gmx backend cannot extract a trajectory frame as the RMSD "
+                "reference; gmx rms always fits against the structure given to -s. "
+                "Use --backend mdanalysis to set --ref-frame, or leave --ref-frame 0."
+            )
         selection_warnings = _warn_approximate_selection(selection)
         fit_name, rmsd_name = rmsd_group_names(selection)
         groups = load_index_groups(topology)

@@ -25,8 +25,8 @@ The reference differs by backend, and this is a real difference in the numbers:
 
 | Backend | Reference | Weighting |
 |---|---|---|
-| `mdanalysis` | frame 0 of the trajectory (`MDAnalysis.analysis.rms.RMSD`) | `weights="mass"` |
-| `gmx` | the structure passed as `-s`, i.e. the topology (`gmx rms`) | `-mw yes`, GROMACS's default |
+| `mdanalysis` | trajectory frame `ref_frame` (default 0; `MDAnalysis.analysis.rms.RMSD`) | `weights="mass"` |
+| `gmx` | the structure passed as `-s`, i.e. the topology (`gmx rms`); non-zero `ref_frame` is rejected | `-mw yes`, GROMACS's default |
 
 Run with `--demo` to try it against MDAnalysis's own bundled AdK test
 trajectory, with no GROMACS installation and no user-supplied data required.

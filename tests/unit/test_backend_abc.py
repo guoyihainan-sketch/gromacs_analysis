@@ -28,6 +28,7 @@ class _ComputeOnlyBackend(Backend):
         *,
         frame_parallel: bool = False,
         n_workers: int | None = None,
+        ref_frame: int = 0,
     ) -> RmsdBackendResult:
         return RmsdBackendResult(rmsd_nm=[])
 

@@ -2,10 +2,11 @@
 
 Both backends mass-weight (`gmx rms` does so by default; the MDAnalysis
 backend passes ``weights="mass"`` to match). They differ in *reference*: the
-MDAnalysis path fits every frame against **frame 0 of the trajectory**, while
-`gmx rms` fits against the structure named by ``-s``, i.e. the topology. On a
-trajectory whose first frame is that structure the two agree; otherwise the
-absolute values are offset. See ARCHITECTURE.md section 7.
+MDAnalysis path fits every frame against trajectory frame ``ref_frame``
+(default 0), while `gmx rms` fits against the structure named by ``-s``,
+i.e. the topology, and rejects a non-zero ``ref_frame``. On a trajectory
+whose first frame is that structure and ``ref_frame`` is 0 the two agree;
+otherwise the absolute values are offset. See ARCHITECTURE.md section 7.
 
 The tracer bullet for the whole framework. `--demo` runs
 against MDAnalysis's own bundled AdK test trajectory so the command works
@@ -58,6 +59,14 @@ class RmsdParams(TrajectorySelectionParams):
         le=1.0,
         description="Trailing window fraction.",
     )
+    ref_frame: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Trajectory frame used as the RMSD reference (MDAnalysis). "
+            "Default: 0. gmx always uses -s and rejects a non-zero value."
+        ),
+    )
 
 
 def _is_converged(
@@ -102,6 +111,7 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
             selection=params.selection,
             frame_parallel=ctx.frame_parallel and self.supports_frame_parallel,
             n_workers=ctx.n_workers,
+            ref_frame=params.ref_frame,
         )
         rmsd_nm = backend_result.rmsd_nm
         n_frames = len(rmsd_nm)

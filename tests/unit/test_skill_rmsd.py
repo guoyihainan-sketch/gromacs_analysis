@@ -267,6 +267,78 @@ _DEFAULT_CA_SELECTION_WARNING = (
 )
 
 
+def test_ref_frame_is_a_params_field_and_appears_on_help() -> None:
+    from typer.testing import CliRunner
+
+    from gmx_agent.cli.main import app
+
+    assert "ref_frame" in RmsdParams.model_fields
+    assert RmsdParams.model_fields["ref_frame"].default == 0
+
+    help_result = CliRunner().invoke(app, ["run", "rmsd", "--help"])
+    assert help_result.exit_code == 0, help_result.output
+    assert "--ref-frame" in help_result.stdout
+
+
+def _write_breathing_system(tmp_path: Path) -> tuple[Path, Path]:
+    """Two-frame uniform scale; mass-weighted RMSD is 0.0200444 nm (hand-worked)."""
+    import MDAnalysis as mda  # noqa: N813
+
+    heavy = 1.0
+    light = 10.0
+    scale = 1.1
+    box_edge = 60.0
+    reference = np.array(
+        [
+            [heavy, 0.0, 0.0],
+            [-heavy, 0.0, 0.0],
+            [0.0, light, 0.0],
+            [0.0, -light, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    universe = mda.Universe.empty(
+        n_atoms=4, n_residues=4, atom_resindex=np.arange(4), trajectory=True
+    )
+    universe.add_TopologyAttr("name", ["SD", "SD", "HA", "HA"])
+    universe.add_TopologyAttr("type", ["S", "S", "H", "H"])
+    universe.add_TopologyAttr("element", ["S", "S", "H", "H"])
+    universe.add_TopologyAttr("resname", ["ALA"] * 4)
+    universe.add_TopologyAttr("resid", [1, 2, 3, 4])
+    universe.add_TopologyAttr("segid", ["A"])
+    box = [box_edge] * 3 + [90.0] * 3
+    universe.atoms.positions = reference
+    universe.dimensions = box
+    topology = tmp_path / "breathing.pdb"
+    universe.atoms.write(str(topology))
+    trajectory = tmp_path / "breathing.dcd"
+    with mda.Writer(str(trajectory), n_atoms=4) as writer:
+        for positions in (reference, reference * scale):
+            universe.atoms.positions = positions
+            universe.dimensions = box
+            writer.write(universe.atoms)
+    return topology, trajectory
+
+
+def test_ref_frame_one_swaps_the_zero_rmsd_frame(ctx: SkillContext, tmp_path: Path) -> None:
+    # Independent of this module: 0.1 * sqrt((2*32.06*1 + 2*1.008*100) /
+    # (2*32.06 + 2*1.008)) Å = 0.0200444 nm. Do not mock compute_rmsd.
+    import json
+
+    topology, trajectory = _write_breathing_system(tmp_path)
+    result = RmsdSkill().run(
+        ctx,
+        RmsdParams(topology=topology, trajectory=trajectory, selection="all", ref_frame=1),
+    )
+
+    assert result.status == SkillStatus.OK
+    payload_path = ctx.run_dir / next(a.path for a in result.artifacts if a.kind == "timeseries")
+    payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    rmsd_nm = payload["rmsd_nm"]
+    assert rmsd_nm[1] == pytest.approx(0.0, abs=1e-6)
+    assert rmsd_nm[0] == pytest.approx(0.0200444, abs=1e-6)
+
+
 def test_gmx_approximate_selection_warning_reaches_skill_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
