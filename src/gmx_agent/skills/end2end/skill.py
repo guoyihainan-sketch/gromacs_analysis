@@ -2,7 +2,9 @@
 
 Default `mode=selection_endpoints` uses the first and last atom in MDAnalysis
 selection order (the historical demo path). `mode=termini` sorts by segid
-then resid and takes those chain ends instead.
+then resid and takes those lexsort ends. On more than one segid that pair is
+first-chain N to last-chain C (inter-chain); the skill warns and does not
+change the endpoints.
 """
 
 from __future__ import annotations
@@ -36,6 +38,11 @@ _HALF_BOX_WARNING = (
     "end2end distance is near or beyond half the periodic box length; "
     "minimum-image convention may truncate an extended conformation. "
     "Pass --no-minimum-image for raw Cartesian distances."
+)
+_MULTI_SEGID_TERMINI_WARNING = (
+    "mode=termini selected the first-chain N terminus and last-chain C "
+    "terminus by (segid, resid) lexsort; the distance is inter-chain, not "
+    "a single-chain end-to-end length."
 )
 
 
@@ -146,6 +153,8 @@ class End2EndSkill(TrajectorySkill[End2EndParams]):
         universe = mda.Universe(str(topology), str(trajectory))
         atoms = _select_atoms_or_raise(universe, params.selection, min_atoms=2)
         first, last = _endpoint_atoms(atoms, params.mode)
+        if params.mode == "termini" and len(set(atoms.segids)) > 1:
+            warnings.append(_MULTI_SEGID_TERMINI_WARNING)
 
         no_box_warning_added = False
         first_positions: list[np.ndarray] = []

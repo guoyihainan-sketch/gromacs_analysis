@@ -371,3 +371,83 @@ def test_termini_mode_uses_resid_order_not_selection_order(
 
     assert default.metrics["distance_mean"].value == pytest.approx(4.0, abs=1e-5)
     assert termini.metrics["distance_mean"].value == pytest.approx(5.0, abs=1e-5)
+
+
+def _write_two_segid_termini_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    """Two chains (segid A then B); termini lexsort is A N-term → B C-term.
+
+    A resid 1 at origin, A resid 10 at 10 Å x; B resid 1 at 40 Å y,
+    B resid 10 at 50 Å y. Intra-chain ends are 10 Å. Lexsort endpoints
+    (A1 → B10) are 50 Å (5.0 nm) — an inter-chain distance.
+    """
+    import MDAnalysis as mda  # noqa: N813
+    from MDAnalysis.coordinates.DCD import DCDWriter
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    topology = tmp_path / "twochain.pdb"
+    trajectory = tmp_path / "twochain.dcd"
+    positions = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 40.0, 0.0],
+            [0.0, 50.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    universe = mda.Universe.empty(
+        n_atoms=4,
+        n_residues=4,
+        n_segments=2,
+        atom_resindex=[0, 1, 2, 3],
+        residue_segindex=[0, 0, 1, 1],
+    )
+    universe.add_TopologyAttr("name", ["CA", "CA", "CA", "CA"])
+    universe.add_TopologyAttr("resname", ["ALA", "ALA", "ALA", "ALA"])
+    universe.add_TopologyAttr("resid", [1, 10, 1, 10])
+    universe.add_TopologyAttr("segid", ["A", "B"])
+    universe.load_new(positions.reshape(1, 4, 3), format=MemoryReader)
+    universe.atoms.write(topology)
+    with DCDWriter(str(trajectory), universe.atoms.n_atoms) as writer:
+        for _ts in universe.trajectory:
+            writer.write(universe)
+    return topology, trajectory
+
+
+def test_termini_mode_on_two_segids_warns_and_keeps_lexsort_distance(
+    ctx: SkillContext, tmp_path: Path
+) -> None:
+    topology, trajectory = _write_two_segid_termini_fixture(tmp_path)
+    result = End2EndSkill().run(
+        ctx,
+        End2EndParams(
+            topology=topology,
+            trajectory=trajectory,
+            selection="name CA",
+            mode="termini",
+        ),
+    )
+
+    assert result.metrics["distance_mean"].value == pytest.approx(5.0, abs=1e-5)
+    assert any(
+        "inter-chain" in warning.lower() and "first-chain" in warning.lower()
+        for warning in result.warnings
+    )
+
+
+def test_termini_mode_on_one_segid_does_not_emit_interchain_warning(
+    ctx: SkillContext, tmp_path: Path
+) -> None:
+    topology, trajectory = _write_selection_order_vs_termini_fixture(tmp_path)
+    result = End2EndSkill().run(
+        ctx,
+        End2EndParams(
+            topology=topology,
+            trajectory=trajectory,
+            selection="name CA",
+            mode="termini",
+        ),
+    )
+
+    assert result.metrics["distance_mean"].value == pytest.approx(5.0, abs=1e-5)
+    assert not any("inter-chain" in warning.lower() for warning in result.warnings)

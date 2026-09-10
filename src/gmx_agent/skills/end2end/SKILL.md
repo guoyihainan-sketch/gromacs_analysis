@@ -12,9 +12,10 @@ Computes the per-frame distance between two atoms from an MDAnalysis
 selection (default: alpha carbons). `--mode selection_endpoints` (the
 default) uses the first and last atom in selection order, which on a single
 chain ordered by atom index is approximately N-to-C CA. `--mode termini`
-sorts the selected atoms by segid then resid and takes those chain ends,
-which is the scientifically named measurement on multi-chain or reordered
-topologies.
+sorts the selected atoms by segid then resid and takes the lexsort first
+and last atoms. On a single chain that is N-to-C. On more than one segid
+it is first-chain N to last-chain C (an inter-chain distance); the skill
+keeps those endpoints and emits a warning.
 
 Reports mean, max, min, and std of the per-frame series (nm) and the frame
 count. The bundled AdK `--demo` path uses the default mode so its historical
