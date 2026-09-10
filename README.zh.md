@@ -200,7 +200,7 @@ graph TD
 uv run gmxa benchmark --skills rmsd,gyrate --workers 1,2,4 --repeats 3
 ```
 
-`--skills` 选择要测量的能力（作为一个 DAG 一起跑,用于跨任务轴；列表中第一个支持帧级并行的技能被用于帧级轴）。`--workers` 是要测量的并行度列表,第一个值作为串行基线。`--repeats` 控制每个数据点背后有多少次计时采样（报出的是**中位数**,这样一次因操作系统调度抖动而变慢的重复不会带偏结果）。输出落在 `benchmarks/<UTC 时间戳>/`（刻意与 `gmxa run` 的 `runs/<...>` 目录分开,后者是另一套分析-运行形状的 schema）：`results.json`（完整细节,含每次原始重复采样与测试环境）、`results.csv`（扁平表格）、`speedup.png`（下方曲线）、`report.md`（对以上内容的人类可读汇总）。全程跑在 MDAnalysis 自带的 AdK 测试轨迹上（98 帧、3341 个原子——与每个技能自己的 `--demo` 标志用的是同一份数据），因此不需要装 GROMACS、也不需要用户提供数据。
+`--skills` 选择要测量的能力（作为一个 DAG 一起跑,用于跨任务轴；列表中第一个支持帧级并行的技能被用于帧级轴）。`--workers` 是要测量的并行度列表，必须包含 `1`，加速比一律相对这个 1-worker 串行基线（而不是列表里的第一个值）。跨任务计时会在每个 worker 数上丢弃一次不计时的预热，避免把冷启动建池算进样本。`--repeats` 控制每个数据点背后有多少次计时采样（报出的是**中位数**,这样一次因操作系统调度抖动而变慢的重复不会带偏结果）。输出落在 `benchmarks/<UTC 时间戳>/`（刻意与 `gmxa run` 的 `runs/<...>` 目录分开,后者是另一套分析-运行形状的 schema）：`results.json`（完整细节,含每次原始重复采样与测试环境）、`results.csv`（扁平表格）、`speedup.png`（下方曲线）、`report.md`（对以上内容的人类可读汇总）。全程跑在 MDAnalysis 自带的 AdK 测试轨迹上（98 帧、3341 个原子——与每个技能自己的 `--demo` 标志用的是同一份数据），因此不需要装 GROMACS、也不需要用户提供数据。
 
 ![gmx-agent 并行加速比：跨任务 vs 帧级，对照理想线性参考线](docs/images/speedup_curve.png)
 

@@ -16,6 +16,7 @@ from gmx_agent.cli.benchmark import parse_int_list, parse_skill_list
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.benchmark import (
     EnvironmentInfo,
+    _durations_after_warmup,
     build_dimension_result,
     collect_environment_info,
     run_benchmark,
@@ -25,7 +26,7 @@ from gmx_agent.core.benchmark import (
 from gmx_agent.core.errors import InternalError, UserInputError
 
 
-def test_build_dimension_result_speedup_relative_to_first_worker_value() -> None:
+def test_build_dimension_result_speedup_relative_to_one_worker_baseline() -> None:
     result = build_dimension_result(
         label="cross_task",
         subject="rmsd,rmsf",
@@ -63,6 +64,65 @@ def test_build_dimension_result_rejects_mismatched_lengths() -> None:
             worker_values=[1, 2],
             duration_samples=[[1.0]],
         )
+
+
+def test_build_dimension_result_rejects_workers_list_without_serial_baseline() -> None:
+    # `--workers 2,4` must not silently treat 2 workers as speedup=1.0.
+    with pytest.raises(UserInputError, match="--workers"):
+        build_dimension_result(
+            label="cross_task",
+            subject="rmsd,rmsf",
+            worker_values=[2, 4],
+            duration_samples=[[0.50, 0.52, 0.48], [0.25, 0.24, 0.26]],
+        )
+
+
+def test_build_dimension_result_speedup_uses_one_worker_when_not_listed_first() -> None:
+    # Independent of list order: median(1-worker)=1.0, median(2-worker)=0.5
+    # so speedup(2) = 1.0 / 0.5 = 2.0, not 0.5 / 0.5 = 1.0.
+    result = build_dimension_result(
+        label="cross_task",
+        subject="rmsd,rmsf",
+        worker_values=[2, 1],
+        duration_samples=[[0.4, 0.6, 0.5], [0.9, 1.1, 1.0]],
+    )
+
+    by_workers = {point.workers: point for point in result.points}
+    assert by_workers[1].speedup == pytest.approx(1.0)
+    assert by_workers[1].duration_s == pytest.approx(1.0)
+    assert by_workers[2].duration_s == pytest.approx(0.5)
+    assert by_workers[2].speedup == pytest.approx(2.0)
+
+
+class _RecordingClock:
+    """Monotonic clock the test advances; records each read for order checks."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.reads: list[float] = []
+
+    def __call__(self) -> float:
+        self.reads.append(self.now)
+        return self.now
+
+
+def test_cross_task_warmup_run_is_outside_timed_samples() -> None:
+    """Cold first execution (pool create) must not become a duration sample."""
+    recorder: list[str] = []
+    clock = _RecordingClock()
+
+    def run_once() -> None:
+        recorder.append("run")
+        # Work happens between the two clock reads of a timed sample.
+        clock.now += 1.0
+
+    samples = _durations_after_warmup(repeats=2, run_once=run_once, clock=clock)
+
+    assert recorder == ["run", "run", "run"]
+    # Warmup advanced the clock once but produced no sample. Two timed
+    # repeats each last 1.0s (independent of production median/speedup math).
+    assert samples == [1.0, 1.0]
+    assert len(clock.reads) == 4
 
 
 def test_parse_int_list_accepts_comma_separated_positive_integers() -> None:

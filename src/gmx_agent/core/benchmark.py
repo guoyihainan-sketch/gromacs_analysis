@@ -25,7 +25,7 @@ import statistics
 import tempfile
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,7 +35,7 @@ from pydantic import BaseModel
 from gmx_agent.backends.resolution import resolve_run_backend
 from gmx_agent.config.settings import Settings, load_settings
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
-from gmx_agent.core.errors import InternalError
+from gmx_agent.core.errors import InternalError, UserInputError
 from gmx_agent.core.input_resolution import resolve_demo_trajectory_files
 from gmx_agent.core.logging_setup import set_trace_id
 from gmx_agent.core.orchestrator import execute_execution_plan
@@ -165,7 +165,14 @@ def build_dimension_result(
     if len(worker_values) != len(duration_samples):
         raise InternalError("worker_values and duration_samples must be the same length")
     medians = [_representative_duration(samples) for samples in duration_samples]
-    baseline = medians[0]
+    try:
+        baseline_index = next(i for i, workers in enumerate(worker_values) if workers == 1)
+    except StopIteration as exc:
+        listed = ",".join(str(workers) for workers in worker_values)
+        raise UserInputError(
+            f"--workers must include 1 (the serial baseline); got {listed}"
+        ) from exc
+    baseline = medians[baseline_index]
     points = tuple(
         BenchmarkPoint(
             workers=workers,
@@ -176,6 +183,28 @@ def build_dimension_result(
         for workers, median, samples in zip(worker_values, medians, duration_samples, strict=True)
     )
     return DimensionResult(label=label, subject=subject, points=points)
+
+
+def _durations_after_warmup(
+    repeats: int,
+    run_once: Callable[[], None],
+    *,
+    clock: Callable[[], float] = time.perf_counter,
+) -> list[float]:
+    """Time `repeats` runs after discarding one untimed warmup.
+
+    Cross-task measurement calls `execute_execution_plan` with
+    `force_process_pool=True`, which creates and tears down a process
+    pool on every call. The discarded run pays for a cold pool (and
+    import/page-cache effects) so those costs are not a timing sample.
+    """
+    run_once()
+    samples: list[float] = []
+    for _ in range(repeats):
+        start = clock()
+        run_once()
+        samples.append(clock() - start)
+    return samples
 
 
 def _fresh_trace_id() -> str:
@@ -200,12 +229,10 @@ def _measure_cross_task_samples(
     settings: Settings,
     backend_name: str,
 ) -> list[float]:
-    samples: list[float] = []
-    for _ in range(repeats):
+    def run_once() -> None:
         trace_id = _fresh_trace_id()
         set_trace_id(trace_id)
         with tempfile.TemporaryDirectory(prefix="gmxa-benchmark-cross-task-") as tmp_dir:
-            start = time.perf_counter()
             execute_execution_plan(
                 plan,
                 params_by_skill=params_by_skill,
@@ -217,8 +244,8 @@ def _measure_cross_task_samples(
                 max_workers=workers,
                 force_process_pool=True,
             )
-            samples.append(time.perf_counter() - start)
-    return samples
+
+    return _durations_after_warmup(repeats, run_once)
 
 
 def run_cross_task_dimension(
