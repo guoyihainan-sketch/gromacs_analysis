@@ -67,6 +67,48 @@ def test_compute_rmsd_builds_argv_without_ntomp_and_with_group_stdin(
     assert result.rmsd_nm == [0.1, 0.2]
 
 
+# Independent literal: return value of
+# approximate_selection_warning("protein and name CA").
+_DEFAULT_CA_SELECTION_WARNING = (
+    "gmx backend uses approximate index-group mapping for selection "
+    "'protein and name CA': boolean operators cannot be translated to preset "
+    "index groups; the GROMACS 'C-alpha' index group may include non-protein "
+    "CA atoms. Results may differ from the MDAnalysis backend."
+)
+
+
+def test_compute_rmsd_surfaces_approximate_selection_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    top = tmp_path / "system.tpr"
+    top.write_text("stub")
+    ndx = tmp_path / "system.ndx"
+    ndx.write_text(_FIXTURES.joinpath("sample.ndx").read_text())
+    traj = tmp_path / "traj.xtc"
+    traj.write_text("stub")
+
+    def fake_run(
+        args: list[str],
+        *,
+        stdin: str,
+        timeout_s: float | None = None,
+        capture_max_bytes: int | None = None,
+        cwd: Path | None = None,
+    ) -> GmxCommandResult:
+        Path(args[args.index("-o") + 1]).write_text("0.0 0.1\n1.0 0.2\n")
+        return GmxCommandResult(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.gmx_backend.run_gmx_command", fake_run)
+
+    result = GmxBackend().compute_rmsd(
+        topology=top,
+        trajectory=traj,
+        selection="protein and name CA",
+    )
+
+    assert _DEFAULT_CA_SELECTION_WARNING in result.warnings
+
+
 def test_compute_rmsd_passes_sibling_ndx_as_n_flag(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -223,6 +265,38 @@ def test_compute_rmsf_parses_residue_column(
     result = backend.compute_rmsf(topology=top, trajectory=traj, selection="protein")
     assert result.resids == [1, 2]
     assert result.rmsf_nm == [0.11, 0.22]
+
+
+def test_compute_rmsf_surfaces_approximate_selection_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    top = tmp_path / "system.tpr"
+    top.write_text("stub")
+    ndx = tmp_path / "system.ndx"
+    ndx.write_text(_FIXTURES.joinpath("sample.ndx").read_text())
+    traj = tmp_path / "traj.xtc"
+    traj.write_text("stub")
+
+    def fake_run(
+        args: list[str],
+        *,
+        stdin: str,
+        timeout_s: float | None = None,
+        capture_max_bytes: int | None = None,
+        cwd: Path | None = None,
+    ) -> GmxCommandResult:
+        Path(args[args.index("-o") + 1]).write_text("1 0.11\n")
+        return GmxCommandResult(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.gmx_backend.run_gmx_command", fake_run)
+
+    result = GmxBackend().compute_rmsf(
+        topology=top,
+        trajectory=traj,
+        selection="protein and name CA",
+    )
+
+    assert _DEFAULT_CA_SELECTION_WARNING in result.warnings
 
 
 def test_unimplemented_capabilities_raise_backend_error(tmp_path: Path) -> None:

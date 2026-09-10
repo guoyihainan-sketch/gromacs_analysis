@@ -131,5 +131,7 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
                 "converged": Metric(1.0 if converged else 0.0, kind=MetricKind.BOOLEAN),
             },
         )
-        warnings = [convergence_warning] if convergence_warning is not None else []
+        warnings = list(backend_result.warnings)
+        if convergence_warning is not None:
+            warnings.append(convergence_warning)
         return artifacts, metrics, warnings

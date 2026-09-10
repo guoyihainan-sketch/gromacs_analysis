@@ -25,6 +25,7 @@ class RmsdBackendResult:
     """
 
     rmsd_nm: list[float]
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

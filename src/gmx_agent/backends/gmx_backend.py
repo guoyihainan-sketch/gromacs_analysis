@@ -40,10 +40,12 @@ from gmx_agent.core.errors import BackendError
 _logger = logging.getLogger(__name__)
 
 
-def _warn_approximate_selection(selection: str) -> None:
+def _warn_approximate_selection(selection: str) -> tuple[str, ...]:
     message = approximate_selection_warning(selection)
-    if message is not None:
-        _logger.warning(message)
+    if message is None:
+        return ()
+    _logger.warning(message)
+    return (message,)
 
 
 def _ndx_argv(topology: Path) -> list[str]:
@@ -80,7 +82,7 @@ class GmxBackend(Backend):
         frame_parallel: bool = False,
         n_workers: int | None = None,
     ) -> RmsdBackendResult:
-        _warn_approximate_selection(selection)
+        selection_warnings = _warn_approximate_selection(selection)
         fit_name, rmsd_name = rmsd_group_names(selection)
         groups = load_index_groups(topology)
         fit_index = resolve_group_index(fit_name, groups)
@@ -113,7 +115,7 @@ class GmxBackend(Backend):
             series = parse_xvg_file(out_xvg)
             if not series.primary_y:
                 raise BackendError("gmx rms produced an empty .xvg file")
-            return RmsdBackendResult(rmsd_nm=list(series.primary_y))
+            return RmsdBackendResult(rmsd_nm=list(series.primary_y), warnings=selection_warnings)
 
     def compute_rmsf(
         self,
@@ -125,7 +127,7 @@ class GmxBackend(Backend):
         n_workers: int | None = None,
     ) -> RmsfBackendResult:
         _ = (frame_parallel, n_workers)
-        _warn_approximate_selection(selection)
+        selection_warnings = _warn_approximate_selection(selection)
         group_name = rmsf_group_name(selection)
         groups = load_index_groups(topology)
         group_index = resolve_group_index(group_name, groups)
@@ -163,7 +165,9 @@ class GmxBackend(Backend):
 
             # gmx rmsf -res writes (residue_number, rmsf_nm); x-axis is resid.
             resids = [int(round(value)) for value in series.x_values]
-            return RmsfBackendResult(resids=resids, rmsf_nm=list(series.primary_y))
+            return RmsfBackendResult(
+                resids=resids, rmsf_nm=list(series.primary_y), warnings=selection_warnings
+            )
 
     def compute_hbonds(
         self,

@@ -24,6 +24,8 @@ import numpy as np
 import pytest
 
 from gmx_agent.backends.base import RmsdBackendResult
+from gmx_agent.backends.gmx_backend import GmxBackend
+from gmx_agent.backends.gmx_subprocess import GmxCommandResult
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
@@ -253,3 +255,53 @@ def test_empty_rmsd_series_leaves_no_skill_artifacts(
     skill_dir = ctx.run_dir / "artifacts" / "rmsd"
     leftover = list(skill_dir.iterdir()) if skill_dir.exists() else []
     assert leftover == []
+
+
+# Independent literal: return value of
+# approximate_selection_warning("protein and name CA").
+_DEFAULT_CA_SELECTION_WARNING = (
+    "gmx backend uses approximate index-group mapping for selection "
+    "'protein and name CA': boolean operators cannot be translated to preset "
+    "index groups; the GROMACS 'C-alpha' index group may include non-protein "
+    "CA atoms. Results may differ from the MDAnalysis backend."
+)
+
+
+def test_gmx_approximate_selection_warning_reaches_skill_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    top = tmp_path / "system.tpr"
+    top.write_text("stub")
+    ndx = tmp_path / "system.ndx"
+    ndx.write_text("[ Protein ]\n 1\n[ Backbone ]\n 2\n[ C-alpha ]\n 3\n")
+    traj = tmp_path / "traj.xtc"
+    traj.write_text("stub")
+
+    def fake_run(
+        args: list[str],
+        *,
+        stdin: str,
+        timeout_s: float | None = None,
+        capture_max_bytes: int | None = None,
+        cwd: Path | None = None,
+    ) -> GmxCommandResult:
+        Path(args[args.index("-o") + 1]).write_text(
+            "\n".join(f"{float(i)} 0.{i + 1}" for i in range(8)) + "\n"
+        )
+        return GmxCommandResult(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("gmx_agent.backends.gmx_backend.run_gmx_command", fake_run)
+
+    ctx = SkillContext(
+        backend=GmxBackend(),
+        settings=Settings(),
+        trace_id="test-trace",
+        run_dir=tmp_path,
+        artifacts=ArtifactStore(),
+    )
+    result = RmsdSkill().run(
+        ctx,
+        RmsdParams(topology=top, trajectory=traj, selection="protein and name CA"),
+    )
+
+    assert _DEFAULT_CA_SELECTION_WARNING in result.warnings
