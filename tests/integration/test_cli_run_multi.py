@@ -74,7 +74,7 @@ def test_run_rmsf_demo_regression_anchor() -> None:
 def test_run_rmsd_rmsf_rejects_mode_owned_by_other_skill() -> None:
     result = runner.invoke(app, ["run", "rmsd", "rmsf", "--demo", "--mode", "termini"])
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 2, result.output
     assert "mode" in result.output.lower()
     assert "Traceback" not in result.output
 

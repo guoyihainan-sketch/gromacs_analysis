@@ -236,14 +236,14 @@ GROMACS and MDAnalysis habits differ (Å vs nm). Converting at backend boundarie
 
 Four user-visible classes in `core/errors.py`:
 
-| Class | Meaning | Retry? |
-|---|---|---|
-| `UserInputError` | Bad paths, bad args, missing upstream artifact | Never |
-| `BackendError` | Compute engine failure | Retriable |
-| `LLMError` | Reachable LLM service misbehaved | Retriable |
-| `InternalError` | Broken invariant (duplicate skill, cycle, manifest mismatch) | Never |
+| Class | Meaning | Retry? | Exit code |
+|---|---|---|---|
+| `UserInputError` | Bad paths, bad args, missing upstream artifact | Never | `2` |
+| `BackendError` | Compute engine failure | Retriable | `3` |
+| `LLMError` | Reachable LLM service misbehaved | Retriable | `4` |
+| `InternalError` | Broken invariant (duplicate skill, cycle, manifest mismatch) | Never | `5` |
 
-Everything passes through **`classify(exc)`** before reaching the CLI — one mapping from raw exceptions (`FileNotFoundError` / pydantic `ValidationError` → `UserInputError`, generic `OSError` → `BackendError`, bare `ValueError` → `InternalError`, …). `report_and_exit` appends a retry hint when `error.retry_policy` is `RetryPolicy.RETRIABLE`. User-input sites that raise a bare `ValueError` must wrap it as `UserInputError` themselves; `classify()` must not treat every `ValueError` as the user's fault.
+Everything passes through **`classify(exc)`** before reaching the CLI — one mapping from raw exceptions (`FileNotFoundError` / pydantic `ValidationError` → `UserInputError`, generic `OSError` → `BackendError`, bare `ValueError` → `InternalError`, …). `report_and_exit` maps each class to the exit code in the table above and appends a retry hint when `error.retry_policy` is `RetryPolicy.RETRIABLE`. `130` is only for `KeyboardInterrupt`. User-input sites that raise a bare `ValueError` must wrap it as `UserInputError` themselves; `classify()` must not treat every `ValueError` as the user's fault.
 
 `SkillStatus` in results/trace: `OK`, `FAILED`, `SKIPPED` (cache hit), `BLOCKED` (upstream failed), `INTERRUPTED`. An uncaught exception after some steps finished is appended as a synthetic `"<run>"` failed step; completed steps stay in `trace.json`. The tool-result envelope keeps `blocked` / `interrupted` (no synthetic `error_type`) and still fills `user_actionable_message` so MCP can mark `is_error`.
 

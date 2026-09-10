@@ -292,7 +292,7 @@ def test_plan_rejects_duplicate_skill_steps(tmp_path: Path) -> None:
 
     result = runner.invoke(app, ["plan", "--from-file", str(plan_path), "--dry-run"])
 
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert "duplicate" in result.output.lower()
     assert "rmsd" in result.output
 

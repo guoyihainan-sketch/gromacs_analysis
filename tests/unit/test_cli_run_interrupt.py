@@ -194,7 +194,7 @@ def test_write_failure_after_skill_completes_reports_classified_error_not_traceb
 
     with pytest.raises(typer.Exit) as exc_info:
         run_from_targets(_fake_ctx(tmp_path), ["always_ok"], use_process_pool=False)
-    assert exc_info.value.exit_code == 1
+    assert exc_info.value.exit_code == 3
 
 
 def test_corrupt_trace_json_raises_user_input_error_not_json_decode_error(

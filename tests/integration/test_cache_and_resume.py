@@ -53,7 +53,7 @@ def test_resume_corrupt_duration_uses_resume_metadata_message(tmp_path: Path) ->
 
     second = runner.invoke(app, ["run", "rmsd", "--demo", "--resume", str(run_dir)])
 
-    assert second.exit_code == 1
+    assert second.exit_code == 2
     assert "not complete enough to use with --resume" in second.output
     assert "trace.json" in second.output
 
@@ -69,7 +69,7 @@ def test_resume_corrupt_numeric_metric_uses_resume_metadata_message(tmp_path: Pa
 
     second = runner.invoke(app, ["run", "rmsd", "--demo", "--resume", str(run_dir)])
 
-    assert second.exit_code == 1
+    assert second.exit_code == 2
     assert "not complete enough to use with --resume" in second.output
     assert "rmsd_mean" in second.output
     assert "0.437884" not in second.stdout

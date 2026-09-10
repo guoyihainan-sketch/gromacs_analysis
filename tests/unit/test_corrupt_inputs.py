@@ -31,7 +31,7 @@ def test_resume_truncated_trace_json_exits_1(
     run_dir = next(p for p in (tmp_path / "runs").iterdir() if p.is_dir())
     (run_dir / TRACE_FILENAME).write_text('{"trace_id": "', encoding="utf-8")
     second = runner.invoke(app, ["run", "rmsd", "--demo", "--resume", str(run_dir)])
-    assert second.exit_code == 1
+    assert second.exit_code == 2
     assert "not complete enough to use with --resume" in second.output
 
 
@@ -47,7 +47,7 @@ def test_unknown_skill_in_plan_json_is_rejected(tmp_path: Path) -> None:
         validate_user_plan(plan)
 
     result = runner.invoke(app, ["plan", "--from-file", str(plan_path)])
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert "unknown skill" in result.output
 
 

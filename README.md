@@ -63,7 +63,11 @@ The same skills are also MCP tools (`uv sync --extra mcp`, then `gmxa-mcp` or `p
 | Code | Meaning |
 |------|---------|
 | `0` | Success |
-| `1` | Failure (user input, backend, or internal error). `gmxa chat` also exits 1 if any turn failed, even when the session ends normally (`exit` / EOF). |
+| `1` | `gmxa chat` exits 1 if any turn failed, even when the session ends normally (`exit` / EOF), or when the LLM service is unavailable at session start. |
+| `2` | User-input error (bad paths, bad args, missing upstream artifact). |
+| `3` | Backend error (compute engine failure; may be retried). |
+| `4` | LLM error (reachable inference service misbehaved; may be retried). |
+| `5` | Internal error (broken invariant). |
 | `130` | Interrupted (Ctrl-C / SIGINT). `gmxa run` and `gmxa chat` persist interrupted run-directory metadata (prior successful steps kept) and exit 130. Ctrl-C at the chat prompt starts a new prompt instead of aborting. `gmxa plan` / `benchmark` re-raise `typer.Exit` instead of remapping it to exit 1. |
 
 Explore from there:

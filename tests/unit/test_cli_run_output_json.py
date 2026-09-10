@@ -87,7 +87,7 @@ def test_run_output_json_pre_start_failure_has_minimal_payload(
 
     with pytest.raises(typer.Exit) as exc_info:
         run_from_targets(ctx, ["no_such_skill"], output_format="json")
-    assert exc_info.value.exit_code == 1
+    assert exc_info.value.exit_code == 2
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "failed"
