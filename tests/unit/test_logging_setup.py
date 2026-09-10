@@ -10,6 +10,8 @@ asserts the coloured path is real, not dead code.
 from __future__ import annotations
 
 import logging
+import multiprocessing
+import os
 import warnings
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -18,6 +20,13 @@ import pytest
 
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.logging_setup import _LOGGER_NAME, configure_logging, set_trace_id
+
+
+def _rotating_file_target() -> Path:
+    logger = logging.getLogger(_LOGGER_NAME)
+    file_handlers = [h for h in logger.handlers if isinstance(h, RotatingFileHandler)]
+    assert len(file_handlers) == 1
+    return Path(file_handlers[0].baseFilename)
 
 
 def test_info_record_reaches_the_coloured_console_handler(
@@ -89,3 +98,34 @@ def test_log_file_actually_rotates_once_max_bytes_is_exceeded(tmp_path: Path) ->
         logger.info("a moderately long log line to fill up the rotation threshold quickly")
 
     assert log_file.with_name(log_file.name + ".1").exists()
+
+
+def test_worker_processes_open_distinct_rotating_files_not_the_configured_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pool workers must not share the parent's RotatingFileHandler target.
+
+    Spec: a worker (parent_process() is not None) writes stem.<pid>.suffix.
+    Those paths are literals from that naming rule, not from production code.
+    """
+    log_file = tmp_path / "gmx-agent.log"
+    settings = Settings(log_file=log_file)
+    configure_logging(settings)
+    parent_target = _rotating_file_target()
+    assert parent_target == log_file.resolve()
+
+    monkeypatch.setattr(multiprocessing, "parent_process", lambda: object())
+
+    monkeypatch.setattr(os, "getpid", lambda: 11111)
+    configure_logging(settings)
+    worker_a = _rotating_file_target()
+
+    monkeypatch.setattr(os, "getpid", lambda: 22222)
+    configure_logging(settings)
+    worker_b = _rotating_file_target()
+
+    assert worker_a == (tmp_path / "gmx-agent.11111.log").resolve()
+    assert worker_b == (tmp_path / "gmx-agent.22222.log").resolve()
+    assert worker_a != parent_target
+    assert worker_b != parent_target
+    assert worker_a != worker_b

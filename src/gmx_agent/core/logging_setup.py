@@ -13,8 +13,11 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import multiprocessing
+import os
 import sys
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 from gmx_agent.config.settings import Settings
 
@@ -83,6 +86,12 @@ class _ColorConsoleFormatter(logging.Formatter):
         return f"{color}[{record.levelname}]{_RESET} {record.getMessage()} (trace_id={trace_id})"
 
 
+def _process_log_file(log_file: Path) -> Path:
+    if multiprocessing.parent_process() is None:
+        return log_file
+    return log_file.with_name(f"{log_file.stem}.{os.getpid()}{log_file.suffix}")
+
+
 def configure_logging(settings: Settings) -> None:
     """Reset and reconfigure the `gmx_agent` logger tree from `settings`."""
     logger = logging.getLogger(_LOGGER_NAME)
@@ -95,13 +104,13 @@ def configure_logging(settings: Settings) -> None:
 
     trace_filter = _TraceIdFilter()
 
-    settings.log_file.parent.mkdir(parents=True, exist_ok=True)
-    # Pool workers (forkserver/spawn) each call configure_logging on the same
-    # Settings.log_file. Per-process files would split one configured path
-    # across pids. delay=True keeps that single path and defers the first
-    # open; we accept rare rotation races when two workers roll at once.
+    log_file = _process_log_file(settings.log_file)
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    # Workers inherit the same Settings.log_file and each emit on every step.
+    # Sharing one RotatingFileHandler target interleaves and drops lines on
+    # every concurrent write/rotation, so workers use stem.<pid>.suffix.
     file_handler = RotatingFileHandler(
-        settings.log_file,
+        log_file,
         maxBytes=settings.log_file_max_bytes,
         backupCount=settings.log_file_backup_count,
         encoding="utf-8",

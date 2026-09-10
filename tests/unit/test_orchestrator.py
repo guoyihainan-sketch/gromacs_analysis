@@ -1598,10 +1598,13 @@ def test_process_pool_worker_writes_configured_log_file(
         ),
     )
     assert outcomes[0].error is None, outcomes[0].error
-    assert log_file.is_file()
+    assert outcomes[0].worker_pid is not None
+    # Spec: a pool worker writes stem.<pid>.suffix, not settings.log_file.
+    # pid comes from the step record (OS getpid in the worker), not logging_setup.
+    worker_log = log_file.with_name(f"{log_file.stem}.{outcomes[0].worker_pid}{log_file.suffix}")
     records = [
         json.loads(line)
-        for line in log_file.read_text(encoding="utf-8").splitlines()
+        for line in worker_log.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     worker_records = [row for row in records if row.get("message") == "worker-pool-log-marker-c6"]
