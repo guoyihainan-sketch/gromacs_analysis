@@ -63,7 +63,7 @@ def test_compute_rmsd_builds_argv_without_ntomp_and_with_group_stdin(
     # match, so nothing here may turn it off.
     assert "-mw" not in args
     assert args[args.index("-xvg") + 1] == "none"
-    assert captured["stdin"] == "1\n2\n"  # Backbone #1, C-alpha #2
+    assert captured["stdin"] == "2\n2\n"  # C-alpha #2 for both fit and rmsd
     assert result.rmsd_nm == [0.1, 0.2]
 
 

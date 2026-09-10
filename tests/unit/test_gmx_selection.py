@@ -15,8 +15,14 @@ from gmx_agent.backends.gmx_selection import (
 from gmx_agent.backends.gmx_subprocess import GmxCommandResult
 
 
-def test_rmsd_group_names_protein_and_name_ca_maps_to_preset_groups() -> None:
-    assert rmsd_group_names("protein and name CA") == ("Backbone", "C-alpha")
+def test_rmsd_group_names_protein_and_name_ca_fits_on_c_alpha() -> None:
+    """Both backends must superpose on the same atoms as the RMSD selection.
+
+    MDAnalysis ``rms.RMSD(..., select=selection)`` fits on CA when the
+    selection is ``protein and name CA``. gmx ``fit`` / ``rmsd`` groups
+    must both be ``C-alpha``, not ``Backbone`` then ``C-alpha``.
+    """
+    assert rmsd_group_names("protein and name CA") == ("C-alpha", "C-alpha")
 
 
 def test_rmsf_group_name_protein_and_name_ca_maps_to_c_alpha() -> None:

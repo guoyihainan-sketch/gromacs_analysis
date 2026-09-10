@@ -33,7 +33,7 @@ def rmsd_group_names(selection: str) -> tuple[str, str]:
     """Return ``(fit_group, rmsd_group)`` for ``gmx rms`` interactive prompts."""
     normalized = selection.strip().lower()
     if "name ca" in normalized:
-        return ("Backbone", "C-alpha")
+        return ("C-alpha", "C-alpha")
     if normalized.startswith("backbone"):
         return ("Backbone", "Backbone")
     if "protein" in normalized:
