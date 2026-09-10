@@ -29,10 +29,9 @@ from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
 
 # Plateau heuristic for "has RMSD converged": compare the coefficient of
-# variation (std/mean) of the second half of the trajectory against this
-# threshold. This is a simple, documented heuristic, not a rigorous
-# convergence test -- a fuller treatment is out of scope here.
-CONVERGENCE_COEFFICIENT_OF_VARIATION_THRESHOLD = 0.1
+# variation (std/mean) of a trailing window against a CV threshold. Both
+# quantities are RmsdParams fields (methodological choices). This is a
+# simple, documented heuristic, not a rigorous convergence test.
 # A tail mean at or below this is no displacement to assess, not a plateau.
 # 1e-8 nm is far below float32 DCD coordinate noise (~1e-8 nm is 1e-7 Å);
 # a real RMSD series sits orders of magnitude above it. CV with a zero mean
@@ -46,23 +45,36 @@ _CONVERGENCE_NOT_ASSESSED_WARNING = (
 class RmsdParams(TrajectorySelectionParams):
     selection: str = Field(
         default="protein and name CA",
-        description=(
-            "MDAnalysis atom selection string used to compute RMSD. Default: "
-            "'protein and name CA', the alpha-carbon-backbone convention used in "
-            "MDAnalysis's own RMSD user-guide tutorial."
-        ),
+        description="MDAnalysis atom selection.",
+    )
+    convergence_cv_threshold: float = Field(
+        default=0.1,
+        gt=0.0,
+        description="Tail CV threshold for converged.",
+    )
+    convergence_tail_fraction: float = Field(
+        default=0.5,
+        gt=0.0,
+        le=1.0,
+        description="Trailing window fraction.",
     )
 
 
-def _is_converged(rmsd_nm: list[float]) -> tuple[bool, str | None]:
-    tail = rmsd_nm[len(rmsd_nm) // 2 :]
+def _is_converged(
+    rmsd_nm: list[float],
+    *,
+    cv_threshold: float,
+    tail_fraction: float,
+) -> tuple[bool, str | None]:
+    start = int(len(rmsd_nm) * (1.0 - tail_fraction))
+    tail = rmsd_nm[start:]
     if len(tail) < 2:
         return False, _CONVERGENCE_NOT_ASSESSED_WARNING
     tail_mean = statistics.fmean(tail)
     if tail_mean <= CONVERGENCE_MIN_TAIL_MEAN_NM:
         return False, _CONVERGENCE_NOT_ASSESSED_WARNING
     tail_std = statistics.pstdev(tail)
-    converged = (tail_std / tail_mean) < CONVERGENCE_COEFFICIENT_OF_VARIATION_THRESHOLD
+    converged = (tail_std / tail_mean) < cv_threshold
     return converged, None
 
 
@@ -93,7 +105,11 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
         )
         rmsd_nm = backend_result.rmsd_nm
         n_frames = len(rmsd_nm)
-        converged, convergence_warning = _is_converged(rmsd_nm)
+        converged, convergence_warning = _is_converged(
+            rmsd_nm,
+            cv_threshold=params.convergence_cv_threshold,
+            tail_fraction=params.convergence_tail_fraction,
+        )
         artifacts, metrics = self._emit_timeseries_bundle(
             ctx,
             payload={"rmsd_nm": rmsd_nm},

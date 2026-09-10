@@ -13,7 +13,13 @@ trajectory frame against a reference structure, on the given atom selection
 (default: alpha carbons only, where mass weighting makes no difference because
 every selected atom is a carbon). Reports the mean, max, min, and standard
 deviation of the per-frame series (all in nm), the frame count, and a simple
-plateau-based convergence judgement.
+plateau-based convergence judgement. The `converged` metric is true when the
+coefficient of variation (population std / mean) of the trailing window is
+strictly below `convergence_cv_threshold` (default 0.1). The window is the
+last `convergence_tail_fraction` of frames (default 0.5, i.e. the second
+half). A tail shorter than two frames, or a tail mean at or below 1e-8 nm,
+is reported as not converged and a warning that convergence was not assessed.
+This is a documented heuristic, not a rigorous equilibration test.
 
 The reference differs by backend, and this is a real difference in the numbers:
 

@@ -169,6 +169,62 @@ def test_single_frame_trajectory_does_not_claim_rmsd_convergence(
     )
 
 
+def test_converged_flips_when_hand_computed_tail_cv_crosses_threshold(
+    ctx: SkillContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 8 frames; default tail is the last 4: [1.0, 1.0, 1.0, 1.3]
+    # population mean = 4.3/4 = 1.075
+    # population variance = (3*(1.0-1.075)^2 + (1.3-1.075)^2) / 4 = 0.016875
+    # population std = sqrt(0.016875) = 0.1299038105676658
+    # CV = 0.1299038105676658 / 1.075 = 0.1208416842480612
+    series = [0.5, 0.6, 0.7, 0.8, 1.0, 1.0, 1.0, 1.3]
+    monkeypatch.setattr(
+        ctx.backend,
+        "compute_rmsd",
+        lambda *_args, **_kwargs: RmsdBackendResult(rmsd_nm=series),
+    )
+
+    below = RmsdSkill().run(
+        ctx,
+        RmsdParams(demo=True, convergence_cv_threshold=0.12),
+    )
+    above = RmsdSkill().run(
+        ctx,
+        RmsdParams(demo=True, convergence_cv_threshold=0.13),
+    )
+
+    assert below.metrics["converged"].render() == "no"
+    assert above.metrics["converged"].render() == "yes"
+
+
+def test_converged_uses_parameterized_tail_fraction(
+    ctx: SkillContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Whole series [0.5, 2.0, 0.5, 2.0, 1.0, 1.0, 1.0, 1.0]:
+    # default tail (last 4) is flat: mean=1.0, pstdev=0, CV=0 → converged at 0.1
+    # full series: mean=9.0/8=1.125
+    # sst = 2*(0.5-1.125)^2 + 2*(2.0-1.125)^2 + 4*(1.0-1.125)^2
+    #     = 2*0.390625 + 2*0.765625 + 4*0.015625
+    #     = 0.78125 + 1.53125 + 0.0625 = 2.375
+    # pstdev = sqrt(2.375/8) = sqrt(0.296875) = 0.544861449545
+    # CV = 0.544861449545 / 1.125 = 0.484321288484 > 0.1
+    series = [0.5, 2.0, 0.5, 2.0, 1.0, 1.0, 1.0, 1.0]
+    monkeypatch.setattr(
+        ctx.backend,
+        "compute_rmsd",
+        lambda *_args, **_kwargs: RmsdBackendResult(rmsd_nm=series),
+    )
+
+    default_half = RmsdSkill().run(ctx, RmsdParams(demo=True))
+    full_window = RmsdSkill().run(
+        ctx,
+        RmsdParams(demo=True, convergence_tail_fraction=1.0),
+    )
+
+    assert default_half.metrics["converged"].render() == "yes"
+    assert full_window.metrics["converged"].render() == "no"
+
+
 def test_empty_rmsd_series_from_backend_is_user_input_error(
     ctx: SkillContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
