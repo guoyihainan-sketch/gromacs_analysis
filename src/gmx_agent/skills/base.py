@@ -94,6 +94,9 @@ class TrajectorySkill(Skill[ParamsT]):
             metrics[count_name] = Metric(float(count_value), kind=MetricKind.COUNT)
         if extra_metrics:
             metrics.update(extra_metrics)
+        # Evaluate the figure before any write so a matplotlib failure cannot
+        # leave a JSON/CSV pair that was never registered as artifacts.
+        figure = plot_fn()
         artifacts = [
             write_json_artifact(
                 ctx.run_dir,
@@ -119,7 +122,7 @@ class TrajectorySkill(Skill[ParamsT]):
                 kind="plot",
                 producer=self.name,
                 relative_path=self._artifact_path(plot_name),
-                figure=plot_fn(),
+                figure=figure,
                 units=plot_units,
                 meta=plot_meta,
             ),
