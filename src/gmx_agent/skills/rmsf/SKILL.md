@@ -16,10 +16,15 @@ and rotation.
 
 The reference differs by backend, and this is a real difference in the numbers:
 
-| Backend | Reference | Fit |
-|---|---|---|
-| `mdanalysis` | frame 0 of the trajectory (`AlignTraj` onto the first frame, then `rms.RMSF`) | `AlignTraj(..., in_memory=True)` |
-| `gmx` | the structure passed as `-s`, i.e. the topology (`gmx rmsf`) | `-fit` |
+| Backend | Reference | Fit | Residue pooling |
+|---|---|---|---|
+| `mdanalysis` | frame 0 of the trajectory (`AlignTraj` onto the first frame, then `rms.RMSF`) | `AlignTraj(..., in_memory=True)` | mass-weighted RMS of per-atom RMSF (`sqrt(sum(m v^2) / sum(m))`) |
+| `gmx` | the structure passed as `-s`, i.e. the topology (`gmx rmsf`) | `-fit` | `gmx rmsf -res` (the same mass-weighted reduction) |
+
+A one-atom-per-residue selection such as the default `protein and name CA`
+makes pooling a no-op. On a multi-atom residue the two backends now answer
+the same pooling question; they still disagree when the fit reference above
+differs.
 
 Reports the mean, max, min, and standard deviation of the per-residue series
 (all in nm), the residue count, and the contiguous residue ranges whose RMSF

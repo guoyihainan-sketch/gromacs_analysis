@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import math
 import os
-import statistics
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -49,14 +48,24 @@ from gmx_agent.core.units import (
 )
 
 
-def _pool_residue_rmsf(values: list[float]) -> float:
-    """Unweighted RMS of per-atom RMSF values that share a residue.
+def _pool_residue_rmsf(values: list[float], masses: list[float]) -> float:
+    """Mass-weighted RMS of per-atom RMSF values that share a residue.
 
     RMSF is already a root-mean-square; the matching pool is
-    ``sqrt(mean(v^2))``, not the arithmetic mean. Mass-weighting is not
-    applied.
+    ``sqrt(sum(m v^2) / sum(m))``, the same reduction ``gmx rmsf -res``
+    writes. A one-atom-per-residue selection is a no-op.
     """
-    return math.sqrt(statistics.fmean(v * v for v in values))
+    total_mass = math.fsum(masses)
+    if total_mass <= 0:
+        raise UserInputError(
+            "total mass of a residue's selected atoms is <= 0; mass-weighted "
+            "RMSF is undefined. MDAnalysis assigns mass 0 to atom names it "
+            "cannot map to an element."
+        )
+    return math.sqrt(
+        math.fsum(mass * value * value for mass, value in zip(masses, values, strict=True))
+        / total_mass
+    )
 
 
 def _analysis_run_kwargs(*, frame_parallel: bool, n_workers: int | None) -> dict[str, Any]:
@@ -189,13 +198,23 @@ class MDAnalysisBackend(Backend):
         analysis.run()
 
         # RMSF is per atom, natively in angstrom. Pool atoms that share a
-        # resid with an unweighted RMS -- a no-op for a one-atom-per-residue
-        # selection like the default "name CA".
-        per_residue: dict[int, list[float]] = {}
-        for resid, value_angstrom in zip(atomgroup.resids, analysis.results.rmsf, strict=True):
-            per_residue.setdefault(int(resid), []).append(angstrom_to_nm(float(value_angstrom)))
+        # resid with the mass-weighted RMS ``gmx rmsf -res`` uses -- a no-op
+        # for a one-atom-per-residue selection like the default "name CA".
+        per_residue: dict[int, list[tuple[float, float]]] = {}
+        for resid, value_angstrom, mass in zip(
+            atomgroup.resids, analysis.results.rmsf, atomgroup.masses, strict=True
+        ):
+            per_residue.setdefault(int(resid), []).append(
+                (angstrom_to_nm(float(value_angstrom)), float(mass))
+            )
         ordered_resids = sorted(per_residue)
-        rmsf_nm = [_pool_residue_rmsf(per_residue[resid]) for resid in ordered_resids]
+        rmsf_nm = [
+            _pool_residue_rmsf(
+                [value for value, _mass in per_residue[resid]],
+                [mass for _value, mass in per_residue[resid]],
+            )
+            for resid in ordered_resids
+        ]
         return RmsfBackendResult(
             resids=ordered_resids, rmsf_nm=rmsf_nm, warnings=tuple(extra_warnings)
         )
