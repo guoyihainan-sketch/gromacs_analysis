@@ -185,7 +185,7 @@ Twenty-five design decisions from the planning phase. **「主要否决理由」
 | Q20 | LLM role | Optional orchestration only | Execution must not depend on inference |
 | Q21 | Session memory | Structured SessionContext + recent K turns | Full chat history wastes small-model context |
 | Q22 | Configuration | Five-layer precedence + `config show` provenance | Env-only blocks versioned project defaults |
-| Q23 | CI | Unit + integration in CI; **branch** coverage published as a number in README (no live badge) | A shields.io / codecov badge needs a hosted coverage upload this repo does not run; a stale static badge would be another lie. README states the last measured branch figure and `fail_under` is that figure minus one point. |
+| Q23 | CI | Unit + integration in CI; **branch** coverage published as a number in README (no live badge) | A shields.io / codecov badge needs a hosted coverage upload this repo does not run; a stale static badge would be another lie. README states the last measured branch figure. `fail_under` is a conscious floor (CI fails below that number), not that figure minus one point. |
 | Q24 | Repository | New directory + fresh git history | Rewriting old repo with large binaries is costly |
 | Q25 | Delivery | Four milestones | Big-bang delivery hides risk late |
 

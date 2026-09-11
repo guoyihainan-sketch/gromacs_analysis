@@ -139,7 +139,7 @@ Optional: third-party pip packages register via the `gmx_agent.skills` entry poi
 
 **Markers:** `@pytest.mark.requires_data` needs files under `tests/data/` and is **deselected by default** in `pyproject.toml` `addopts`.
 
-**Coverage:** `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.run] branch = true`). The gate is `fail_under = 91` (measured 92.88% minus one point).
+**Coverage:** `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.run] branch = true`). Last measured: **92.43%**. `fail_under = 91` is a floor (CI fails below it), not a “measured minus one point” ratchet.
 
 ---
 

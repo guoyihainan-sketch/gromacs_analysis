@@ -121,4 +121,5 @@ source = ["src/gmx_agent"]
 branch = true
 
 [tool.coverage.report]
+# Conscious floor: CI fails below this. Not "last measured minus one".
 fail_under = 91
