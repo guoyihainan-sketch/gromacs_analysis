@@ -226,8 +226,8 @@ def test_run_updates_spinner_with_each_skill_name(monkeypatch: pytest.MonkeyPatc
             updates.append(message)
             return FakeStatus()
 
-    monkeypatch.setattr("gmx_agent.cli.run_execute._status_spinner_enabled", lambda _fmt: True)
-    monkeypatch.setattr("gmx_agent.cli.run_execute._status_console", lambda _fmt: FakeConsole())
+    monkeypatch.setattr("gmx_agent.cli.run_execute.status_spinner_enabled", lambda _fmt: True)
+    monkeypatch.setattr("gmx_agent.cli.run_execute.status_console", lambda _fmt: FakeConsole())
 
     result = runner.invoke(app, ["run", "rmsd", "--demo"])
 

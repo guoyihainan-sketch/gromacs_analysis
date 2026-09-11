@@ -31,8 +31,8 @@ from gmx_agent.cli.run_commands import _common_run_parameters
 from gmx_agent.cli.run_execute import persist_interrupted_and_exit
 from gmx_agent.cli.run_output import (
     RunOutputFormat,
-    _emit_tool_result_json,
-    _emit_tool_result_json_from_run_dir,
+    emit_tool_result_json,
+    emit_tool_result_json_from_run_dir,
 )
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
@@ -401,13 +401,13 @@ def run_chat_loop(
     if output_format == "json" and not any_turn_failed:
         envelope_target = session.trace_steps[-1].skill if session.trace_steps else "<chat>"
         if session.run_dir is not None:
-            _emit_tool_result_json_from_run_dir(
+            emit_tool_result_json_from_run_dir(
                 session.run_dir,
                 target=envelope_target,
                 max_bytes=state.settings.tool_result_max_bytes,
             )
         else:
-            _emit_tool_result_json(
+            emit_tool_result_json(
                 target=envelope_target,
                 executions=[],
                 trace_id=state.trace_id,

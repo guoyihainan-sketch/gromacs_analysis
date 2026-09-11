@@ -34,18 +34,18 @@ def _rich_terminal_output() -> bool:
     return sys.stdout.isatty() and not isinstance(sys.stdout, io.StringIO)
 
 
-def _json_output_mode(output_format: str) -> bool:
+def json_output_mode(output_format: str) -> bool:
     return output_format == "json"
 
 
-def _status_spinner_enabled(output_format: str) -> bool:
-    if _json_output_mode(output_format):
+def status_spinner_enabled(output_format: str) -> bool:
+    if json_output_mode(output_format):
         return sys.stderr.isatty() and not isinstance(sys.stderr, io.StringIO)
     return _rich_terminal_output()
 
 
-def _status_console(output_format: str) -> Console:
-    if _json_output_mode(output_format):
+def status_console(output_format: str) -> Console:
+    if json_output_mode(output_format):
         return Console(stderr=True)
     return _console()
 
@@ -54,7 +54,7 @@ def _emit_json_output(payload: dict[str, object]) -> None:
     typer.echo(json.dumps(payload, indent=2))
 
 
-def _emit_tool_result_json(
+def emit_tool_result_json(
     *,
     target: str,
     executions: list[StepExecution],
@@ -75,7 +75,7 @@ def _emit_tool_result_json(
     )
 
 
-def _emit_tool_result_json_from_run_dir(
+def emit_tool_result_json_from_run_dir(
     run_dir: Path,
     *,
     target: str,
@@ -84,7 +84,7 @@ def _emit_tool_result_json_from_run_dir(
     _emit_json_output(project_tool_result_from_run_dir(run_dir, target=target, max_bytes=max_bytes))
 
 
-def _print_result(result: SkillResult, run_dir: Path, locale: Locale) -> None:
+def print_result(result: SkillResult, run_dir: Path, locale: Locale) -> None:
     cache_note = translate("run.cache_hit_suffix", locale) if result.cache_hit else ""
     recorded = serialized_backend(result.skill, result.backend_used)
     header = translate(
@@ -120,7 +120,7 @@ def _print_result(result: SkillResult, run_dir: Path, locale: Locale) -> None:
         typer.echo(translate("run.run_directory", locale, run_dir=run_dir))
 
 
-def _announce_interrupted(run_dir: Path, locale: Locale) -> None:
+def announce_interrupted(run_dir: Path, locale: Locale) -> None:
     message = translate("run.interrupted", locale, run_dir=run_dir)
     if _rich_terminal_output():
         _console().print(f"[yellow]{message}[/yellow]")
@@ -128,7 +128,7 @@ def _announce_interrupted(run_dir: Path, locale: Locale) -> None:
         typer.echo(message, err=True)
 
 
-def _summarize_and_exit(
+def summarize_and_exit(
     executions: list[StepExecution],
     *,
     trace_id: str,
@@ -140,7 +140,7 @@ def _summarize_and_exit(
     failed_executions = [e for e in executions if e.error is not None]
     blocked = [e.skill for e in executions if e.blocked]
 
-    if not _json_output_mode(output_format) and multi_skill and (failed_executions or blocked):
+    if not json_output_mode(output_format) and multi_skill and (failed_executions or blocked):
         if failed_executions:
             message = translate(
                 "run.failed_steps",
@@ -173,7 +173,7 @@ def _summarize_and_exit(
                 typer.echo(message)
 
     if failed_executions:
-        if not _json_output_mode(output_format):
+        if not json_output_mode(output_format):
             for execution in failed_executions:
                 error_line = f"{execution.error} (trace_id: {trace_id})"
                 if _rich_terminal_output():
@@ -191,3 +191,16 @@ def _summarize_and_exit(
                             execution.error.__cause__.__traceback__,
                         )
         raise typer.Exit(code=1)
+
+
+__all__ = [
+    "RunOutputFormat",
+    "announce_interrupted",
+    "emit_tool_result_json",
+    "emit_tool_result_json_from_run_dir",
+    "json_output_mode",
+    "print_result",
+    "status_console",
+    "status_spinner_enabled",
+    "summarize_and_exit",
+]

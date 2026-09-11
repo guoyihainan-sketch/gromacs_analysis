@@ -14,14 +14,14 @@ from pydantic import BaseModel
 from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run_output import (
-    _announce_interrupted,
-    _emit_tool_result_json,
-    _emit_tool_result_json_from_run_dir,
-    _json_output_mode,
-    _print_result,
-    _status_console,
-    _status_spinner_enabled,
-    _summarize_and_exit,
+    announce_interrupted,
+    emit_tool_result_json,
+    emit_tool_result_json_from_run_dir,
+    json_output_mode,
+    print_result,
+    status_console,
+    status_spinner_enabled,
+    summarize_and_exit,
 )
 from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
@@ -84,14 +84,14 @@ def persist_interrupted_and_exit(
         input_files=input_files,
     )
     envelope_target = target if target is not None else started.plan.targets[-1]
-    if _json_output_mode(output_format):
-        _emit_tool_result_json_from_run_dir(
+    if json_output_mode(output_format):
+        emit_tool_result_json_from_run_dir(
             started.run_dir,
             target=envelope_target,
             max_bytes=settings.tool_result_max_bytes,
         )
     else:
-        _announce_interrupted(started.run_dir, locale)
+        announce_interrupted(started.run_dir, locale)
     raise typer.Exit(code=130)
 
 
@@ -134,7 +134,7 @@ def run_from_targets(
         )
         resolution = resolve_backend_for_plan(plan, state.settings, backend_choice)
         resolved_backend = resolution.backend
-        if not _json_output_mode(output_format):
+        if not json_output_mode(output_format):
             typer.echo(
                 translate(
                     "run.backend_requested",
@@ -162,8 +162,8 @@ def run_from_targets(
             step_timeout if step_timeout is not None else state.settings.step_timeout_s
         )
         status = (
-            _status_console(output_format).status(status_message)
-            if _status_spinner_enabled(output_format)
+            status_console(output_format).status(status_message)
+            if status_spinner_enabled(output_format)
             else None
         )
         status_ctx = status if status is not None else nullcontext()
@@ -228,14 +228,14 @@ def run_from_targets(
                 input_files=outcome.all_input_files if outcome is not None else [],
                 executions=outcome.executions if outcome is not None else None,
             )
-            if _json_output_mode(output_format):
-                _emit_tool_result_json_from_run_dir(
+            if json_output_mode(output_format):
+                emit_tool_result_json_from_run_dir(
                     started.run_dir,
                     target="<run>",
                     max_bytes=state.settings.tool_result_max_bytes,
                 )
-        elif _json_output_mode(output_format):
-            _emit_tool_result_json(
+        elif json_output_mode(output_format):
+            emit_tool_result_json(
                 target=targets[-1],
                 executions=[_failed_step(targets[-1], classify(exc))],
                 trace_id=state.trace_id,
@@ -258,8 +258,8 @@ def run_from_targets(
     # real `trace_steps` on hand -- no need to fall back to a placeholder.
     try:
         interpretation_status = (
-            _status_console(output_format).status("Interpreting results…")
-            if _status_spinner_enabled(output_format)
+            status_console(output_format).status("Interpreting results…")
+            if status_spinner_enabled(output_format)
             else nullcontext()
         )
         with interpretation_status:
@@ -293,8 +293,8 @@ def run_from_targets(
     except SystemExit:
         raise
     except Exception as exc:
-        if _json_output_mode(output_format):
-            _emit_tool_result_json(
+        if json_output_mode(output_format):
+            emit_tool_result_json(
                 target="<run>",
                 executions=[*outcome.executions, _failed_step("<run>", classify(exc))],
                 trace_id=state.trace_id,
@@ -305,8 +305,8 @@ def run_from_targets(
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose, logger=_logger)
         return
 
-    if _json_output_mode(output_format):
-        _emit_tool_result_json(
+    if json_output_mode(output_format):
+        emit_tool_result_json(
             target=targets[-1],
             executions=outcome.executions,
             trace_id=state.trace_id,
@@ -317,9 +317,9 @@ def run_from_targets(
     else:
         for execution in outcome.executions:
             if execution.result is not None and not execution.blocked:
-                _print_result(execution.result, started.run_dir, locale)
+                print_result(execution.result, started.run_dir, locale)
 
-    _summarize_and_exit(
+    summarize_and_exit(
         outcome.executions,
         trace_id=state.trace_id,
         verbose=state.verbose,
