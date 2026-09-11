@@ -745,6 +745,47 @@ def test_default_mp_context_is_forkserver() -> None:
     assert _default_mp_context().get_start_method() == "forkserver"
 
 
+def test_forkserver_preload_is_deferred_until_mp_context() -> None:
+    """Importing the orchestrator must not mutate process-wide forkserver preload.
+
+    multiprocessing default preload is ``["__main__"]`` (stdlib); this module's
+    documented list is the dotted package path, applied only when a pool
+    context is actually built. Observation runs in a fresh interpreter so a
+    reload cannot replace ``LayerInterrupted`` (a ``KeyboardInterrupt``
+    subclass) for the rest of this pytest process.
+    """
+    import ast
+    import subprocess
+    import sys
+
+    script = """
+import multiprocessing
+
+recorded = []
+real_set = multiprocessing.set_forkserver_preload
+
+def _record(module_names):
+    recorded.append(list(module_names))
+    real_set(module_names)
+
+multiprocessing.set_forkserver_preload = _record
+import gmx_agent.core.orchestrator as orch
+after_import = list(recorded)
+orch._default_mp_context()
+after_context = list(recorded)
+print(repr((after_import, after_context)))
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    after_import, after_context = ast.literal_eval(completed.stdout.strip().splitlines()[-1])
+    assert after_import == []
+    assert after_context == [["gmx_agent.core.orchestrator"]]
+
+
 def test_execute_plan_layer_runs_under_forkserver(tmp_path: Path) -> None:
     from gmx_agent.skills.rmsd.skill import RmsdParams
     from gmx_agent.skills.rmsf.skill import RmsfParams

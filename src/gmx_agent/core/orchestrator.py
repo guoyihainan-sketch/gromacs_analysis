@@ -43,26 +43,6 @@ class LayerInterrupted(KeyboardInterrupt):
         self.outcomes = outcomes
 
 
-# `forkserver`'s persistent template process is a fresh, single-threaded
-# interpreter that does NOT inherit this module's already-imported
-# numpy/MDAnalysis/pydantic the way `fork` would. Without preloading, every
-# worker forked from the template must import them itself, and -- unlike a
-# real fork -- there is no free ride from an already-warm parent.
-#
-# multiprocessing's own default preload list is `["__main__"]`, which only
-# helps by accident: it works for the installed `gmxa` console-script (whose
-# `__main__` shim imports this module before any pool runs) but not under
-# pytest (whose `__main__` is the test runner, never imports `gmx_agent`) or
-# any other embedding. Preloading this module by its real dotted name makes
-# the fast path unconditional: imported once into the template, every
-# subsequent pool forks from that already-warm state (verified empirically --
-# passing `__name__` here instead resolves to `"__main__"` under `python
-# script.py` and silently loses the speedup under pytest; the literal dotted
-# path is what actually works).
-if hasattr(multiprocessing, "set_forkserver_preload"):
-    multiprocessing.set_forkserver_preload(["gmx_agent.core.orchestrator"])
-
-
 @dataclass(frozen=True)
 class _WorkerPayload:
     skill_name: str
@@ -223,7 +203,26 @@ def _default_mp_context() -> multiprocessing.context.BaseContext:
     leaving other threads' locks held forever in the child. `spawn` is the
     fallback if `forkserver` isn't available on this platform -- never
     `fork`, which is the thing being avoided.
+
+    `forkserver`'s persistent template process is a fresh, single-threaded
+    interpreter that does NOT inherit this module's already-imported
+    numpy/MDAnalysis/pydantic the way `fork` would. Without preloading, every
+    worker forked from the template must import them itself, and -- unlike a
+    real fork -- there is no free ride from an already-warm parent.
+
+    multiprocessing's own default preload list is `["__main__"]`, which only
+    helps by accident: it works for the installed `gmxa` console-script (whose
+    `__main__` shim imports this module before any pool runs) but not under
+    pytest (whose `__main__` is the test runner, never imports `gmx_agent`) or
+    any other embedding. Preloading this module by its real dotted name makes
+    the fast path unconditional: imported once into the template, every
+    subsequent pool forks from that already-warm state (verified empirically --
+    passing `__name__` here instead resolves to `"__main__"` under `python
+    script.py` and silently loses the speedup under pytest; the literal dotted
+    path is what actually works).
     """
+    if hasattr(multiprocessing, "set_forkserver_preload"):
+        multiprocessing.set_forkserver_preload(["gmx_agent.core.orchestrator"])
     try:
         return multiprocessing.get_context("forkserver")
     except ValueError:
