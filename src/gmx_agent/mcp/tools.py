@@ -1,4 +1,4 @@
-"""MCP tool execution: registered skills run through `execute_plan`.
+"""MCP tool execution: registered skills run through `run_plan`.
 
 This module must not import the MCP SDK. The optional server wrapper lives
 in `gmx_agent.mcp.server` and calls `execute_skill_tool`.
@@ -9,33 +9,29 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
 import gmx_agent.skills  # noqa: F401 -- register built-in skills
-from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.config.settings import Settings, load_settings
 from gmx_agent.core.dag import build_execution_plan
 from gmx_agent.core.errors import GmxAgentError, UserInputError, classify
 from gmx_agent.core.logging_setup import set_trace_id
 from gmx_agent.core.orchestrator import StepExecution
 from gmx_agent.core.params import build_params_for_skills
-from gmx_agent.core.run_directory import plan_step_records
-from gmx_agent.core.run_lifecycle import (
-    RunOutcome,
-    StartedRun,
-    execute_plan,
-    finalize_successful_outcome,
-    persist_exception_failure,
-    persist_run_metadata,
-    prepare_started_run,
-)
+from gmx_agent.core.run_lifecycle import RunPlanRequest, StartedRun, run_plan
 from gmx_agent.core.tool_result import project_tool_result
 from gmx_agent.skills.registry import get_skill
 
 _PLOT_LOCK = threading.Lock()
+
+
+def _run_with_plot_lock(run: Callable[[], None]) -> None:
+    with _PLOT_LOCK:
+        run()
 
 
 def _reject_paths_outside_cwd(arguments: dict[str, Any]) -> None:
@@ -98,8 +94,6 @@ def execute_skill_tool(
             backend_choice = raw_backend
     _reject_paths_outside_cwd(raw_arguments)
     start = time.monotonic()
-    started: StartedRun | None = None
-    outcome: RunOutcome | None = None
 
     try:
         skill_cls = get_skill(name)
@@ -108,46 +102,22 @@ def execute_skill_tool(
         params_by_skill = build_params_for_skills(
             [step.skill for step in plan.steps], params.model_dump()
         )
-        resolution = resolve_backend_for_plan(plan, resolved_settings, backend_choice)
-        started, previous_trace = prepare_started_run(
-            settings=resolved_settings,
-            trace_id=resolved_trace_id,
-            plan=plan,
-            resolved_backend=resolution.backend,
-            backend_warnings=resolution.warnings,
-            resume=None,
-            plan_step_records=plan_step_records(plan),
-        )
-        outcome = RunOutcome(executions=[], all_input_files=[])
-        with _PLOT_LOCK:
-            execute_plan(
-                plan,
-                params_by_skill=params_by_skill,
-                trace_id=resolved_trace_id,
-                started=started,
-                strict_hash=False,
-                workers=None,
-                frame_parallel=False,
-                previous_trace=previous_trace,
-                use_process_pool=False,
-                outcome=outcome,
+        result = run_plan(
+            RunPlanRequest(
+                targets=[name],
                 settings=resolved_settings,
-                step_timeout_s=resolved_settings.step_timeout_s,
+                trace_id=resolved_trace_id,
+                params_by_skill=params_by_skill,
+                backend_choice=backend_choice,
+                around_execute=_run_with_plot_lock,
             )
-        outcome, trace_steps, deduped_inputs = finalize_successful_outcome(started, outcome)
-        persist_run_metadata(
-            started,
-            trace_id=resolved_trace_id,
-            settings=resolved_settings,
-            trace_steps=trace_steps,
-            input_files=deduped_inputs,
         )
         return project_tool_result(
             target=name,
-            executions=outcome.executions,
+            executions=result.outcome.executions,
             trace_id=resolved_trace_id,
-            run_dir=started.run_dir,
-            configured_backend=started.backend.name,
+            run_dir=result.started.run_dir,
+            configured_backend=result.started.backend.name,
             max_bytes=max_bytes,
         )
     except ValidationError as exc:
@@ -163,16 +133,8 @@ def execute_skill_tool(
     except Exception as exc:
         error = classify(exc)
         duration_s = time.monotonic() - start
-        if started is not None:
-            persist_exception_failure(
-                started,
-                trace_id=resolved_trace_id,
-                settings=resolved_settings,
-                duration_s=duration_s,
-                error=error,
-                input_files=outcome.all_input_files if outcome is not None else [],
-                executions=outcome.executions if outcome is not None else None,
-            )
+        started = getattr(exc, "run_plan_started", None)
+        if isinstance(started, StartedRun):
             run_dir = started.run_dir
             configured = started.backend.name
         else:

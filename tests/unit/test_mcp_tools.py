@@ -1,4 +1,4 @@
-"""MCP skill tools must run through the shared execute_plan kernel."""
+"""MCP skill tools must run through the shared run_plan kernel."""
 
 from __future__ import annotations
 
@@ -18,8 +18,7 @@ def test_mcp_tools_source_calls_execute_plan() -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == "gmx_agent.core.run_lifecycle":
             imported.extend(alias.name for alias in node.names)
-    assert "execute_plan" in imported
-    assert "prepare_started_run" in imported
+    assert "run_plan" in imported
 
 
 def test_mcp_rmsd_demo_returns_envelope_via_execute_plan(

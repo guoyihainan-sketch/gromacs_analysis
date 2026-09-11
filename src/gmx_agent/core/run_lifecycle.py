@@ -7,17 +7,19 @@ rendering callbacks for terminal/JSON output.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from gmx_agent.backends.base import Backend
+from gmx_agent.backends.resolution import BackendResolution, resolve_backend_for_plan
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import InputFile, dedupe_input_files
-from gmx_agent.core.dag import ExecutionPlan
-from gmx_agent.core.errors import GmxAgentError
+from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
+from gmx_agent.core.errors import GmxAgentError, classify
 from gmx_agent.core.orchestrator import (
     PlanExecutionHooks,
     StepExecution,
@@ -30,6 +32,7 @@ from gmx_agent.core.run_directory import (
     TraceRecord,
     TraceStep,
     create_run_directory,
+    plan_step_records,
     read_manifest,
     read_trace,
     resolve_resume_directory,
@@ -45,6 +48,7 @@ from gmx_agent.core.run_serialization import (
 )
 from gmx_agent.core.skill import SkillStatus
 from gmx_agent.core.version import tool_version
+from gmx_agent.skills.registry import get_skill
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,58 @@ class StartedRun:
 class RunOutcome:
     executions: list[StepExecution]
     all_input_files: list[InputFile]
+
+
+@dataclass(frozen=True)
+class RunPlanRequest:
+    """Sole public input to `run_plan`. Entry points fill this; they do not
+    reimplement prepare → execute → finalize themselves."""
+
+    targets: Sequence[str]
+    settings: Settings
+    trace_id: str
+    params_by_skill: Mapping[str, BaseModel]
+    backend_choice: str | None = None
+    resume: Path | None = None
+    run_dir: Path | None = None
+    created_at: str | None = None
+    previous_trace: TraceRecord | None = None
+    thought: str | None = None
+    generation: dict[str, object] | None = None
+    rationales: Mapping[str, str] | None = None
+    strict_hash: bool = False
+    workers: int | None = None
+    frame_parallel: bool = False
+    use_process_pool: bool = False
+    step_timeout_s: float | None = None
+    on_step_cached: Callable[[StepExecution], None] | None = None
+    on_step_start: Callable[[str], None] | None = None
+    on_step_done: Callable[[StepExecution], None] | None = None
+    around_execute: Callable[[Callable[[], None]], None] | None = None
+    interpret: Callable[[list[StepExecution]], ReportInterpretation | None] | None = None
+    persist: bool = True
+    initial_input_files: Sequence[InputFile] = ()
+    on_backend_resolved: Callable[[BackendResolution], None] | None = None
+
+
+@dataclass(frozen=True)
+class RunPlanResult:
+    started: StartedRun
+    outcome: RunOutcome
+    trace_steps: list[TraceStep]
+    input_files: list[InputFile]
+
+
+class RunPlanInterrupted(KeyboardInterrupt):
+    """Ctrl-C after the kernel has assembled interrupt progress for callers.
+
+    Re-raised so `except KeyboardInterrupt` still matches. CLI maps this to
+    exit 130; core does not import typer.
+    """
+
+    def __init__(self, result: RunPlanResult) -> None:
+        super().__init__()
+        self.result = result
 
 
 def apply_backend_warnings(
@@ -347,8 +403,174 @@ def interrupted_trace_steps(
     )
 
 
+def _attach_run_progress(
+    exc: BaseException,
+    *,
+    started: StartedRun | None,
+    outcome: RunOutcome | None,
+    finalized: bool,
+) -> None:
+    try:
+        exc.run_plan_started = started  # type: ignore[attr-defined]
+        exc.run_plan_outcome = outcome  # type: ignore[attr-defined]
+        exc.run_plan_finalized = finalized  # type: ignore[attr-defined]
+    except (AttributeError, TypeError):
+        return
+
+
+def _interrupt_result(
+    started: StartedRun,
+    outcome: RunOutcome | None,
+    finalized: tuple[list[TraceStep], list[InputFile]] | None,
+) -> RunPlanResult:
+    if finalized is not None:
+        trace_steps, input_files = finalized
+        resolved_outcome = outcome if outcome is not None else RunOutcome([], [])
+        return RunPlanResult(
+            started=started,
+            outcome=resolved_outcome,
+            trace_steps=trace_steps,
+            input_files=input_files,
+        )
+    resolved_outcome = outcome if outcome is not None else RunOutcome([], [])
+    return RunPlanResult(
+        started=started,
+        outcome=resolved_outcome,
+        trace_steps=interrupted_trace_steps(started, outcome),
+        input_files=list(resolved_outcome.all_input_files),
+    )
+
+
+def run_plan(request: RunPlanRequest) -> RunPlanResult:
+    """Prepare, execute, finalize, and (by default) persist one run.
+
+    Interpretation is injected (`request.interpret`); this module does not
+    import `gmx_agent.llm` or `gmx_agent.cli`. KeyboardInterrupt is persisted
+    when `request.persist` is true, then re-raised as `RunPlanInterrupted`.
+    """
+    started: StartedRun | None = None
+    outcome: RunOutcome | None = None
+    finalized: tuple[list[TraceStep], list[InputFile]] | None = None
+    start = time.monotonic()
+    try:
+        plan = build_execution_plan(list(request.targets), get_skill=get_skill)
+        resolution = resolve_backend_for_plan(plan, request.settings, request.backend_choice)
+        if request.on_backend_resolved is not None:
+            request.on_backend_resolved(resolution)
+        rationales = dict(request.rationales) if request.rationales is not None else None
+        prepared, prepared_trace = prepare_started_run(
+            settings=request.settings,
+            trace_id=request.trace_id,
+            plan=plan,
+            resolved_backend=resolution.backend,
+            backend_warnings=resolution.warnings,
+            resume=request.resume,
+            plan_step_records=plan_step_records(plan, rationales=rationales),
+            thought=request.thought,
+            generation=request.generation,
+            run_dir=request.run_dir,
+            created_at=request.created_at,
+        )
+        started = prepared
+        previous_trace = (
+            request.previous_trace if request.previous_trace is not None else prepared_trace
+        )
+        running = RunOutcome(
+            executions=[],
+            all_input_files=list(request.initial_input_files),
+        )
+        outcome = running
+        effective_timeout = (
+            request.step_timeout_s
+            if request.step_timeout_s is not None
+            else request.settings.step_timeout_s
+        )
+
+        def _execute() -> None:
+            execute_plan(
+                plan,
+                params_by_skill=dict(request.params_by_skill),
+                trace_id=request.trace_id,
+                started=prepared,
+                strict_hash=request.strict_hash,
+                workers=request.workers,
+                frame_parallel=request.frame_parallel,
+                previous_trace=previous_trace,
+                use_process_pool=request.use_process_pool,
+                outcome=running,
+                settings=request.settings,
+                step_timeout_s=effective_timeout,
+                on_step_cached=request.on_step_cached,
+                on_step_start=request.on_step_start,
+                on_step_done=request.on_step_done,
+            )
+
+        if request.around_execute is not None:
+            request.around_execute(_execute)
+        else:
+            _execute()
+
+        patched, trace_steps, input_files = finalize_successful_outcome(prepared, running)
+        outcome = patched
+        finalized = (trace_steps, input_files)
+        interpretation = (
+            request.interpret(patched.executions) if request.interpret is not None else None
+        )
+        if request.persist:
+            persist_run_metadata(
+                prepared,
+                trace_id=request.trace_id,
+                settings=request.settings,
+                trace_steps=trace_steps,
+                input_files=input_files,
+                interpretation=interpretation,
+            )
+        return RunPlanResult(
+            started=prepared,
+            outcome=patched,
+            trace_steps=trace_steps,
+            input_files=input_files,
+        )
+    except KeyboardInterrupt as exc:
+        if started is None:
+            raise
+        result = _interrupt_result(started, outcome, finalized)
+        if request.persist:
+            persist_run_metadata(
+                started,
+                trace_id=request.trace_id,
+                settings=request.settings,
+                trace_steps=result.trace_steps,
+                input_files=result.input_files,
+            )
+        raise RunPlanInterrupted(result) from exc
+    except SystemExit:
+        raise
+    except Exception as exc:
+        if started is not None and request.persist and finalized is None:
+            persist_exception_failure(
+                started,
+                trace_id=request.trace_id,
+                settings=request.settings,
+                duration_s=time.monotonic() - start,
+                error=classify(exc),
+                input_files=outcome.all_input_files if outcome is not None else [],
+                executions=outcome.executions if outcome is not None else None,
+            )
+        _attach_run_progress(
+            exc,
+            started=started,
+            outcome=outcome,
+            finalized=finalized is not None,
+        )
+        raise
+
+
 __all__ = [
     "RunOutcome",
+    "RunPlanInterrupted",
+    "RunPlanRequest",
+    "RunPlanResult",
     "StartedRun",
     "apply_backend_warnings",
     "execute_plan",
@@ -358,5 +580,6 @@ __all__ = [
     "persist_exception_failure",
     "persist_run_metadata",
     "prepare_started_run",
+    "run_plan",
     "trace_steps_from_executions",
 ]

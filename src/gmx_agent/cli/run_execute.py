@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import logging
-import time
+from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import typer
 from pydantic import BaseModel
 
-from gmx_agent.backends.resolution import resolve_backend_for_plan
+from gmx_agent.backends.resolution import BackendResolution
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run_output import (
     announce_interrupted,
@@ -27,20 +27,19 @@ from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.dag import build_execution_plan
-from gmx_agent.core.errors import GmxAgentError, InternalError, UserInputError, classify
+from gmx_agent.core.errors import GmxAgentError, UserInputError, classify
 from gmx_agent.core.i18n import Locale, resolve_locale, translate
 from gmx_agent.core.orchestrator import StepExecution
 from gmx_agent.core.params import build_params_for_skills, unowned_param_names
-from gmx_agent.core.run_directory import TraceStep, plan_step_records
+from gmx_agent.core.report import ReportInterpretation
+from gmx_agent.core.run_directory import TraceStep
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
+    RunPlanInterrupted,
+    RunPlanRequest,
     StartedRun,
-    execute_plan,
-    finalize_successful_outcome,
-    interrupted_trace_steps,
-    persist_exception_failure,
     persist_run_metadata,
-    prepare_started_run,
+    run_plan,
 )
 from gmx_agent.skills.registry import get_skill
 
@@ -68,7 +67,7 @@ def persist_interrupted_and_exit(
     input_files: list[InputFile],
     output_format: str = "text",
     target: str | None = None,
-) -> None:
+) -> NoReturn:
     """Finish the run directory for a `KeyboardInterrupt`/`SystemExit` (SIGINT's
     standard exit code): all four metadata files complete and parsable, then
     exit 130 with a one-line `--resume` hint instead of a bare traceback.
@@ -116,9 +115,6 @@ def run_from_targets(
 ) -> None:
     state: AppState = ctx.obj
     locale = resolve_locale(state.settings)
-    started: StartedRun | None = None
-    outcome: RunOutcome | None = None
-    start = time.monotonic()
 
     try:
         plan = build_execution_plan(targets, get_skill=get_skill)
@@ -132,35 +128,8 @@ def run_from_targets(
             if params_by_skill is not None
             else build_params_for_skills([step.skill for step in plan.steps], kwargs)
         )
-        resolution = resolve_backend_for_plan(plan, state.settings, backend_choice)
-        resolved_backend = resolution.backend
-        if not json_output_mode(output_format):
-            typer.echo(
-                translate(
-                    "run.backend_requested",
-                    locale,
-                    requested=resolution.requested,
-                    resolved=resolved_backend.name,
-                )
-            )
-
-        started, previous_trace = prepare_started_run(
-            settings=state.settings,
-            trace_id=state.trace_id,
-            plan=plan,
-            resolved_backend=resolved_backend,
-            backend_warnings=resolution.warnings,
-            resume=resume,
-            plan_step_records=plan_step_records(plan, rationales=rationales),
-            thought=thought,
-            generation=generation,
-        )
 
         status_message = translate("run.status_running", locale, n=len(plan.steps))
-        outcome = RunOutcome(executions=[], all_input_files=[])
-        effective_step_timeout = (
-            step_timeout if step_timeout is not None else state.settings.step_timeout_s
-        )
         status = (
             status_console(output_format).status(status_message)
             if status_spinner_enabled(output_format)
@@ -176,20 +145,50 @@ def run_from_targets(
             if status is not None:
                 status.update(translate("run.status_step_done", locale, skill=execution.skill))
 
-        with status_ctx:
-            execute_plan(
-                plan,
-                params_by_skill=resolved_params,
+        def _on_backend_resolved(resolution: BackendResolution) -> None:
+            if json_output_mode(output_format):
+                return
+            typer.echo(
+                translate(
+                    "run.backend_requested",
+                    locale,
+                    requested=resolution.requested,
+                    resolved=resolution.backend.name,
+                )
+            )
+
+        def _around_execute(run: Callable[[], None]) -> None:
+            with status_ctx:
+                run()
+
+        interpretation_status = (
+            status_console(output_format).status("Interpreting results…")
+            if status_spinner_enabled(output_format)
+            else nullcontext()
+        )
+
+        def _interpret(executions: list[StepExecution]) -> ReportInterpretation | None:
+            with interpretation_status:
+                from gmx_agent.llm.interpretation import build_report_interpretation
+
+                return build_report_interpretation(executions, settings=state.settings)
+
+        result = run_plan(
+            RunPlanRequest(
+                targets=targets,
+                settings=state.settings,
                 trace_id=state.trace_id,
-                started=started,
+                params_by_skill=resolved_params,
+                backend_choice=backend_choice,
+                resume=resume,
+                thought=thought,
+                generation=generation,
+                rationales=rationales,
                 strict_hash=strict_hash,
                 workers=workers,
                 frame_parallel=frame_parallel,
-                previous_trace=previous_trace,
                 use_process_pool=use_process_pool,
-                outcome=outcome,
-                settings=state.settings,
-                step_timeout_s=effective_step_timeout,
+                step_timeout_s=step_timeout,
                 on_step_cached=lambda execution: _logger.info(
                     "skipping skill '%s' (cache hit, fingerprint %s)",
                     execution.skill,
@@ -197,37 +196,34 @@ def run_from_targets(
                 ),
                 on_step_start=_on_step_start,
                 on_step_done=_on_step_done,
+                around_execute=_around_execute,
+                interpret=_interpret,
+                on_backend_resolved=_on_backend_resolved,
             )
+        )
     except typer.Exit:
         raise
     except KeyboardInterrupt as exc:
-        if started is None:
+        interrupted = exc.result if isinstance(exc, RunPlanInterrupted) else None
+        if interrupted is None:
             raise typer.Exit(code=130) from exc
-        trace_steps = interrupted_trace_steps(started, outcome)
         persist_interrupted_and_exit(
-            started=started,
+            started=interrupted.started,
             trace_id=state.trace_id,
             settings=state.settings,
             locale=locale,
-            trace_steps=trace_steps,
-            input_files=outcome.all_input_files if outcome is not None else [],
+            trace_steps=interrupted.trace_steps,
+            input_files=interrupted.input_files,
             output_format=output_format,
             target=targets[-1],
         )
-        return
     except SystemExit:
         raise
     except Exception as exc:
-        if started is not None:
-            persist_exception_failure(
-                started,
-                trace_id=state.trace_id,
-                settings=state.settings,
-                duration_s=time.monotonic() - start,
-                error=classify(exc),
-                input_files=outcome.all_input_files if outcome is not None else [],
-                executions=outcome.executions if outcome is not None else None,
-            )
+        started = getattr(exc, "run_plan_started", None)
+        outcome = getattr(exc, "run_plan_outcome", None)
+        finalized = bool(getattr(exc, "run_plan_finalized", False))
+        if isinstance(started, StartedRun) and not finalized:
             if json_output_mode(output_format):
                 emit_tool_result_json_from_run_dir(
                     started.run_dir,
@@ -235,95 +231,44 @@ def run_from_targets(
                     max_bytes=state.settings.tool_result_max_bytes,
                 )
         elif json_output_mode(output_format):
-            emit_tool_result_json(
-                target=targets[-1],
-                executions=[_failed_step(targets[-1], classify(exc))],
-                trace_id=state.trace_id,
-                run_dir=None,
-                max_bytes=state.settings.tool_result_max_bytes,
-            )
+            if isinstance(started, StartedRun) and isinstance(outcome, RunOutcome):
+                emit_tool_result_json(
+                    target="<run>",
+                    executions=[*outcome.executions, _failed_step("<run>", classify(exc))],
+                    trace_id=state.trace_id,
+                    run_dir=started.run_dir,
+                    configured_backend=started.backend.name,
+                    max_bytes=state.settings.tool_result_max_bytes,
+                )
+            else:
+                emit_tool_result_json(
+                    target=targets[-1],
+                    executions=[_failed_step(targets[-1], classify(exc))],
+                    trace_id=state.trace_id,
+                    run_dir=None,
+                    max_bytes=state.settings.tool_result_max_bytes,
+                )
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose, logger=_logger)
-        return
-
-    if started is None or outcome is None:
-        raise InternalError("run_from_targets: no exception but the run never started")
-    plan = started.plan
-    outcome, trace_steps, deduped_inputs = finalize_successful_outcome(started, outcome)
-
-    # From here on, all disk writes for the successful path are protected:
-    # a mid-write OSError (full disk, permissions changed, directory
-    # removed) must classify and `report_and_exit`, not surface a bare
-    # traceback for a skill that actually finished computing. A
-    # `KeyboardInterrupt`/`SystemExit` here still has the full,
-    # real `trace_steps` on hand -- no need to fall back to a placeholder.
-    try:
-        interpretation_status = (
-            status_console(output_format).status("Interpreting results…")
-            if status_spinner_enabled(output_format)
-            else nullcontext()
-        )
-        with interpretation_status:
-            from gmx_agent.llm.interpretation import build_report_interpretation
-
-            interpretation = build_report_interpretation(
-                outcome.executions, settings=state.settings
-            )
-        persist_run_metadata(
-            started,
-            trace_id=state.trace_id,
-            settings=state.settings,
-            trace_steps=trace_steps,
-            input_files=deduped_inputs,
-            interpretation=interpretation,
-        )
-    except typer.Exit:
-        raise
-    except KeyboardInterrupt:
-        persist_interrupted_and_exit(
-            started=started,
-            trace_id=state.trace_id,
-            settings=state.settings,
-            locale=locale,
-            trace_steps=trace_steps,
-            input_files=deduped_inputs,
-            output_format=output_format,
-            target=targets[-1],
-        )
-        return
-    except SystemExit:
-        raise
-    except Exception as exc:
-        if json_output_mode(output_format):
-            emit_tool_result_json(
-                target="<run>",
-                executions=[*outcome.executions, _failed_step("<run>", classify(exc))],
-                trace_id=state.trace_id,
-                run_dir=started.run_dir,
-                configured_backend=started.backend.name,
-                max_bytes=state.settings.tool_result_max_bytes,
-            )
-        report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose, logger=_logger)
-        return
 
     if json_output_mode(output_format):
         emit_tool_result_json(
             target=targets[-1],
-            executions=outcome.executions,
+            executions=result.outcome.executions,
             trace_id=state.trace_id,
-            run_dir=started.run_dir,
-            configured_backend=resolved_backend.name,
+            run_dir=result.started.run_dir,
+            configured_backend=result.started.backend.name,
             max_bytes=state.settings.tool_result_max_bytes,
         )
     else:
-        for execution in outcome.executions:
+        for execution in result.outcome.executions:
             if execution.result is not None and not execution.blocked:
-                print_result(execution.result, started.run_dir, locale)
+                print_result(execution.result, result.started.run_dir, locale)
 
     summarize_and_exit(
-        outcome.executions,
+        result.outcome.executions,
         trace_id=state.trace_id,
         verbose=state.verbose,
-        multi_skill=len(plan.targets) > 1,
+        multi_skill=len(result.started.plan.targets) > 1,
         locale=locale,
         output_format=output_format,
     )

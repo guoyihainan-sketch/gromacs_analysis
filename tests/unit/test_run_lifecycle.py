@@ -121,6 +121,40 @@ def test_persist_exception_failure_keeps_completed_steps(tmp_path: Path) -> None
     assert steps[1]["error"] == {"type": "BackendError", "message": "uncaught boom"}
 
 
+def test_run_plan_prepares_executes_and_finalizes(tmp_path: Path) -> None:
+    """Public seam: one request runs prepare → execute → finalize → persist."""
+    from gmx_agent.core.run_lifecycle import RunPlanRequest, run_plan
+    from gmx_agent.core.skill import SkillStatus
+    from gmx_agent.skills.rmsd.skill import RmsdParams
+
+    settings = Settings(run_root=tmp_path / "runs")
+    result = run_plan(
+        RunPlanRequest(
+            targets=["rmsd"],
+            settings=settings,
+            trace_id="run-plan-seam",
+            params_by_skill={"rmsd": RmsdParams(demo=True)},
+        )
+    )
+
+    assert list(inspect.signature(run_plan).parameters) == ["request"]
+    assert "executor_factory" not in RunPlanRequest.__dataclass_fields__
+    assert result.started.run_dir.is_dir()
+    assert result.started.run_dir.parent == settings.run_root
+    assert len(result.outcome.executions) == 1
+    execution = result.outcome.executions[0]
+    assert execution.skill == "rmsd"
+    assert execution.result is not None
+    assert execution.result.status is SkillStatus.OK
+    assert result.trace_steps[0].skill == "rmsd"
+    assert result.trace_steps[0].status == "ok"
+    trace_path = result.started.run_dir / TRACE_FILENAME
+    assert trace_path.is_file()
+    payload = json.loads(trace_path.read_text(encoding="utf-8"))
+    assert payload["steps"][0]["skill"] == "rmsd"
+    assert payload["steps"][0]["status"] == "ok"
+
+
 def test_execute_plan_fires_start_and_done_without_cache(tmp_path: Path) -> None:
     from gmx_agent.config.settings import Settings
     from gmx_agent.core.dag import build_execution_plan

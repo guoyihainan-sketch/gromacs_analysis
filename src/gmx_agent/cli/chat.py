@@ -25,7 +25,6 @@ from pathlib import Path
 
 import typer
 
-from gmx_agent.backends.resolution import resolve_backend_for_plan
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.run_commands import _common_run_parameters
 from gmx_agent.cli.run_execute import persist_interrupted_and_exit
@@ -52,17 +51,15 @@ from gmx_agent.core.run_directory import (
     TRACE_FILENAME,
     TraceRecord,
     TraceStep,
-    plan_step_records,
     read_trace,
 )
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
+    RunPlanInterrupted,
+    RunPlanRequest,
     StartedRun,
-    execute_plan,
-    finalize_successful_outcome,
-    interrupted_trace_steps,
     persist_run_metadata,
-    prepare_started_run,
+    run_plan,
 )
 from gmx_agent.core.session import SESSION_FILENAME, ChatSession
 from gmx_agent.core.skill import SkillStatus
@@ -168,8 +165,6 @@ def execute_turn(
     """
     targets = [step.skill for step in user_plan.steps]
     plan = build_execution_plan(targets, get_skill=get_skill)
-    resolution = resolve_backend_for_plan(plan, settings, backend_choice)
-    backend = resolution.backend
     params_by_skill = params_for_execution_plan(user_plan, plan)
 
     session.update_inputs(trajectory=user_plan.trajectory, topology=user_plan.topology)
@@ -178,39 +173,35 @@ def execute_turn(
         if session.trace_steps
         else None
     )
-    started, _ = prepare_started_run(
-        settings=settings,
-        trace_id=trace_id,
-        plan=plan,
-        resolved_backend=backend,
-        backend_warnings=resolution.warnings,
-        resume=None,
-        run_dir=session.run_dir,
-        created_at=session.created_at,
-        plan_step_records=plan_step_records(plan, rationales=rationales_by_skill(user_plan)),
-        thought=user_plan.thought,
-    )
-    session.run_dir = started.run_dir
-    session.created_at = started.created_at
-
-    outcome = RunOutcome(executions=[], all_input_files=list(session.input_files))
     try:
-        execute_plan(
-            plan,
-            params_by_skill=params_by_skill,
-            trace_id=trace_id,
-            started=started,
-            strict_hash=strict_hash,
-            workers=workers,
-            frame_parallel=frame_parallel,
-            previous_trace=previous_trace,
-            use_process_pool=len(plan.targets) > 1,
-            outcome=outcome,
-            settings=settings,
-            step_timeout_s=step_timeout if step_timeout is not None else settings.step_timeout_s,
+        result = run_plan(
+            RunPlanRequest(
+                targets=targets,
+                settings=settings,
+                trace_id=trace_id,
+                params_by_skill=params_by_skill,
+                backend_choice=backend_choice,
+                run_dir=session.run_dir,
+                created_at=session.created_at,
+                previous_trace=previous_trace,
+                thought=user_plan.thought,
+                rationales=rationales_by_skill(user_plan),
+                strict_hash=strict_hash,
+                workers=workers,
+                frame_parallel=frame_parallel,
+                use_process_pool=len(plan.targets) > 1,
+                step_timeout_s=step_timeout,
+                persist=False,
+                initial_input_files=list(session.input_files),
+            )
         )
-    except KeyboardInterrupt:
-        session.trace_steps.extend(interrupted_trace_steps(started, outcome))
+    except KeyboardInterrupt as exc:
+        if not isinstance(exc, RunPlanInterrupted):
+            raise
+        started = exc.result.started
+        session.run_dir = started.run_dir
+        session.created_at = started.created_at
+        session.trace_steps.extend(exc.result.trace_steps)
         session.save(started.run_dir / SESSION_FILENAME)
         persist_interrupted_and_exit(
             started=started,
@@ -218,29 +209,30 @@ def execute_turn(
             settings=settings,
             locale=resolve_locale(settings),
             trace_steps=list(session.trace_steps),
-            input_files=outcome.all_input_files,
+            input_files=exc.result.input_files,
             output_format=output_format,
             target=targets[-1],
         )
     except SystemExit:
         raise
-    outcome, new_trace_steps, deduped_inputs = finalize_successful_outcome(started, outcome)
-    _apply_turn_results(session, outcome)
-    session.input_files = list(deduped_inputs)
+    session.run_dir = result.started.run_dir
+    session.created_at = result.started.created_at
+    _apply_turn_results(session, result.outcome)
+    session.input_files = list(result.input_files)
     _persist_turn(
         session,
-        started,
+        result.started,
         trace_id=trace_id,
         settings=settings,
-        new_trace_steps=new_trace_steps,
-        input_files=deduped_inputs,
+        new_trace_steps=result.trace_steps,
+        input_files=result.input_files,
     )
     turn_error = next(
-        (execution.error for execution in outcome.executions if execution.error), None
+        (execution.error for execution in result.outcome.executions if execution.error), None
     )
     if turn_error is not None:
         raise turn_error
-    return new_trace_steps
+    return result.trace_steps
 
 
 def render_status(session: ChatSession) -> str:

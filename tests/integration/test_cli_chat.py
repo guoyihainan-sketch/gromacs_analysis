@@ -249,7 +249,7 @@ def test_chat_keyboard_interrupt_during_execute_turn_exits_130_with_metadata(
             raise KeyboardInterrupt
         real_execute_plan(*args, **kwargs)
 
-    monkeypatch.setattr("gmx_agent.cli.chat.execute_plan", interrupt_on_second_turn)
+    monkeypatch.setattr("gmx_agent.core.run_lifecycle.execute_plan", interrupt_on_second_turn)
 
     result = runner.invoke(
         app,
