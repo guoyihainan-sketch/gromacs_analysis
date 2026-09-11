@@ -20,7 +20,7 @@ from gmx_agent.backends.mdanalysis_backend import select_atoms_or_raise
 from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_end2end_timeseries
-from gmx_agent.core.skill import Metric, SkillContext
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
 from gmx_agent.core.units import angstrom_to_nm
 from gmx_agent.skills.base import TrajectorySkill
 from gmx_agent.skills.params import (
@@ -195,22 +195,30 @@ class End2EndSkill(TrajectorySkill[End2EndParams]):
         distances_nm = [angstrom_to_nm(float(value)) for value in used_angstrom]
 
         n_frames = len(distances_nm)
-        artifacts, metrics = self._emit_timeseries_bundle(
-            ctx,
-            payload={"distance_nm": distances_nm},
-            csv_header=["frame_index", "distance_nm"],
-            rows=[[index, value] for index, value in enumerate(distances_nm)],
-            plot_fn=lambda: plot_end2end_timeseries(distances_nm),
-            metrics_prefix="distance",
-            unit="nm",
-            json_filename="end2end_timeseries.json",
-            json_meta={"n_frames": n_frames, "selection": params.selection, "mode": params.mode},
-            csv_meta={"n_frames": n_frames, "selection": params.selection, "mode": params.mode},
-            plot_meta={"n_frames": n_frames, "selection": params.selection},
-            json_units="nm",
-            csv_units="nm",
-            series=distances_nm,
-            count_name="n_frames",
-            count_value=n_frames,
-        )
+        metrics = summary_metrics("distance", distances_nm, unit="nm")
+        metrics["n_frames"] = Metric(float(n_frames), kind=MetricKind.COUNT)
+        figure = plot_end2end_timeseries(distances_nm)
+        artifacts = [
+            self.emit_json(
+                ctx,
+                payload={"distance_nm": distances_nm},
+                filename="end2end_timeseries.json",
+                units="nm",
+                meta={"n_frames": n_frames, "selection": params.selection, "mode": params.mode},
+            ),
+            self.emit_table(
+                ctx,
+                header=["frame_index", "distance_nm"],
+                rows=[[index, value] for index, value in enumerate(distances_nm)],
+                filename="end2end_timeseries.csv",
+                units="nm",
+                meta={"n_frames": n_frames, "selection": params.selection, "mode": params.mode},
+            ),
+            self.emit_plot(
+                ctx,
+                figure=figure,
+                filename="end2end_timeseries.png",
+                meta={"n_frames": n_frames, "selection": params.selection},
+            ),
+        ]
         return artifacts, metrics, warnings

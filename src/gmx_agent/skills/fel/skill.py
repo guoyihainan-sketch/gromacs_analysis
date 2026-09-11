@@ -191,35 +191,45 @@ class FelSkill(TrajectorySkill[FelParams]):
                     continue
                 table_rows.append([float(pc1_center), float(pc2_center), float(energy_value)])
         max_energy = float(np.nanmax(energy_kj_mol))
-        artifacts, metrics = self._emit_timeseries_bundle(
-            ctx,
-            payload={
-                "pc1_bin_edges": pc1_edges.tolist(),
-                "pc2_bin_edges": pc2_edges.tolist(),
-                "free_energy_kj_mol": _nan_to_none(energy_kj_mol.tolist()),
-                "basin_labels": basin_labels.tolist(),
-                "n_basins": n_basins,
-            },
-            csv_header=["pc1_nm", "pc2_nm", "free_energy_kj_mol"],
-            rows=table_rows,
-            plot_fn=lambda: plot_fel_contour(pc1_edges, pc2_edges, energy_kj_mol),
-            json_kind="free_energy_grid",
-            json_filename="free_energy_grid.json",
-            plot_filename="free_energy_landscape.png",
-            json_meta={
-                "bins": bins,
-                "temperature_k": params.temperature_k,
-                "n_frames": n_frames,
-            },
-            csv_meta={"bins": bins, "temperature_k": params.temperature_k},
-            plot_meta={"bins": bins, "n_basins": n_basins},
-            json_units="kJ/mol",
-            csv_units="kJ/mol",
-            plot_units="kJ/mol",
-            extra_metrics={
-                "n_basins": Metric(float(n_basins), kind=MetricKind.COUNT),
-                "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
-                "max_free_energy_kj_mol": Metric(max_energy, unit="kJ/mol"),
-            },
-        )
+        metrics = {
+            "n_basins": Metric(float(n_basins), kind=MetricKind.COUNT),
+            "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
+            "max_free_energy_kj_mol": Metric(max_energy, unit="kJ/mol"),
+        }
+        figure = plot_fel_contour(pc1_edges, pc2_edges, energy_kj_mol)
+        artifacts = [
+            self.emit_json(
+                ctx,
+                payload={
+                    "pc1_bin_edges": pc1_edges.tolist(),
+                    "pc2_bin_edges": pc2_edges.tolist(),
+                    "free_energy_kj_mol": _nan_to_none(energy_kj_mol.tolist()),
+                    "basin_labels": basin_labels.tolist(),
+                    "n_basins": n_basins,
+                },
+                filename="free_energy_grid.json",
+                kind="free_energy_grid",
+                units="kJ/mol",
+                meta={
+                    "bins": bins,
+                    "temperature_k": params.temperature_k,
+                    "n_frames": n_frames,
+                },
+            ),
+            self.emit_table(
+                ctx,
+                header=["pc1_nm", "pc2_nm", "free_energy_kj_mol"],
+                rows=table_rows,
+                filename="free_energy_grid.csv",
+                units="kJ/mol",
+                meta={"bins": bins, "temperature_k": params.temperature_k},
+            ),
+            self.emit_plot(
+                ctx,
+                figure=figure,
+                filename="free_energy_landscape.png",
+                units="kJ/mol",
+                meta={"bins": bins, "n_basins": n_basins},
+            ),
+        ]
         return artifacts, metrics, sampling_warnings

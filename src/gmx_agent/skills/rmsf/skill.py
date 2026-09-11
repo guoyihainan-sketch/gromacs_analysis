@@ -19,7 +19,7 @@ from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_rmsf_per_residue
-from gmx_agent.core.skill import Metric, MetricKind, SkillContext
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
 from gmx_agent.skills.base import TrajectorySkill
 from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
@@ -116,37 +116,43 @@ class RmsfSkill(TrajectorySkill[RmsfParams]):
         flexible_regions = find_flexible_regions(
             resids, rmsf_nm, threshold_percentile=params.threshold_percentile
         )
-        artifacts, metrics = self._emit_timeseries_bundle(
-            ctx,
-            payload={"resids": resids, "rmsf_nm": rmsf_nm},
-            csv_header=["resid", "rmsf_nm"],
-            rows=[[resid, value] for resid, value in zip(resids, rmsf_nm, strict=True)],
-            plot_fn=lambda: plot_rmsf_per_residue(resids, rmsf_nm, flexible_regions),
-            metrics_prefix="rmsf",
-            unit="nm",
-            json_kind="per_residue",
-            json_filename="rmsf_per_residue.json",
-            json_meta={
-                "n_residues": n_residues,
-                "selection": params.selection,
-                "threshold_percentile": params.threshold_percentile,
-                "flexible_regions": [list(region) for region in flexible_regions],
-            },
-            csv_meta={"n_residues": n_residues, "selection": params.selection},
-            plot_meta={
-                "n_residues": n_residues,
-                "flexible_regions": [list(region) for region in flexible_regions],
-            },
-            json_units="nm",
-            csv_units="nm",
-            series=rmsf_nm,
-            count_name="n_residues",
-            count_value=n_residues,
-            extra_metrics={
-                "n_flexible_regions": Metric(float(len(flexible_regions)), kind=MetricKind.COUNT),
-                "flexible_regions": Metric(
-                    _format_flexible_regions(flexible_regions), kind=MetricKind.TEXT
-                ),
-            },
+        metrics = summary_metrics("rmsf", rmsf_nm, unit="nm")
+        metrics["n_residues"] = Metric(float(n_residues), kind=MetricKind.COUNT)
+        metrics["n_flexible_regions"] = Metric(float(len(flexible_regions)), kind=MetricKind.COUNT)
+        metrics["flexible_regions"] = Metric(
+            _format_flexible_regions(flexible_regions), kind=MetricKind.TEXT
         )
+        figure = plot_rmsf_per_residue(resids, rmsf_nm, flexible_regions)
+        artifacts = [
+            self.emit_json(
+                ctx,
+                payload={"resids": resids, "rmsf_nm": rmsf_nm},
+                filename="rmsf_per_residue.json",
+                kind="per_residue",
+                units="nm",
+                meta={
+                    "n_residues": n_residues,
+                    "selection": params.selection,
+                    "threshold_percentile": params.threshold_percentile,
+                    "flexible_regions": [list(region) for region in flexible_regions],
+                },
+            ),
+            self.emit_table(
+                ctx,
+                header=["resid", "rmsf_nm"],
+                rows=[[resid, value] for resid, value in zip(resids, rmsf_nm, strict=True)],
+                filename="rmsf_per_residue.csv",
+                units="nm",
+                meta={"n_residues": n_residues, "selection": params.selection},
+            ),
+            self.emit_plot(
+                ctx,
+                figure=figure,
+                filename="rmsf_per_residue.png",
+                meta={
+                    "n_residues": n_residues,
+                    "flexible_regions": [list(region) for region in flexible_regions],
+                },
+            ),
+        ]
         return artifacts, metrics, list(backend_result.warnings)

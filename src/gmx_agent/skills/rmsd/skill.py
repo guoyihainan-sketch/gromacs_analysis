@@ -24,7 +24,7 @@ from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_rmsd_timeseries
-from gmx_agent.core.skill import Metric, MetricKind, SkillContext
+from gmx_agent.core.skill import Metric, MetricKind, SkillContext, summary_metrics
 from gmx_agent.skills.base import TrajectorySkill
 from gmx_agent.skills.params import TrajectorySelectionParams
 from gmx_agent.skills.registry import register
@@ -116,27 +116,33 @@ class RmsdSkill(TrajectorySkill[RmsdParams]):
             cv_threshold=params.convergence_cv_threshold,
             tail_fraction=params.convergence_tail_fraction,
         )
-        artifacts, metrics = self._emit_timeseries_bundle(
-            ctx,
-            payload={"rmsd_nm": rmsd_nm},
-            csv_header=["frame_index", "rmsd_nm"],
-            rows=[[index, value] for index, value in enumerate(rmsd_nm)],
-            plot_fn=lambda: plot_rmsd_timeseries(rmsd_nm, converged=converged),
-            metrics_prefix="rmsd",
-            unit="nm",
-            json_filename="rmsd_timeseries.json",
-            json_meta={"n_frames": n_frames, "selection": params.selection},
-            csv_meta={"n_frames": n_frames, "selection": params.selection},
-            plot_meta={"n_frames": n_frames, "converged": converged},
-            json_units="nm",
-            csv_units="nm",
-            series=rmsd_nm,
-            count_name="n_frames",
-            count_value=n_frames,
-            extra_metrics={
-                "converged": Metric(1.0 if converged else 0.0, kind=MetricKind.BOOLEAN),
-            },
-        )
+        metrics = summary_metrics("rmsd", rmsd_nm, unit="nm")
+        metrics["n_frames"] = Metric(float(n_frames), kind=MetricKind.COUNT)
+        metrics["converged"] = Metric(1.0 if converged else 0.0, kind=MetricKind.BOOLEAN)
+        figure = plot_rmsd_timeseries(rmsd_nm, converged=converged)
+        artifacts = [
+            self.emit_json(
+                ctx,
+                payload={"rmsd_nm": rmsd_nm},
+                filename="rmsd_timeseries.json",
+                units="nm",
+                meta={"n_frames": n_frames, "selection": params.selection},
+            ),
+            self.emit_table(
+                ctx,
+                header=["frame_index", "rmsd_nm"],
+                rows=[[index, value] for index, value in enumerate(rmsd_nm)],
+                filename="rmsd_timeseries.csv",
+                units="nm",
+                meta={"n_frames": n_frames, "selection": params.selection},
+            ),
+            self.emit_plot(
+                ctx,
+                figure=figure,
+                filename="rmsd_timeseries.png",
+                meta={"n_frames": n_frames, "converged": converged},
+            ),
+        ]
         warnings = list(backend_result.warnings)
         if convergence_warning is not None:
             warnings.append(convergence_warning)

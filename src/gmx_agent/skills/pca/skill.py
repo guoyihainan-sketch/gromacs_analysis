@@ -30,7 +30,7 @@ from MDAnalysis.analysis.pca import PCA
 from pydantic import Field
 
 from gmx_agent.backends.mdanalysis_backend import select_atoms_or_raise
-from gmx_agent.core.artifact import Artifact, write_json_artifact
+from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_pca_scree_and_projection
@@ -142,23 +142,6 @@ class PcaSkill(TrajectorySkill[PcaParams]):
             for component in range(n_projection_components)
         ]
 
-        variance_artifact = write_json_artifact(
-            ctx.run_dir,
-            kind="pca_variance",
-            producer=self.name,
-            relative_path=self._artifact_path("pca_variance.json"),
-            payload={
-                "component_index": list(range(1, n_components + 1)),
-                "variance_fraction": variance_fraction,
-                "cumulated_variance": cumulated_variance,
-            },
-            units=None,
-            meta={
-                "n_components": n_components,
-                "selection": params.selection,
-                "n_frames": n_frames,
-            },
-        )
         table_header = ["frame_index", "pc1_nm"]
         table_rows = [[index, projection_nm[0][index]] for index in range(n_frames)]
         if n_projection_components > 1:
@@ -168,7 +151,7 @@ class PcaSkill(TrajectorySkill[PcaParams]):
                 for index in range(n_frames)
             ]
         pc2_for_plot = projection_nm[1] if n_projection_components > 1 else projection_nm[0]
-        extra_metrics: dict[str, Metric] = {
+        metrics: dict[str, Metric] = {
             "n_components": Metric(float(n_components), kind=MetricKind.COUNT),
             "n_frames": Metric(float(n_frames), kind=MetricKind.COUNT),
         }
@@ -176,36 +159,60 @@ class PcaSkill(TrajectorySkill[PcaParams]):
             zip(variance_fraction, cumulated_variance, strict=True),
             start=1,
         ):
-            extra_metrics[f"pc{index}_variance_fraction"] = Metric(fraction, unit="")
-            extra_metrics[f"pc{index}_cumulated_variance"] = Metric(cumulative, unit="")
-        projection_artifacts, metrics = self._emit_timeseries_bundle(
-            ctx,
-            payload={
-                "frame_index": frames,
-                "projection_nm": {
-                    f"pc{index + 1}": projection_nm[index]
-                    for index in range(n_projection_components)
-                },
-            },
-            csv_header=table_header,
-            rows=table_rows,
-            plot_fn=lambda: plot_pca_scree_and_projection(
-                variance_fraction,
-                projection_nm[0],
-                pc2_for_plot,
-            ),
-            json_kind="pca_projection",
-            json_filename="pca_projection.json",
-            plot_filename="pca_plot.png",
-            json_meta={
-                "n_projection_components": n_projection_components,
-                "selection": params.selection,
-                "n_frames": n_frames,
-            },
-            csv_meta={"n_frames": n_frames, "selection": params.selection},
-            plot_meta={"n_components": n_components, "n_frames": n_frames},
-            json_units="nm",
-            csv_units="nm",
-            extra_metrics=extra_metrics,
+            metrics[f"pc{index}_variance_fraction"] = Metric(fraction, unit="")
+            metrics[f"pc{index}_cumulated_variance"] = Metric(cumulative, unit="")
+        figure = plot_pca_scree_and_projection(
+            variance_fraction,
+            projection_nm[0],
+            pc2_for_plot,
         )
-        return [variance_artifact, *projection_artifacts], metrics, []
+        artifacts = [
+            self.emit_json(
+                ctx,
+                payload={
+                    "component_index": list(range(1, n_components + 1)),
+                    "variance_fraction": variance_fraction,
+                    "cumulated_variance": cumulated_variance,
+                },
+                filename="pca_variance.json",
+                kind="pca_variance",
+                meta={
+                    "n_components": n_components,
+                    "selection": params.selection,
+                    "n_frames": n_frames,
+                },
+            ),
+            self.emit_json(
+                ctx,
+                payload={
+                    "frame_index": frames,
+                    "projection_nm": {
+                        f"pc{index + 1}": projection_nm[index]
+                        for index in range(n_projection_components)
+                    },
+                },
+                filename="pca_projection.json",
+                kind="pca_projection",
+                units="nm",
+                meta={
+                    "n_projection_components": n_projection_components,
+                    "selection": params.selection,
+                    "n_frames": n_frames,
+                },
+            ),
+            self.emit_table(
+                ctx,
+                header=table_header,
+                rows=table_rows,
+                filename="pca_projection.csv",
+                units="nm",
+                meta={"n_frames": n_frames, "selection": params.selection},
+            ),
+            self.emit_plot(
+                ctx,
+                figure=figure,
+                filename="pca_plot.png",
+                meta={"n_components": n_components, "n_frames": n_frames},
+            ),
+        ]
+        return artifacts, metrics, []
