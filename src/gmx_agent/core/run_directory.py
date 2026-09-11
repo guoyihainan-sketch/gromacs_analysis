@@ -1,4 +1,4 @@
-"""The run directory: `gmxa run <skill>`'s durable, diffable trace of one
+"""The run directory: the durable, diffable trace of one skill-executing
 invocation. Turns a stdout-only result into four on-disk metadata
 files a user can inspect, or diff against another run directory, after the
 process has exited (FR-ART-1/2).
@@ -14,18 +14,18 @@ process has exited (FR-ART-1/2).
   warnings, built entirely from `TraceStep`/`Artifact` records already
   written to `trace.json` -- no LLM call.
 
-Only `gmxa run <skill>` creates one of these; the still-unimplemented
-`plan`/`chat`/`skills`/`benchmark`/`config` commands do not.
+A run directory is created by the paths that actually execute a skill
+(`gmxa run`, and `plan`/`chat` when they execute a plan).
 
 **Invariant: a run directory exists if and only if the skill was actually
 about to run.** A failure during parameter validation, backend resolution,
 or capability checking happens before `create_run_directory()` is called and
 therefore creates nothing on disk. A failure *after* the directory exists
 (inside the skill itself) does not delete it or leave it half-written --
-the caller (`core/run_lifecycle.py` / `cli/run.py`) still writes all four metadata files, recording
-the failure in `trace.json`'s step `status`/`error` fields rather than
-erasing the evidence that a run was attempted. This matters for `--resume`:
-a directory must never be ambiguous between "the skill failed"
+the caller (`core/run_lifecycle.py`) still writes all four metadata files,
+recording the failure in `trace.json`'s step `status`/`error` fields rather
+than erasing the evidence that a run was attempted. This matters for
+`--resume`: a directory must never be ambiguous between "the skill failed"
 and "the process was interrupted before it could write anything".
 """
 

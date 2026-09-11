@@ -49,7 +49,7 @@ class SkillStatus(StrEnum):
     SKIPPED = "skipped"
     BLOCKED = "blocked"
     # A KeyboardInterrupt/SystemExit hit while this step was running or had
-    # not yet started. Deliberately not in `cli/run.py`'s
+    # not yet started. Deliberately not in `gmx_agent.core.run_serialization`'s
     # `_REUSABLE_STATUSES`: an interrupted step's on-disk artifacts (if any)
     # are not trustworthy, so `--resume` must re-run it rather than reuse it.
     INTERRUPTED = "interrupted"
