@@ -231,13 +231,7 @@ class MDAnalysisBackend(Backend):
         # reports whole-body translation and rotation as per-residue
         # flexibility. MDAnalysis requires the AlignTraj step for exactly this
         # reason; `gmx rmsf -fit` is the same correction on the other backend.
-        _ = n_workers
-        extra_warnings: list[str] = []
-        if frame_parallel:
-            extra_warnings.append(
-                "MDAnalysis rms.RMSF does not support frame-level parallel execution; "
-                "this computation proceeds serially."
-            )
+        _ = (frame_parallel, n_workers)
         universe = mda.Universe(str(topology), str(trajectory), in_memory=True)
         atomgroup = _select_atoms_or_raise(universe, selection)
         _sliced_frame_indices(universe.trajectory.n_frames, start=start, stop=stop, stride=stride)
@@ -265,9 +259,7 @@ class MDAnalysisBackend(Backend):
             )
             for resid in ordered_resids
         ]
-        return RmsfBackendResult(
-            resids=ordered_resids, rmsf_nm=rmsf_nm, warnings=tuple(extra_warnings)
-        )
+        return RmsfBackendResult(resids=ordered_resids, rmsf_nm=rmsf_nm)
 
     def compute_hbonds(
         self,

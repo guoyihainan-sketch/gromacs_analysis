@@ -22,22 +22,17 @@ def parse_ndx_text(text: str) -> dict[str, int]:
     """Parse ``.ndx`` file contents into group name -> 0-based index."""
     groups: dict[str, int] = {}
     index = 0
-    current_name: str | None = None
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith(";"):
             continue
         header = _GROUP_HEADER.match(line)
-        if header is not None:
-            current_name = header.group(1)
-            groups[current_name] = index
-            index += 1
+        if header is None:
+            # Atom-number rows follow the header; they never create groups.
             continue
-        if current_name is None:
-            continue
-        # Atom numbers follow the header; presence confirms the group block.
-        _ = line
+        groups[header.group(1)] = index
+        index += 1
 
     return groups
 

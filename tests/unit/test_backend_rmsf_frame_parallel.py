@@ -1,4 +1,4 @@
-"""compute_rmsf must accept the shared frame_parallel seam and warn on MDA."""
+"""compute_rmsf accepts the shared frame_parallel seam as a no-op on MDA."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from MDAnalysis.tests.datafiles import DCD, PSF
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 
 
-def test_mdanalysis_compute_rmsf_warns_when_frame_parallel_requested() -> None:
+def test_mdanalysis_compute_rmsf_frame_parallel_is_a_noop() -> None:
     backend = MDAnalysisBackend()
     result = backend.compute_rmsf(
         Path(PSF),
@@ -21,6 +21,4 @@ def test_mdanalysis_compute_rmsf_warns_when_frame_parallel_requested() -> None:
 
     assert result.resids
     assert result.rmsf_nm
-    assert any(
-        "frame" in warning.lower() and "parallel" in warning.lower() for warning in result.warnings
-    )
+    assert result.warnings == ()

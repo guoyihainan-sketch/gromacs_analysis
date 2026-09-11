@@ -24,6 +24,11 @@ def test_parse_ndx_text_maps_names_to_zero_based_indices() -> None:
     assert groups == {"Protein": 0, "Backbone": 1, "C-alpha": 2}
 
 
+def test_parse_ndx_text_ignores_atom_number_lines_after_headers() -> None:
+    groups = parse_ndx_text("[ Protein ]\n 1 2 3 4 5\n 6 7 8\n[ SOL ]\n 100 101 102\n")
+    assert groups == {"Protein": 0, "SOL": 1}
+
+
 def test_parse_ndx_text_matches_gromacs_zero_based_default_layout() -> None:
     # Default `gmx make_ndx` order; interactive prompts are 0-based
     # (Group 0 System … Group 4 Backbone … Group 5 MainChain).

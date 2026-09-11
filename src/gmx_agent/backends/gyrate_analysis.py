@@ -37,7 +37,7 @@ class GyrateAnalysis(AnalysisBase):  # type: ignore[misc]
 
     @classmethod
     def get_supported_backends(cls) -> tuple[str, ...]:
-        return ("serial", "multiprocessing", "dask")
+        return ("serial", "multiprocessing")
 
     def __init__(self, atomgroup: Any, **kwargs: Any) -> None:
         super().__init__(atomgroup.universe.trajectory, **kwargs)
@@ -68,9 +68,6 @@ class GyrateAnalysis(AnalysisBase):  # type: ignore[misc]
         sorted_eigenvalues = np.sort(eigenvalues)
         self.results.rg[self._frame_index, 0] = np.sqrt(np.sum(sorted_eigenvalues))
         self.results.gyration_eigenvalues[self._frame_index] = sorted_eigenvalues
-
-    def _conclude(self) -> None:
-        pass
 
     def _get_aggregator(self) -> ResultsGroup:
         return _GYRATE_RESULTS_AGGREGATOR

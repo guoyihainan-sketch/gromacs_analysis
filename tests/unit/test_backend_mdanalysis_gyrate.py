@@ -18,6 +18,10 @@ def test_gyrate_analysis_declares_multiprocessing_backend_support() -> None:
     assert "multiprocessing" in GyrateAnalysis.get_supported_backends()
 
 
+def test_gyrate_analysis_does_not_advertise_dask_backend() -> None:
+    assert "dask" not in GyrateAnalysis.get_supported_backends()
+
+
 def test_gyrate_analysis_serial_and_chunked_aggregation_match() -> None:
     """Unit test for `_GYRATE_RESULTS_AGGREGATOR.merge()` math: manually
     slicing `start`/`stop` and merging the pieces must reproduce a single
