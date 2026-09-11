@@ -7,11 +7,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from gmx_agent.core.artifact import contained_artifact_path
 from gmx_agent.core.run_serialization import metrics_from_json
 from gmx_agent.core.trace_schema import TraceStep
 
 REPORT_FILENAME = "report.md"
 IN_SKILL_BACKEND_LABEL = "n/a — computed in-skill"
+_OUTSIDE_RUN_DIR_OMITTED = "outside run_dir, omitted"
 
 
 def write_atomic_text(path: Path, content: str) -> None:
@@ -48,14 +50,25 @@ def _metrics_table_lines(steps: Sequence[TraceStep]) -> list[str]:
     return ["| Skill | Metric | Value | Unit |", "| --- | --- | --- | --- |", *rows]
 
 
-def _plots_section_lines(steps: Sequence[TraceStep]) -> list[str]:
+def _plot_src(run_dir: Path, artifact_path: Path) -> str | None:
+    contained = contained_artifact_path(run_dir, artifact_path)
+    if contained is None:
+        return None
+    return contained.relative_to(run_dir).as_posix()
+
+
+def _plots_section_lines(run_dir: Path, steps: Sequence[TraceStep]) -> list[str]:
     lines: list[str] = []
     for step in steps:
         for artifact in step.artifacts:
             if artifact.kind != "plot":
                 continue
             lines.append(f"### {step.skill}")
-            lines.append(f"![{step.skill} plot]({artifact.path.as_posix()})")
+            src = _plot_src(run_dir, artifact.path)
+            if src is None:
+                lines.append(f"_{_OUTSIDE_RUN_DIR_OMITTED}_")
+            else:
+                lines.append(f"![{step.skill} plot]({src})")
             lines.append("")
     if not lines:
         return ["_No plots were produced for this run._"]
@@ -135,11 +148,16 @@ def write_report(
     resumed_from: str | None = None,
     interpretation: ReportInterpretation | None = None,
 ) -> Path:
-    """The human-readable summary of one execution (FR-RPT-3/FR-RPT-4)."""
+    """The human-readable summary of one execution (FR-RPT-3/FR-RPT-4).
+
+    Plot image targets are paths contained in ``run_dir``. A recorded
+    absolute path or ``..`` escape is replaced with
+    ``outside run_dir, omitted`` rather than copied into the Markdown.
+    """
     lines: list[str] = ["# Run Report", "", "## Metrics", ""]
     lines += _metrics_table_lines(steps)
     lines += ["", "## Plots", ""]
-    lines += _plots_section_lines(steps)
+    lines += _plots_section_lines(run_dir, steps)
     lines += ["", "## Execution metadata", ""]
     lines += _execution_metadata_lines(trace_id, resumed_from, steps)
     lines += ["", "## Warnings", ""]
