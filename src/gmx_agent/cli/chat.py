@@ -22,6 +22,7 @@ import inspect
 import readline  # noqa: F401 -- import side effect: gives input() history + line editing (Unix)
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -410,19 +411,36 @@ def run_chat_loop(
         raise typer.Exit(code=1)
 
 
-def chat_command(
-    ctx: typer.Context,
-    resume: Path | None = None,
-    strict_hash: bool = False,
-    workers: int | None = None,
-    step_timeout: float | None = None,
-    frame_parallel: bool = False,
-    backend: str | None = None,
-    output: RunOutputFormat = RunOutputFormat.text,
-    resume_session: Path | None = None,
-) -> None:
+def _chat_unique_parameters() -> list[inspect.Parameter]:
+    return [
+        inspect.Parameter(
+            "resume_session",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                None,
+                "--resume-session",
+                help=(
+                    "Continue a previous `gmxa chat` session from its run directory "
+                    "(or the directory name / short id under the run root). Reloads "
+                    "session.json and reuses that run directory."
+                ),
+            ),
+            annotation=Path | None,
+        ),
+    ]
+
+
+def chat_command(ctx: typer.Context, **kwargs: Any) -> None:
     """Start an interactive analysis session."""
     state: AppState = ctx.obj
+    resume: Path | None = kwargs.get("resume")
+    resume_session: Path | None = kwargs.get("resume_session")
+    strict_hash: bool = kwargs["strict_hash"]
+    workers: int | None = kwargs.get("workers")
+    step_timeout: float | None = kwargs.get("step_timeout")
+    frame_parallel: bool = kwargs["frame_parallel"]
+    backend: str | None = kwargs.get("backend")
+    output: RunOutputFormat = kwargs["output"]
     if resume is not None and resume_session is not None:
         raise UserInputError("pass only one of --resume and --resume-session")
     if not is_llm_available(state.settings):
@@ -453,20 +471,7 @@ chat_command.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
     [
         inspect.Parameter("ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context),
         *_common_run_parameters(),
-        inspect.Parameter(
-            "resume_session",
-            inspect.Parameter.KEYWORD_ONLY,
-            default=typer.Option(
-                None,
-                "--resume-session",
-                help=(
-                    "Continue a previous `gmxa chat` session from its run directory "
-                    "(or the directory name / short id under the run root). Reloads "
-                    "session.json and reuses that run directory."
-                ),
-            ),
-            annotation=Path | None,
-        ),
+        *_chat_unique_parameters(),
     ]
 )
 

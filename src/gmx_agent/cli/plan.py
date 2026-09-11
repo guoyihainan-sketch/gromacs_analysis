@@ -6,6 +6,7 @@ import inspect
 import io
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import typer
 from pydantic import BaseModel
@@ -419,23 +420,21 @@ def _plan_unique_parameters() -> list[inspect.Parameter]:
     ]
 
 
-def plan_command(
-    ctx: typer.Context,
-    request: str | None = None,
-    from_file: Path | None = None,
-    dry_run: bool = False,
-    react: bool = False,
-    max_steps: int | None = None,
-    resume: Path | None = None,
-    strict_hash: bool = False,
-    workers: int | None = None,
-    step_timeout: float | None = None,
-    frame_parallel: bool = False,
-    backend: str | None = None,
-    output: RunOutputFormat = RunOutputFormat.text,
-) -> None:
+def plan_command(ctx: typer.Context, **kwargs: Any) -> None:
     """Load or generate a plan, expand dependencies, preview or execute."""
     state: AppState = ctx.obj
+    request: str | None = kwargs.get("request")
+    from_file: Path | None = kwargs.get("from_file")
+    dry_run: bool = kwargs["dry_run"]
+    react: bool = kwargs["react"]
+    max_steps: int | None = kwargs.get("max_steps")
+    resume: Path | None = kwargs.get("resume")
+    strict_hash: bool = kwargs["strict_hash"]
+    workers: int | None = kwargs.get("workers")
+    step_timeout: float | None = kwargs.get("step_timeout")
+    frame_parallel: bool = kwargs["frame_parallel"]
+    backend: str | None = kwargs.get("backend")
+    output: RunOutputFormat = kwargs["output"]
     output_format = output.value
     try:
         _validate_plan_channel_flags(
