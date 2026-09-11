@@ -77,15 +77,17 @@ def apply_backend_warnings(
 ) -> list[StepExecution]:
     if not backend_warnings:
         return executions
+    prefix = list(backend_warnings)
     patched: list[StepExecution] = []
     for execution in executions:
         if execution.result is None or execution.blocked:
             patched.append(execution)
             continue
-        result = replace(
-            execution.result,
-            warnings=[*backend_warnings, *execution.result.warnings],
-        )
+        existing = execution.result.warnings
+        if existing[: len(prefix)] == prefix:
+            patched.append(execution)
+            continue
+        result = replace(execution.result, warnings=[*prefix, *existing])
         patched.append(replace(execution, result=result))
     return patched
 

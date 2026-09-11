@@ -146,6 +146,43 @@ def test_execute_plan_fires_start_and_done_without_cache(tmp_path: Path) -> None
     assert events == ["start:rmsd", "done:rmsd"]
 
 
+def _ok_execution(*, warnings: list[str]) -> StepExecution:
+    return StepExecution(
+        skill="rmsd",
+        result=SkillResult(
+            skill="rmsd",
+            status=SkillStatus.OK,
+            metrics={},
+            backend_used="mdanalysis",
+            duration_s=0.1,
+            warnings=warnings,
+        ),
+        error=None,
+        duration_s=0.1,
+        fingerprint="k4-fingerprint-literal-001",
+        input_files=(),
+    )
+
+
+def test_apply_backend_warnings_prepends_prefix_on_first_apply() -> None:
+    execution = _ok_execution(warnings=["skill"])
+
+    patched = apply_backend_warnings([execution], ("backend-warn",))
+
+    assert patched[0].result is not None
+    assert patched[0].result.warnings == ["backend-warn", "skill"]
+
+
+def test_apply_backend_warnings_is_idempotent_for_same_prefix() -> None:
+    """Resume cache hits already carry last finalize's backend prefix."""
+    execution = _ok_execution(warnings=["backend-warn", "skill"])
+
+    patched = apply_backend_warnings([execution], ("backend-warn",))
+
+    assert patched[0].result is not None
+    assert patched[0].result.warnings == ["backend-warn", "skill"]
+
+
 def test_apply_backend_warnings_does_not_mutate_input_result() -> None:
     execution = StepExecution(
         skill="rmsd",
