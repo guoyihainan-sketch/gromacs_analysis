@@ -195,7 +195,17 @@ class _PoolLifecycle:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *_exc: object) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        *_exc: object,
+    ) -> None:
+        if exc_type is not None and issubclass(exc_type, KeyboardInterrupt):
+            if self.pool is None:
+                return
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            self.pool = None
+            return
         self.close()
 
 

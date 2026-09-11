@@ -892,6 +892,40 @@ class _ParentCtrlCExecutor:
         return None if result is None else bool(result)
 
 
+class _RecordingShutdownPool(ProcessPoolExecutor):
+    """Real process pool; parent records shutdown(wait, cancel_futures)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.last_shutdown_wait: bool | None = None
+        self.last_shutdown_cancel_futures: bool | None = None
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        self.last_shutdown_wait = wait
+        self.last_shutdown_cancel_futures = cancel_futures
+        super().shutdown(wait=wait, cancel_futures=cancel_futures)
+
+
+class _ParentCtrlCRecordingPool(_RecordingShutdownPool):
+    """Ctrl-C on the second parent wait; records how the plan closes the pool."""
+
+    def __init__(self, hold: Path, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._hold = hold
+        self._submits = 0
+
+    def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+        future = super().submit(fn, *args, **kwargs)
+        self._submits += 1
+        if self._submits == 2:
+            return _RaiseKeyboardInterruptOnResult(future)
+        return future
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        self._hold.unlink(missing_ok=True)
+        super().shutdown(wait=wait, cancel_futures=cancel_futures)
+
+
 @pytest.fixture
 def parent_ctrl_c_skills(monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
     from gmx_agent.skills import registry
@@ -1096,6 +1130,99 @@ def test_execute_execution_plan_absorbs_layer_before_ctrl_c(
         )
     assert len(sink) == 1
     assert sink[0] is completed
+
+
+def test_execute_execution_plan_does_not_wait_for_pool_on_parent_ctrl_c(
+    tmp_path: Path, parent_ctrl_c_skills: tuple[str, str]
+) -> None:
+    """Plan-level Ctrl-C must close the shared pool without waiting on workers.
+
+    execute_execution_plan owns the pool via ``with _PoolLifecycle``. A
+    parent-side KeyboardInterrupt while collecting a layer must not call
+    shutdown(wait=True), or programmatic interrupt blocks until the current
+    step finishes.
+    """
+    fast_name, slow_name = parent_ctrl_c_skills
+    slow_started = tmp_path / "slow-started"
+    hold = tmp_path / "hold"
+    hold.write_text("1")
+    params = {
+        fast_name: _HoldParams(role="fast", slow_started=slow_started, hold=hold),
+        slow_name: _HoldParams(role="slow", slow_started=slow_started, hold=hold),
+    }
+    pool: _ParentCtrlCRecordingPool | None = None
+
+    def _factory(workers: int) -> ProcessPoolExecutor:
+        nonlocal pool
+        pool = _ParentCtrlCRecordingPool(
+            hold,
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("fork"),
+        )
+        return pool
+
+    plan = ExecutionPlan(
+        targets=(fast_name, slow_name),
+        layers=((fast_name, slow_name),),
+        steps=(
+            PlanStep(skill=fast_name, requires=(), auto_added=False),
+            PlanStep(skill=slow_name, requires=(), auto_added=False),
+        ),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        execute_execution_plan(
+            plan,
+            params_by_skill=params,
+            trace_id="plan-ctrl-c-pool-trace",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            max_workers=2,
+            force_process_pool=True,
+            executor_factory=_factory,
+        )
+
+    assert pool is not None
+    assert pool.last_shutdown_wait is False
+    assert pool.last_shutdown_cancel_futures is True
+
+
+def test_execute_execution_plan_waits_for_pool_on_success(
+    tmp_path: Path, sleep_skill: type[Skill[Any]]
+) -> None:
+    """A finished plan still shuts the pool down with wait=True."""
+    pool: _RecordingShutdownPool | None = None
+
+    def _factory(workers: int) -> ProcessPoolExecutor:
+        nonlocal pool
+        pool = _RecordingShutdownPool(
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("fork"),
+        )
+        return pool
+
+    plan = ExecutionPlan(
+        targets=("sleep_stub",),
+        layers=(("sleep_stub",),),
+        steps=(PlanStep(skill="sleep_stub", requires=(), auto_added=False),),
+    )
+    outcomes = execute_execution_plan(
+        plan,
+        params_by_skill={"sleep_stub": _SleepParams(seconds=0.0)},
+        trace_id="plan-success-pool-trace",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=1,
+        force_process_pool=True,
+        executor_factory=_factory,
+    )
+    assert outcomes[0].error is None, outcomes[0].error
+    assert pool is not None
+    assert pool.last_shutdown_wait is True
+    assert pool.last_shutdown_cancel_futures is False
 
 
 @pytest.fixture
