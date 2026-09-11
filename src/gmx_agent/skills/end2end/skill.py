@@ -16,7 +16,7 @@ import numpy as np
 from MDAnalysis.lib import distances
 from pydantic import Field
 
-from gmx_agent.backends.mdanalysis_backend import _select_atoms_or_raise
+from gmx_agent.backends.mdanalysis_backend import select_atoms_or_raise
 from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.plotting import plot_end2end_timeseries
@@ -154,7 +154,7 @@ class End2EndSkill(TrajectorySkill[End2EndParams]):
         warnings: list[str] = []
 
         universe = mda.Universe(str(topology), str(trajectory))
-        atoms = _select_atoms_or_raise(universe, params.selection, min_atoms=2)
+        atoms = select_atoms_or_raise(universe, params.selection, min_atoms=2)
         first, last = _endpoint_atoms(atoms, params.mode)
         if params.mode == "termini" and len(set(atoms.segids)) > 1:
             warnings.append(_MULTI_SEGID_TERMINI_WARNING)

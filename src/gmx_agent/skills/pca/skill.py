@@ -29,7 +29,7 @@ from MDAnalysis.analysis.align import AlignTraj
 from MDAnalysis.analysis.pca import PCA
 from pydantic import Field
 
-from gmx_agent.backends.mdanalysis_backend import _select_atoms_or_raise
+from gmx_agent.backends.mdanalysis_backend import select_atoms_or_raise
 from gmx_agent.core.artifact import Artifact, write_json_artifact
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
@@ -112,7 +112,7 @@ class PcaSkill(TrajectorySkill[PcaParams]):
                 "matrix; this frame range has "
                 f"{len(frames)} frame(s)."
             )
-        atomgroup = _select_atoms_or_raise(universe, params.selection)
+        atomgroup = select_atoms_or_raise(universe, params.selection)
         slice_kwargs: dict[str, int] = {}
         if params.start is not None:
             slice_kwargs["start"] = params.start

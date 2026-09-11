@@ -119,7 +119,7 @@ def _closing_universe(*args: Any, **kwargs: Any) -> Iterator[mda.Universe]:
         universe.trajectory.close()
 
 
-def _select_atoms_or_raise(
+def select_atoms_or_raise(
     universe: mda.Universe, selection: str, *, min_atoms: int = 1
 ) -> mda.AtomGroup:
     # MDAnalysis raises SelectionError for a syntactically or semantically bad
@@ -192,7 +192,7 @@ class MDAnalysisBackend(Backend):
             _sliced_frame_indices(n_frames, start=start, stop=stop, stride=stride)
             # Validates (and raises UserInputError for) the selection string up
             # front; rms.RMSD below re-selects internally using the same string.
-            _select_atoms_or_raise(universe, selection)
+            select_atoms_or_raise(universe, selection)
             # Mass-weighted, because `gmx rms` mass-weights by default (-mw yes)
             # and the two backends must answer the same question. The reference
             # is trajectory frame `ref_frame` here (default 0) and the -s
@@ -233,7 +233,7 @@ class MDAnalysisBackend(Backend):
         # reason; `gmx rmsf -fit` is the same correction on the other backend.
         _ = (frame_parallel, n_workers)
         universe = mda.Universe(str(topology), str(trajectory), in_memory=True)
-        atomgroup = _select_atoms_or_raise(universe, selection)
+        atomgroup = select_atoms_or_raise(universe, selection)
         _sliced_frame_indices(universe.trajectory.n_frames, start=start, stop=stop, stride=stride)
         slice_kwargs = _frame_slice_run_kwargs(start=start, stop=stop, stride=stride)
         align.AlignTraj(universe, universe, select=selection, in_memory=True).run(**slice_kwargs)
@@ -278,7 +278,7 @@ class MDAnalysisBackend(Backend):
     ) -> HbondBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
         _require_hbond_topology(universe)
-        _select_atoms_or_raise(universe, selection)
+        select_atoms_or_raise(universe, selection)
         n_frames = universe.trajectory.n_frames
         frames = _sliced_frame_indices(n_frames, start=start, stop=stop, stride=stride)
 
@@ -354,7 +354,7 @@ class MDAnalysisBackend(Backend):
         stride: int = 1,
     ) -> GyrateBackendResult:
         universe = mda.Universe(str(topology), str(trajectory))
-        atomgroup = _select_atoms_or_raise(universe, selection)
+        atomgroup = select_atoms_or_raise(universe, selection)
         _sliced_frame_indices(universe.trajectory.n_frames, start=start, stop=stop, stride=stride)
 
         analysis = GyrateAnalysis(atomgroup)
@@ -389,7 +389,7 @@ class MDAnalysisBackend(Backend):
         # Same translation as compute_rmsd/compute_rmsf/compute_gyrate: an
         # invalid or empty selection is a user error here too, not a silent
         # no-op that would hide the exact problem this check exists to catch.
-        atoms = _select_atoms_or_raise(universe, selection)
+        atoms = select_atoms_or_raise(universe, selection)
         return _mdanalysis_pbc_warnings(universe, atoms, topology, trajectory, selection)
 
 
@@ -577,3 +577,6 @@ def _mdanalysis_pbc_warnings(
     if not coverage.complete and is_whole_system_selection(selection):
         warnings.append(format_unidentified_molecules_warning(topology))
     return warnings
+
+
+__all__ = ["MDAnalysisBackend", "select_atoms_or_raise"]
