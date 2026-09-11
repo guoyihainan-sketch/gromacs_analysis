@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import gmx_agent.skills.registry as registry_module
 from gmx_agent.core.errors import InternalError, UserInputError
@@ -20,19 +20,19 @@ class _Params(BaseModel):
     pass
 
 
-def _make_toy_skill(name: str) -> type[Skill[Any]]:
-    class _Toy(Skill[_Params]):
+def _make_toy_skill(name: str, *, params_model: type[BaseModel] = _Params) -> type[Skill[Any]]:
+    class _Toy(Skill[Any]):
         pass
 
     _Toy.name = name
     _Toy.description = "toy"
     _Toy.requires = ()
     _Toy.produces = ()
-    _Toy.Params = _Params
+    _Toy.Params = params_model
     _Toy.required_capabilities = frozenset()
     _Toy.supports_frame_parallel = True
 
-    def run(self: Any, ctx: SkillContext, params: _Params) -> SkillResult:
+    def run(self: Any, ctx: SkillContext, params: Any) -> SkillResult:
         raise NotImplementedError
 
     _Toy.run = run  # type: ignore[method-assign]
@@ -72,6 +72,47 @@ def test_register_duplicate_name_raises_internal_error(_restore_registry: None) 
 
     with pytest.raises(InternalError, match="duplicate"):
         register(_make_toy_skill("dup-registry-test"))
+
+
+def test_register_rejects_same_params_field_name_with_different_annotation(
+    _restore_registry: None,
+) -> None:
+    class _StrCutoffParams(BaseModel):
+        cutoff: str = Field(default="wide", description="Cutoff as a string.")
+
+    class _IntCutoffParams(BaseModel):
+        cutoff: int = Field(default=1, description="Cutoff as an integer.")
+
+    register(_make_toy_skill("cutoff-str-skill", params_model=_StrCutoffParams))
+
+    with pytest.raises(InternalError, match="cutoff"):
+        register(_make_toy_skill("cutoff-int-skill", params_model=_IntCutoffParams))
+
+
+def test_register_allows_same_params_field_name_when_only_default_or_description_differs(
+    _restore_registry: None,
+) -> None:
+    class _CaSelectionParams(BaseModel):
+        selection: str = Field(
+            default="protein and name CA",
+            description="MDAnalysis atom selection. Default: protein and name CA.",
+        )
+
+    class _AllSelectionParams(BaseModel):
+        selection: str = Field(
+            default="all",
+            description="Atoms to count H-bonds on. Default all, not CA.",
+        )
+
+    ca = _make_toy_skill("selection-ca-skill", params_model=_CaSelectionParams)
+    whole = _make_toy_skill("selection-all-skill", params_model=_AllSelectionParams)
+
+    register(ca)
+    register(whole)
+
+    skills = all_skills()
+    assert skills["selection-ca-skill"] is ca
+    assert skills["selection-all-skill"] is whole
 
 
 def test_get_skill_returns_the_registered_class(_restore_registry: None) -> None:
