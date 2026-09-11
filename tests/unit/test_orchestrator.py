@@ -1225,6 +1225,72 @@ def test_execute_execution_plan_waits_for_pool_on_success(
     assert pool.last_shutdown_cancel_futures is False
 
 
+class _LifecycleEventPool(ProcessPoolExecutor):
+    """Real process pool; parent records shutdown completion vs factory calls."""
+
+    def __init__(self, events: list[str], *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._events = events
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        self._events.append(f"shutdown_begin wait={wait}")
+        super().shutdown(wait=wait, cancel_futures=cancel_futures)
+        self._events.append(f"shutdown_end wait={wait}")
+
+
+def test_execute_execution_plan_waits_for_poisoned_workers_before_opening_a_new_pool(
+    tmp_path: Path, suicide_and_sleep_skills: str
+) -> None:
+    """A poisoned pool must finish shutting workers down before a replacement opens.
+
+    After a worker dies, the next pooled layer would otherwise spawn a full
+    ``max_workers`` set while the old processes are still exiting — doubling
+    memory on the path that already ran out of it.
+    """
+    suicide_name = suicide_and_sleep_skills
+    events: list[str] = []
+
+    def _factory(workers: int) -> ProcessPoolExecutor:
+        events.append(f"factory {workers}")
+        return _LifecycleEventPool(
+            events,
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("fork"),
+        )
+
+    plan = ExecutionPlan(
+        targets=(suicide_name, "sleep_stub"),
+        layers=((suicide_name,), ("sleep_stub",)),
+        steps=(
+            PlanStep(skill=suicide_name, requires=(), auto_added=False),
+            PlanStep(skill="sleep_stub", requires=(), auto_added=False),
+        ),
+    )
+    outcomes = execute_execution_plan(
+        plan,
+        params_by_skill={
+            suicide_name: _SuicideParams(),
+            "sleep_stub": _SleepParams(seconds=0.0),
+        },
+        trace_id="rebuild-wait-trace",
+        run_dir=tmp_path,
+        backend_name="mdanalysis",
+        settings=Settings(),
+        strict_hash=False,
+        max_workers=2,
+        force_process_pool=True,
+        executor_factory=_factory,
+    )
+    by_skill = {outcome.skill: outcome for outcome in outcomes}
+    assert isinstance(by_skill[suicide_name].error, ProcessPoolBrokenError)
+    assert by_skill["sleep_stub"].error is None, by_skill["sleep_stub"].error
+
+    factory_indexes = [index for index, event in enumerate(events) if event.startswith("factory ")]
+    assert len(factory_indexes) == 2
+    between_pools = events[factory_indexes[0] + 1 : factory_indexes[1]]
+    assert "shutdown_end wait=True" in between_pools
+
+
 @pytest.fixture
 def three_layer_timeout_chain_skills(
     monkeypatch: pytest.MonkeyPatch,

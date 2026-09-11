@@ -180,10 +180,11 @@ class _PoolLifecycle:
     def drop(self) -> None:
         # Only rebuild after timeout/BrokenProcessPool so a healthy
         # plan still keeps one pool (and forkserver preload) for
-        # every remaining layer.
+        # every remaining layer. Wait so acquire() does not open a
+        # second full max_workers set while old workers are exiting.
         if self.pool is None:
             return
-        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.pool.shutdown(wait=True, cancel_futures=True)
         self.pool = None
 
     def close(self) -> None:
