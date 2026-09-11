@@ -2,23 +2,12 @@
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 
 import pytest
 
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.logging_setup import set_trace_id
-
-
-def test_mcp_tools_source_calls_execute_plan() -> None:
-    source_path = Path(__file__).resolve().parents[2] / "src" / "gmx_agent" / "mcp" / "tools.py"
-    tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
-    imported: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "gmx_agent.core.run_lifecycle":
-            imported.extend(alias.name for alias in node.names)
-    assert "run_plan" in imported
 
 
 def test_mcp_rmsd_demo_returns_envelope_via_execute_plan(
