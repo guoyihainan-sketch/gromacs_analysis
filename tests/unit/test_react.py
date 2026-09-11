@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 import gmx_agent.skills  # noqa: F401 -- register built-in skills
+import gmx_agent.skills.registry as registry_module
 from gmx_agent.backends.mdanalysis_backend import MDAnalysisBackend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
+from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.react import (
     DEFAULT_MAX_STEPS,
     REACT_TRACE_FILENAME,
@@ -20,9 +24,9 @@ from gmx_agent.core.react import (
     run_react_loop,
     write_react_trace,
 )
-from gmx_agent.core.skill import SkillContext
+from gmx_agent.core.skill import Skill, SkillContext, SkillResult
 from gmx_agent.llm.prompting import build_react_prompt, build_skill_catalog_text
-from gmx_agent.skills.registry import all_skills
+from gmx_agent.skills.registry import all_skills, register
 
 
 def _skill_ctx(tmp_path: Path) -> SkillContext:
@@ -199,6 +203,66 @@ def test_react_loop_records_invalid_params_and_continues(tmp_path: Path) -> None
 
     assert result.steps[0].status == "rejected"
     assert result.steps[0].skill == "rmsd"
+
+
+class _BoomParams(BaseModel):
+    pass
+
+
+@pytest.fixture
+def _restore_skill_registry() -> Iterator[None]:
+    before = dict(registry_module._REGISTRY)
+    try:
+        yield
+    finally:
+        registry_module._REGISTRY.clear()
+        registry_module._REGISTRY.update(before)
+
+
+def test_react_loop_records_skill_runtime_failure_and_continues(
+    tmp_path: Path, _restore_skill_registry: None
+) -> None:
+    class AlwaysFail(Skill[_BoomParams]):
+        name = "always_fail"
+        description = "raises so ReAct can record a failed skill run"
+        produces = ()
+        Params = _BoomParams
+        supports_frame_parallel = False
+        calls_backend = False
+
+        def run(self, ctx: SkillContext, params: _BoomParams) -> SkillResult:
+            raise UserInputError("skill exploded")
+
+    register(AlwaysFail)
+
+    fail_action = json.dumps(
+        {
+            "done": False,
+            "skill": "always_fail",
+            "params": {},
+            "rationale": "exercise the failure path",
+        }
+    )
+    responses = [fail_action, _done_action()]
+    calls: list[str] = []
+
+    def generate(prompt: str) -> str:
+        calls.append(prompt)
+        return responses[len(calls) - 1]
+
+    result = _run_react_loop(
+        "analyze",
+        generate=generate,
+        skill_ctx=_skill_ctx(tmp_path),
+    )
+
+    assert len(calls) == 2
+    assert result.stopped_reason == "declared_done"
+    assert result.steps[0].status == "failed"
+    assert result.steps[0].action == "run_skill"
+    assert result.steps[0].skill == "always_fail"
+    assert result.steps[0].error == "skill exploded"
+    assert result.steps[1].action == "finish"
 
 
 def test_react_loop_feeds_history_into_next_prompt(tmp_path: Path) -> None:
