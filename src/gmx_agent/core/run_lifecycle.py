@@ -195,23 +195,6 @@ def persist_run_metadata(
     )
 
 
-def persist_interrupted_metadata(
-    started: StartedRun,
-    *,
-    trace_id: str,
-    settings: Settings,
-    trace_steps: list[TraceStep],
-    input_files: list[InputFile],
-) -> None:
-    persist_run_metadata(
-        started,
-        trace_id=trace_id,
-        settings=settings,
-        trace_steps=trace_steps,
-        input_files=input_files,
-    )
-
-
 def failed_trace_step(
     *,
     skill_name: str,
@@ -309,7 +292,6 @@ def execute_plan(
     use_process_pool: bool,
     outcome: RunOutcome,
     settings: Settings,
-    executor_factory: Any | None = None,
     step_timeout_s: float | None = None,
     on_step_cached: Any | None = None,
     on_step_start: Any | None = None,
@@ -346,7 +328,6 @@ def execute_plan(
         ),
         frame_parallel=frame_parallel,
         n_workers=workers,
-        executor_factory=executor_factory,
         step_timeout_s=step_timeout_s,
         step_cache_policy=cache_policy,
         hooks=hooks,
@@ -376,7 +357,6 @@ __all__ = [
     "finalize_successful_outcome",
     "interrupted_trace_steps",
     "persist_exception_failure",
-    "persist_interrupted_metadata",
     "persist_run_metadata",
     "prepare_started_run",
     "trace_steps_from_executions",

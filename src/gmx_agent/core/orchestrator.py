@@ -94,7 +94,7 @@ StepCachePolicy = Callable[[str, str, tuple[InputFile, ...]], StepExecution | No
 
 
 @dataclass(frozen=True)
-class PlanExecutionRequest:
+class _PlanExecutionRequest:
     """Keyword arguments for ``execute_execution_plan``, bundled for the runner."""
 
     plan: ExecutionPlan
@@ -427,13 +427,10 @@ def execute_plan_layer(
     backend_name: str,
     settings: Settings,
     strict_hash: bool,
-    max_workers: int,
+    executor: ProcessPoolExecutor,
     frame_parallel: bool = False,
     n_workers: int | None = None,
-    executor_factory: ExecutorFactory | None = None,
-    executor: ProcessPoolExecutor | None = None,
     upstream_artifacts: Sequence[Artifact] = (),
-    upstream_fingerprints: Mapping[str, str] | None = None,
     fingerprints_by_skill: Mapping[str, str] | None = None,
     input_files_by_skill: Mapping[str, tuple[InputFile, ...]] | None = None,
     pbc_warnings_by_skill: Mapping[str, Sequence[str]] | None = None,
@@ -450,16 +447,6 @@ def execute_plan_layer(
             fingerprint = fingerprints_by_skill[name]
             if input_files_by_skill is not None and name in input_files_by_skill:
                 input_files = input_files_by_skill[name]
-        else:
-            skill_cls = get_skill(name)
-            fingerprint, input_files_list = fingerprint_for_skill_step(
-                skill_cls,
-                params_by_skill[name],
-                backend_name=backend_name,
-                strict_hash=strict_hash,
-                upstream_fingerprints=upstream_fingerprints,
-            )
-            input_files = tuple(input_files_list)
         pbc_warnings: tuple[str, ...] | None = None
         if pbc_warnings_by_skill is not None and name in pbc_warnings_by_skill:
             pbc_warnings = tuple(pbc_warnings_by_skill[name])
@@ -481,15 +468,7 @@ def execute_plan_layer(
                 step_timeout_s=step_timeout_s,
             )
         )
-    factory = executor_factory or (
-        lambda workers: ProcessPoolExecutor(max_workers=workers, mp_context=_default_mp_context())
-    )
-    workers = min(max_workers, len(layer))
     layer_start = time.monotonic()
-    owns_executor = executor is None
-    if owns_executor:
-        executor = factory(workers)
-    assert executor is not None
 
     def _collect(active: ProcessPoolExecutor) -> list[StepExecution]:
         futures = [active.submit(_run_skill_worker, payload) for payload in payloads]
@@ -569,9 +548,6 @@ def execute_plan_layer(
             raise LayerInterrupted(outcomes) from exc
         return outcomes
 
-    if owns_executor:
-        with executor:
-            return _collect(executor)
     return _collect(executor)
 
 
@@ -663,19 +639,18 @@ def _partition_layer(
     backend: Backend | None = None,
     pbc_cache: dict[tuple[str, str, str], list[str]] | None = None,
     pbc_warnings_by_skill: dict[str, list[str]] | None = None,
-) -> tuple[list[str], list[StepExecution]]:
-    """Split a layer into runnable names and already-resolved outcomes.
+) -> list[str]:
+    """Return names in ``layer`` that still need to run.
 
     Blocked / cached / PBC-failed steps are applied onto ``state`` here so a
     later layer sees C1 ``failed`` without a process pool.
     """
     to_run: list[str] = []
-    resolved: list[StepExecution] = []
     hooks = state.hooks
     for name in layer:
         deps = requires_by_skill.get(name, set())
         if deps & state.failed:
-            resolved.append(state.mark_blocked(name))
+            state.mark_blocked(name)
             continue
 
         skill_cls = get_skill(name)
@@ -710,7 +685,6 @@ def _partition_layer(
                     state.artifact_store.add(artifact)
             if hooks is not None and hooks.on_step_done is not None:
                 hooks.on_step_done(cached)
-            resolved.append(cached)
             continue
 
         if backend is None or pbc_cache is None or pbc_warnings_by_skill is None:
@@ -732,11 +706,10 @@ def _partition_layer(
                 input_files=input_files,
             )
             state.absorb(failed)
-            resolved.append(failed)
             continue
 
         to_run.append(name)
-    return to_run, resolved
+    return to_run
 
 
 def _notify_step_start(hooks: PlanExecutionHooks | None, skill_name: str) -> None:
@@ -745,7 +718,7 @@ def _notify_step_start(hooks: PlanExecutionHooks | None, skill_name: str) -> Non
 
 
 def _run_pooled_layer(
-    request: PlanExecutionRequest,
+    request: _PlanExecutionRequest,
     state: PlanRunState,
     pool_life: _PoolLifecycle,
     to_run: list[str],
@@ -763,12 +736,10 @@ def _run_pooled_layer(
             backend_name=request.backend_name,
             settings=request.settings,
             strict_hash=request.strict_hash,
-            max_workers=request.max_workers,
+            executor=active,
             frame_parallel=request.frame_parallel,
             n_workers=request.n_workers,
-            executor=active,
             upstream_artifacts=tuple(state.artifact_store.all()),
-            upstream_fingerprints=state.computed_fingerprints,
             fingerprints_by_skill=state.computed_fingerprints,
             input_files_by_skill=state.computed_input_files,
             pbc_warnings_by_skill=pbc_warnings_by_skill,
@@ -792,7 +763,7 @@ def _run_pooled_layer(
 
 
 def _run_in_process_layer(
-    request: PlanExecutionRequest,
+    request: _PlanExecutionRequest,
     state: PlanRunState,
     backend: Backend,
     to_run: list[str],
@@ -826,7 +797,7 @@ def _run_in_process_layer(
         state.absorb(step_outcome)
 
 
-def _execute_execution_plan(request: PlanExecutionRequest) -> list[StepExecution]:
+def _execute_execution_plan(request: _PlanExecutionRequest) -> list[StepExecution]:
     state = PlanRunState(
         sink=request.outcomes if request.outcomes is not None else [],
         all_input_files=request.all_input_files,
@@ -839,7 +810,7 @@ def _execute_execution_plan(request: PlanExecutionRequest) -> list[StepExecution
     factory = request.executor_factory or _default_executor_factory
     with _PoolLifecycle(factory, request.max_workers) as pool_life:
         for layer in request.plan.layers:
-            to_run, _resolved = _partition_layer(
+            to_run = _partition_layer(
                 layer,
                 state,
                 requires_by_skill=requires_by_skill,
@@ -889,7 +860,7 @@ def execute_execution_plan(
     resume cache via ``step_cache_policy``, and CLI hooks are all handled here.
     """
     return _execute_execution_plan(
-        PlanExecutionRequest(
+        _PlanExecutionRequest(
             plan=plan,
             params_by_skill=params_by_skill,
             trace_id=trace_id,
@@ -915,7 +886,6 @@ def execute_execution_plan(
 __all__ = [
     "LayerInterrupted",
     "PlanExecutionHooks",
-    "PlanExecutionRequest",
     "PlanRunState",
     "StepCachePolicy",
     "StepExecution",

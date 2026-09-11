@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import multiprocessing
@@ -44,6 +45,12 @@ from gmx_agent.core.skill import (
     SkillResult,
     SkillStatus,
 )
+
+
+def _process_pool(workers: int = 2, *, start_method: str = "fork") -> ProcessPoolExecutor:
+    return ProcessPoolExecutor(
+        max_workers=workers, mp_context=multiprocessing.get_context(start_method)
+    )
 
 
 class _SleepParams(BaseModel):
@@ -309,35 +316,68 @@ def test_default_worker_count_uses_cpu_and_step_count(monkeypatch: pytest.Monkey
     assert default_worker_count(step_count=99, workers_override=3) == 3
 
 
+def test_run_from_targets_does_not_accept_executor_factory() -> None:
+    from gmx_agent.cli.run_execute import run_from_targets
+
+    assert "executor_factory" not in inspect.signature(run_from_targets).parameters
+
+
+def test_execute_plan_does_not_accept_executor_factory() -> None:
+    from gmx_agent.core.run_lifecycle import execute_plan
+
+    assert "executor_factory" not in inspect.signature(execute_plan).parameters
+
+
+def test_execute_plan_layer_requires_existing_executor() -> None:
+    params = inspect.signature(execute_plan_layer).parameters
+    assert "executor_factory" not in params
+    assert params["executor"].default is inspect.Parameter.empty
+
+
+def test_plan_execution_request_is_not_public() -> None:
+    import gmx_agent.core.orchestrator as orchestrator
+
+    assert "PlanExecutionRequest" not in orchestrator.__all__
+    assert not hasattr(orchestrator, "PlanExecutionRequest")
+
+
+def test_persist_interrupted_metadata_is_not_public() -> None:
+    import gmx_agent.core.run_lifecycle as run_lifecycle
+
+    assert "persist_interrupted_metadata" not in run_lifecycle.__all__
+    assert not hasattr(run_lifecycle, "persist_interrupted_metadata")
+
+
+def test_interrupt_exit_has_no_private_wrapper() -> None:
+    import gmx_agent.cli.run_execute as run_execute
+
+    assert hasattr(run_execute, "persist_interrupted_and_exit")
+    assert not hasattr(run_execute, "_persist_interrupted_and_exit")
+
+
 def test_execute_plan_layer_uses_process_pool_executor(
     tmp_path: Path, sleep_skill: type[Skill[Any]]
 ) -> None:
-    created: list[ProcessPoolExecutor] = []
-    real_cls = ProcessPoolExecutor
-
-    def _factory(max_workers: int) -> ProcessPoolExecutor:
-        executor = real_cls(max_workers=max_workers)
-        created.append(executor)
-        return executor
-
     params = {"sleep_stub": _SleepParams(seconds=0.01)}
     set_trace_id("parent-trace-001")
-    outcomes = execute_plan_layer(
-        ["sleep_stub", "sleep_stub"],
-        params_by_skill=params,
-        trace_id="parent-trace-001",
-        run_dir=tmp_path,
-        backend_name="mdanalysis",
-        settings=Settings(),
-        strict_hash=False,
-        max_workers=2,
-        executor_factory=_factory,
-    )
+    with ProcessPoolExecutor(max_workers=2) as executor:
+        outcomes = execute_plan_layer(
+            ["sleep_stub", "sleep_stub"],
+            params_by_skill=params,
+            trace_id="parent-trace-001",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            executor=executor,
+        )
 
-    assert len(created) == 1
-    assert isinstance(created[0], ProcessPoolExecutor)
     assert len(outcomes) == 2
     assert all(outcome.worker_trace_id == "parent-trace-001" for outcome in outcomes)
+    parent_pid = os.getpid()
+    assert all(
+        outcome.worker_pid is not None and outcome.worker_pid != parent_pid for outcome in outcomes
+    )
 
 
 @pytest.fixture
@@ -404,19 +444,17 @@ def test_execute_plan_layer_preserves_layer_order_regardless_of_completion_order
         slow_name: _OrderParams(role="slow", sentinel=sentinel, done_dir=done_dir),
         fast_name: _OrderParams(role="fast", sentinel=sentinel, done_dir=done_dir),
     }
-    outcomes = execute_plan_layer(
-        [slow_name, fast_name],
-        params_by_skill=params,
-        trace_id="order-trace",
-        run_dir=tmp_path,
-        backend_name="mdanalysis",
-        settings=Settings(),
-        strict_hash=False,
-        max_workers=2,
-        executor_factory=lambda workers: ProcessPoolExecutor(
-            max_workers=workers, mp_context=multiprocessing.get_context("fork")
-        ),
-    )
+    with _process_pool() as executor:
+        outcomes = execute_plan_layer(
+            [slow_name, fast_name],
+            params_by_skill=params,
+            trace_id="order-trace",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            executor=executor,
+        )
 
     assert (done_dir / "fast").is_file()
     assert (done_dir / "slow").is_file()
@@ -466,17 +504,17 @@ def test_execute_plan_layer_survives_a_worker_that_dies_without_returning(
         suicide_name: _SuicideParams(),
         "sleep_stub": _SleepParams(seconds=0.0),
     }
-    outcomes = execute_plan_layer(
-        [suicide_name, "sleep_stub"],
-        params_by_skill=params,
-        trace_id="crash-trace",
-        run_dir=tmp_path,
-        backend_name="mdanalysis",
-        settings=Settings(),
-        strict_hash=False,
-        max_workers=2,
-        executor_factory=lambda workers: ProcessPoolExecutor(max_workers=workers),
-    )
+    with _process_pool() as executor:
+        outcomes = execute_plan_layer(
+            [suicide_name, "sleep_stub"],
+            params_by_skill=params,
+            trace_id="crash-trace",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            executor=executor,
+        )
 
     by_skill = {o.skill: o for o in outcomes}
     assert set(by_skill) == {suicide_name, "sleep_stub"}
@@ -507,18 +545,18 @@ def test_execute_plan_layer_times_out_slow_step_and_preserves_fast_sibling(
         fast_name: _SleepParams(seconds=0.0),
     }
     started = time.monotonic()
-    outcomes = execute_plan_layer(
-        [slow_name, fast_name],
-        params_by_skill=params,
-        trace_id="timeout-trace",
-        run_dir=tmp_path,
-        backend_name="mdanalysis",
-        settings=Settings(),
-        strict_hash=False,
-        max_workers=2,
-        step_timeout_s=0.05,
-        executor_factory=lambda workers: ProcessPoolExecutor(max_workers=workers),
-    )
+    with _process_pool() as executor:
+        outcomes = execute_plan_layer(
+            [slow_name, fast_name],
+            params_by_skill=params,
+            trace_id="timeout-trace",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            step_timeout_s=0.05,
+            executor=executor,
+        )
     elapsed = time.monotonic() - started
     # Bound is "did not wait out the 0.2s sleep". Cold ProcessPoolExecutor
     # spawn is often 0.10–0.25s on this host, so 0.15 measured pool+timeout.
@@ -553,20 +591,18 @@ def test_step_timeout_leaves_still_running_sibling_ok(
         slow_name: _SleepParams(seconds=2.0),
         fast_name: _SleepParams(seconds=0.25),
     }
-    outcomes = execute_plan_layer(
-        [slow_name, fast_name],
-        params_by_skill=params,
-        trace_id="timeout-sibling-alive-trace",
-        run_dir=tmp_path,
-        backend_name="mdanalysis",
-        settings=Settings(),
-        strict_hash=False,
-        max_workers=2,
-        step_timeout_s=0.08,
-        executor_factory=lambda workers: ProcessPoolExecutor(
-            max_workers=workers, mp_context=multiprocessing.get_context("fork")
-        ),
-    )
+    with _process_pool() as executor:
+        outcomes = execute_plan_layer(
+            [slow_name, fast_name],
+            params_by_skill=params,
+            trace_id="timeout-sibling-alive-trace",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            step_timeout_s=0.08,
+            executor=executor,
+        )
     by_skill = {outcome.skill: outcome for outcome in outcomes}
 
     sibling = by_skill[fast_name]
@@ -637,18 +673,19 @@ def test_timed_out_step_records_the_computed_fingerprint(
         params[slow_name],
         backend_name="mdanalysis",
     )
-    outcomes = execute_plan_layer(
-        [slow_name, fast_name],
-        params_by_skill=params,
-        trace_id="timeout-fp-trace",
-        run_dir=tmp_path,
-        backend_name="mdanalysis",
-        settings=Settings(),
-        strict_hash=False,
-        max_workers=2,
-        step_timeout_s=0.05,
-        executor_factory=lambda workers: ProcessPoolExecutor(max_workers=workers),
-    )
+    with _process_pool() as executor:
+        outcomes = execute_plan_layer(
+            [slow_name, fast_name],
+            params_by_skill=params,
+            trace_id="timeout-fp-trace",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            step_timeout_s=0.05,
+            executor=executor,
+            fingerprints_by_skill={slow_name: expected},
+        )
     by_skill = {outcome.skill: outcome for outcome in outcomes}
     timed_out = by_skill[slow_name]
     assert timed_out.result is None
@@ -823,19 +860,20 @@ def test_execute_plan_layer_runs_under_forkserver(tmp_path: Path) -> None:
     from gmx_agent.skills.rmsd.skill import RmsdParams
     from gmx_agent.skills.rmsf.skill import RmsfParams
 
-    outcomes = execute_plan_layer(
-        ["rmsd", "rmsf"],
-        params_by_skill={
-            "rmsd": RmsdParams(demo=True),
-            "rmsf": RmsfParams(demo=True),
-        },
-        trace_id="forkserver-trace",
-        run_dir=tmp_path,
-        backend_name="mdanalysis",
-        settings=Settings(),
-        strict_hash=False,
-        max_workers=2,
-    )
+    with ProcessPoolExecutor(max_workers=2, mp_context=_default_mp_context()) as executor:
+        outcomes = execute_plan_layer(
+            ["rmsd", "rmsf"],
+            params_by_skill={
+                "rmsd": RmsdParams(demo=True),
+                "rmsf": RmsfParams(demo=True),
+            },
+            trace_id="forkserver-trace",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            executor=executor,
+        )
     by_skill = {outcome.skill: outcome for outcome in outcomes}
     assert by_skill["rmsd"].error is None, by_skill["rmsd"].error
     assert by_skill["rmsf"].error is None, by_skill["rmsf"].error
@@ -1008,22 +1046,20 @@ def test_process_pool_keyboard_interrupt_does_not_lose_sibling(
     tmp_path: Path, interrupt_and_ok_skills: tuple[str, str]
 ) -> None:
     interrupt_name, ok_name = interrupt_and_ok_skills
-    outcomes = execute_plan_layer(
-        [interrupt_name, ok_name],
-        params_by_skill={
-            interrupt_name: _EmptyParams(),
-            ok_name: _EmptyParams(),
-        },
-        trace_id="pool-interrupt-trace",
-        run_dir=tmp_path,
-        backend_name="mdanalysis",
-        settings=Settings(),
-        strict_hash=False,
-        max_workers=2,
-        executor_factory=lambda workers: ProcessPoolExecutor(
-            max_workers=workers, mp_context=multiprocessing.get_context("fork")
-        ),
-    )
+    with _process_pool() as executor:
+        outcomes = execute_plan_layer(
+            [interrupt_name, ok_name],
+            params_by_skill={
+                interrupt_name: _EmptyParams(),
+                ok_name: _EmptyParams(),
+            },
+            trace_id="pool-interrupt-trace",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=Settings(),
+            strict_hash=False,
+            executor=executor,
+        )
     by_skill = {outcome.skill: outcome for outcome in outcomes}
     assert set(by_skill) == {interrupt_name, ok_name}
     assert by_skill[ok_name].error is None
@@ -1052,26 +1088,22 @@ def test_parent_keyboard_interrupt_drains_done_futures(
         slow_name: _HoldParams(role="slow", slow_started=slow_started, hold=hold),
     }
 
-    def _factory(workers: int) -> ProcessPoolExecutor:
-        return _ParentCtrlCExecutor(  # type: ignore[return-value]
-            ProcessPoolExecutor(
-                max_workers=workers, mp_context=multiprocessing.get_context("fork")
-            ),
-            hold,
-        )
-
-    with pytest.raises(LayerInterrupted) as exc_info:
-        execute_plan_layer(
-            [fast_name, slow_name],
-            params_by_skill=params,
-            trace_id="parent-ctrl-c-trace",
-            run_dir=tmp_path,
-            backend_name="mdanalysis",
-            settings=Settings(),
-            strict_hash=False,
-            max_workers=2,
-            executor_factory=_factory,
-        )
+    inner = ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("fork"))
+    try:
+        with pytest.raises(LayerInterrupted) as exc_info:
+            execute_plan_layer(
+                [fast_name, slow_name],
+                params_by_skill=params,
+                trace_id="parent-ctrl-c-trace",
+                run_dir=tmp_path,
+                backend_name="mdanalysis",
+                settings=Settings(),
+                strict_hash=False,
+                executor=_ParentCtrlCExecutor(inner, hold),  # type: ignore[arg-type]
+            )
+    finally:
+        hold.unlink(missing_ok=True)
+        inner.shutdown(wait=True, cancel_futures=True)
 
     by_skill = {outcome.skill: outcome for outcome in exc_info.value.outcomes}
     assert set(by_skill) == {fast_name, slow_name}
@@ -1589,7 +1621,7 @@ def test_partition_layer_blocks_grandchild_when_mid_already_failed(tmp_path: Pat
     ran_flag = tmp_path / "grandchild-ran"
     state = PlanRunState()
     state.failed.add("mid_stub")
-    to_run, resolved = _partition_layer(
+    to_run = _partition_layer(
         ("grandchild_stub",),
         state,
         requires_by_skill={"grandchild_stub": {"mid_stub"}},
@@ -1600,9 +1632,9 @@ def test_partition_layer_blocks_grandchild_when_mid_already_failed(tmp_path: Pat
     )
 
     assert to_run == []
-    assert [outcome.skill for outcome in resolved] == ["grandchild_stub"]
-    assert resolved[0].blocked is True
-    assert resolved[0].fingerprint == ""
+    assert [outcome.skill for outcome in state.sink] == ["grandchild_stub"]
+    assert state.sink[0].blocked is True
+    assert state.sink[0].fingerprint == ""
     assert "grandchild_stub" in state.failed
     assert not ran_flag.is_file()
 
@@ -1851,19 +1883,17 @@ def test_process_pool_worker_writes_configured_log_file(
         handler.close()
     logger.handlers.clear()
     settings = Settings(log_file=log_file)
-    outcomes = execute_plan_layer(
-        [log_stub_skill],
-        params_by_skill={log_stub_skill: _EmptyParams()},
-        trace_id="pool-log-trace-c6",
-        run_dir=tmp_path,
-        backend_name="mdanalysis",
-        settings=settings,
-        strict_hash=False,
-        max_workers=1,
-        executor_factory=lambda workers: ProcessPoolExecutor(
-            max_workers=workers, mp_context=multiprocessing.get_context("fork")
-        ),
-    )
+    with _process_pool(workers=1) as executor:
+        outcomes = execute_plan_layer(
+            [log_stub_skill],
+            params_by_skill={log_stub_skill: _EmptyParams()},
+            trace_id="pool-log-trace-c6",
+            run_dir=tmp_path,
+            backend_name="mdanalysis",
+            settings=settings,
+            strict_hash=False,
+            executor=executor,
+        )
     assert outcomes[0].error is None, outcomes[0].error
     assert outcomes[0].worker_pid is not None
     # Spec: a pool worker writes stem.<pid>.suffix, not settings.log_file.

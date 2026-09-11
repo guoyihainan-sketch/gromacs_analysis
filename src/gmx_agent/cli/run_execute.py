@@ -39,7 +39,6 @@ from gmx_agent.core.run_lifecycle import (
     finalize_successful_outcome,
     interrupted_trace_steps,
     persist_exception_failure,
-    persist_interrupted_metadata,
     persist_run_metadata,
     prepare_started_run,
 )
@@ -77,7 +76,7 @@ def persist_interrupted_and_exit(
     Shared by `gmxa run` and `gmxa chat` so an interrupt never leaves a reused
     run directory looking like a successful complete session.
     """
-    persist_interrupted_metadata(
+    persist_run_metadata(
         started,
         trace_id=trace_id,
         settings=settings,
@@ -96,28 +95,6 @@ def persist_interrupted_and_exit(
     raise typer.Exit(code=130)
 
 
-def _persist_interrupted_and_exit(
-    *,
-    started: StartedRun,
-    state: AppState,
-    locale: Locale,
-    trace_steps: list[TraceStep],
-    input_files: list[InputFile],
-    output_format: str = "text",
-    target: str,
-) -> None:
-    persist_interrupted_and_exit(
-        started=started,
-        trace_id=state.trace_id,
-        settings=state.settings,
-        locale=locale,
-        trace_steps=trace_steps,
-        input_files=input_files,
-        output_format=output_format,
-        target=target,
-    )
-
-
 def run_from_targets(
     ctx: typer.Context,
     targets: list[str],
@@ -127,7 +104,6 @@ def run_from_targets(
     workers: int | None = None,
     frame_parallel: bool = False,
     use_process_pool: bool = False,
-    executor_factory: Any | None = None,
     step_timeout: float | None = None,
     thought: str | None = None,
     rationales: dict[str, str] | None = None,
@@ -213,7 +189,6 @@ def run_from_targets(
                 use_process_pool=use_process_pool,
                 outcome=outcome,
                 settings=state.settings,
-                executor_factory=executor_factory,
                 step_timeout_s=effective_step_timeout,
                 on_step_cached=lambda execution: _logger.info(
                     "skipping skill '%s' (cache hit, fingerprint %s)",
@@ -229,9 +204,10 @@ def run_from_targets(
         if started is None:
             raise typer.Exit(code=130) from exc
         trace_steps = interrupted_trace_steps(started, outcome)
-        _persist_interrupted_and_exit(
+        persist_interrupted_and_exit(
             started=started,
-            state=state,
+            trace_id=state.trace_id,
+            settings=state.settings,
             locale=locale,
             trace_steps=trace_steps,
             input_files=outcome.all_input_files if outcome is not None else [],
@@ -303,9 +279,10 @@ def run_from_targets(
     except typer.Exit:
         raise
     except KeyboardInterrupt:
-        _persist_interrupted_and_exit(
+        persist_interrupted_and_exit(
             started=started,
-            state=state,
+            trace_id=state.trace_id,
+            settings=state.settings,
             locale=locale,
             trace_steps=trace_steps,
             input_files=deduped_inputs,
