@@ -223,26 +223,25 @@ def run_from_targets(
                 on_step_start=_on_step_start,
                 on_step_done=_on_step_done,
             )
-    except BaseException as exc:
-        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-            if started is None:
-                # Nothing on disk yet (see `run_directory.py`'s module
-                # docstring invariant): no run directory to reconcile, just
-                # exit with SIGINT's standard code.
-                raise typer.Exit(code=130) from exc
-            trace_steps = interrupted_trace_steps(started, outcome)
-            _persist_interrupted_and_exit(
-                started=started,
-                state=state,
-                locale=locale,
-                trace_steps=trace_steps,
-                input_files=outcome.all_input_files if outcome is not None else [],
-                output_format=output_format,
-                target=targets[-1],
-            )
-            return
-        if not isinstance(exc, Exception):
-            raise
+    except typer.Exit:
+        raise
+    except KeyboardInterrupt as exc:
+        if started is None:
+            raise typer.Exit(code=130) from exc
+        trace_steps = interrupted_trace_steps(started, outcome)
+        _persist_interrupted_and_exit(
+            started=started,
+            state=state,
+            locale=locale,
+            trace_steps=trace_steps,
+            input_files=outcome.all_input_files if outcome is not None else [],
+            output_format=output_format,
+            target=targets[-1],
+        )
+        return
+    except SystemExit:
+        raise
+    except Exception as exc:
         if started is not None:
             persist_exception_failure(
                 started,
@@ -301,20 +300,22 @@ def run_from_targets(
             input_files=deduped_inputs,
             interpretation=interpretation,
         )
-    except BaseException as exc:
-        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-            _persist_interrupted_and_exit(
-                started=started,
-                state=state,
-                locale=locale,
-                trace_steps=trace_steps,
-                input_files=deduped_inputs,
-                output_format=output_format,
-                target=targets[-1],
-            )
-            return
-        if not isinstance(exc, Exception):
-            raise
+    except typer.Exit:
+        raise
+    except KeyboardInterrupt:
+        _persist_interrupted_and_exit(
+            started=started,
+            state=state,
+            locale=locale,
+            trace_steps=trace_steps,
+            input_files=deduped_inputs,
+            output_format=output_format,
+            target=targets[-1],
+        )
+        return
+    except SystemExit:
+        raise
+    except Exception as exc:
         if _json_output_mode(output_format):
             _emit_tool_result_json(
                 target="<run>",

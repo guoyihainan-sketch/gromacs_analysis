@@ -258,10 +258,12 @@ walks every registered skill and fails if the attribute is inherited rather
 than set on the class. A missing declaration is a hard error, not a silent
 `True`.
 
-`lang` (`GMXA_LANG`, `gmxa.toml`, or `gmxa --set lang=zh`) localises **`gmxa
-run` only**. `plan`, `chat`, `skills`, `benchmark`, and `config` stay in
-English. `--set` is a root-callback flag and is the highest of the five
-config layers; it applies to every command, not only `config show`.
+`lang` (`GMXA_LANG`, `gmxa.toml`, or `gmxa --set lang=zh`) localises `gmxa
+run` chrome and the shared run path used by `plan` / `chat` (including
+interrupt strings). Allowed values are `en`, `zh`, and `auto`. Environment
+matching is exact (`GMXA_LANG`, not `gmxa_lang`). `--set` is a root-callback
+flag and is the highest of the five config layers; `config show` reports that
+same process-wide resolution and does not take a second `--set`.
 
 ## Measuring parallel speedup
 

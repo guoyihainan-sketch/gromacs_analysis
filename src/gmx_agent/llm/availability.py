@@ -23,13 +23,16 @@ class _ProbeCacheState:
     circuit_open_until: float = 0.0
 
 
-_probe_cache = _ProbeCacheState()
+_probe_cache: dict[tuple[str, str], _ProbeCacheState] = {}
 
 
 def reset_probe_cache() -> None:
     """Clear TTL cache and circuit-breaker state (for tests)."""
-    global _probe_cache
-    _probe_cache = _ProbeCacheState()
+    _probe_cache.clear()
+
+
+def _cache_key(settings: Settings) -> tuple[str, str]:
+    return (settings.llm_base_url, settings.llm_model)
 
 
 def _model_in_tags(model: str, tags: Sequence[str]) -> bool:
@@ -46,13 +49,14 @@ def is_llm_available(
     fetch_tags: Callable[[Settings], list[str]] = fetch_ollama_tags,
 ) -> bool:
     now = time.monotonic()
+    state = _probe_cache.setdefault(_cache_key(settings), _ProbeCacheState())
 
-    if now < _probe_cache.circuit_open_until:
+    if now < state.circuit_open_until:
         return False
 
     ttl = settings.llm_probe_cache_ttl_s
-    if _probe_cache.cached_result is not None and ttl > 0 and (now - _probe_cache.cached_at) < ttl:
-        return _probe_cache.cached_result
+    if state.cached_result is not None and ttl > 0 and (now - state.cached_at) < ttl:
+        return state.cached_result
 
     result = probe(settings)
     if result:
@@ -63,15 +67,15 @@ def is_llm_available(
         else:
             result = _model_in_tags(settings.llm_model, tags)
 
-    _probe_cache.cached_result = result
-    _probe_cache.cached_at = now
+    state.cached_result = result
+    state.cached_at = now
 
     if result:
-        _probe_cache.consecutive_failures = 0
+        state.consecutive_failures = 0
     else:
-        _probe_cache.consecutive_failures += 1
-        if _probe_cache.consecutive_failures >= settings.llm_probe_circuit_failure_threshold:
-            _probe_cache.circuit_open_until = now + settings.llm_probe_circuit_open_s
+        state.consecutive_failures += 1
+        if state.consecutive_failures >= settings.llm_probe_circuit_failure_threshold:
+            state.circuit_open_until = now + settings.llm_probe_circuit_open_s
 
     return result
 

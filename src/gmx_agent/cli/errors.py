@@ -13,6 +13,7 @@ import io
 import logging
 import sys
 import traceback
+from typing import NoReturn
 
 import typer
 from rich.console import Console
@@ -52,7 +53,7 @@ def report_and_exit(
     trace_id: str,
     verbose: bool,
     logger: logging.Logger | None = None,
-) -> None:
+) -> NoReturn:
     """Classify `exc`, print the one-line user-facing message, then exit.
 
     `logger` is optional and must be omitted whenever logging may not be

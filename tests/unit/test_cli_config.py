@@ -61,7 +61,7 @@ def test_config_show_names_the_winning_layer_for_each_setting(
     project_file.write_text('default_backend = "gmx"\n', encoding="utf-8")
     monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "env-runs"))
 
-    result = runner.invoke(app, ["config", "show", "--set", "log_level=DEBUG"])
+    result = runner.invoke(app, ["--set", "log_level=DEBUG", "config", "show"])
 
     assert result.exit_code == 0
     stdout = result.stdout
@@ -76,7 +76,7 @@ def test_config_show_names_the_winning_layer_for_each_setting(
 
 
 def test_config_show_rejects_set_without_equals() -> None:
-    result = runner.invoke(app, ["config", "show", "--set", "log_level"])
+    result = runner.invoke(app, ["--set", "log_level", "config", "show"])
 
     assert result.exit_code != 0
     assert "KEY=VALUE" in result.output

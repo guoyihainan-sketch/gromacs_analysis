@@ -61,6 +61,7 @@ def generate(
         "model": settings.llm_model,
         "prompt": prompt,
         "stream": False,
+        "format": "json",
     }
     body_bytes = json.dumps(payload).encode()
     max_attempts = settings.llm_generate_retry_count + 1

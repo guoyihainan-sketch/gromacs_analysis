@@ -25,7 +25,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gmx_agent.core.errors import UserInputError
@@ -198,14 +198,22 @@ class Settings(BaseSettings):
             "Default: 'api/tags'."
         ),
     )
-    lang: str = Field(
+    lang: Literal["en", "zh", "auto"] = Field(
         default="auto",
         description=(
-            "UI language for `gmxa run` strings only: 'en', 'zh', or 'auto' (follow the "
-            "system locale, falling back to English if it cannot be determined). "
-            "Other commands (`plan`, `chat`, `skills`, `benchmark`, `config`) stay in "
-            "English. Default: 'auto'. Override via GMXA_LANG, the 'lang' key in "
-            "gmxa.toml, or `gmxa --set lang=...`."
+            "UI language: 'en', 'zh', or 'auto' (follow the system locale, "
+            "falling back to English). Applies to `gmxa run` chrome and to the "
+            "shared run path used by `plan` / `chat` interrupt strings. Default: "
+            "'auto'. Override via GMXA_LANG (exact case), gmxa.toml, or "
+            "`gmxa --set lang=...`."
+        ),
+    )
+    llm_prompt_token_budget: int = Field(
+        default=2000,
+        gt=0,
+        description=(
+            "Approximate token budget for composed LLM prompts (catalog + "
+            "request + history). Default: 2000."
         ),
     )
     prefer_gmx: bool = Field(
@@ -246,9 +254,10 @@ class Settings(BaseSettings):
     step_timeout_s: float | None = Field(
         default=None,
         description=(
-            "Maximum seconds each skill step may run in the process pool before "
-            "termination. None (default) means no per-step limit. Overridden by "
-            "the --step-timeout CLI flag when set."
+            "Maximum seconds each skill step may run before StepTimeoutError. "
+            "None (default) means no per-step limit. Enforced in-process via "
+            "SIGALRM and, when pooled, also as a parent future deadline. "
+            "Overridden by the --step-timeout CLI flag when set."
         ),
     )
     real_system_dir: Path | None = Field(
@@ -259,6 +268,17 @@ class Settings(BaseSettings):
             "that already holds the trajectory (no need to copy data to your laptop)."
         ),
     )
+
+    @field_validator("log_file", "run_root", "real_system_dir", mode="before")
+    @classmethod
+    def _expand_user_paths(cls, value: object) -> object:
+        if value is None:
+            return value
+        if isinstance(value, str):
+            return Path(value).expanduser()
+        if isinstance(value, Path):
+            return value.expanduser()
+        return value
 
 
 @dataclass(frozen=True)
@@ -289,7 +309,7 @@ def _read_env_layer() -> dict[str, tuple[str, str]]:
     wanted = {_env_var_name(name): name for name in Settings.model_fields}
     found: dict[str, tuple[str, str]] = {}
     for key, value in os.environ.items():
-        field_name = wanted.get(key.upper())
+        field_name = wanted.get(key)
         if field_name is not None:
             found[field_name] = (key, value)
     return found

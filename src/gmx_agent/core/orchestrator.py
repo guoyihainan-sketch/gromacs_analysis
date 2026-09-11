@@ -8,6 +8,7 @@ import signal
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -257,16 +258,12 @@ def _step_timeout_message(skill_name: str, timeout_s: float) -> str:
 def _worker_step_timeout(skill_name: str, timeout_s: float | None) -> Iterator[None]:
     """Enforce ``--step-timeout`` inside this worker via POSIX SIGALRM.
 
-    ``setitimer``/``SIGALRM`` fire in the worker's main thread, which is
-    where ``skill.run()`` executes. This is POSIX-oriented (CI is Linux);
-    without ``setitimer`` the deadline is not enforced here.
+    ``setitimer``/``SIGALRM`` fire on this process's main thread, which is
+    where ``skill.run()`` executes (worker or in-process). POSIX-oriented
+    (CI is Linux). A single GIL-releasing native call may overshoot until
+    it returns; pooled callers also use a parent ``future.result`` deadline.
     """
-    if (
-        timeout_s is None
-        or not hasattr(signal, "setitimer")
-        or not hasattr(signal, "SIGALRM")
-        or multiprocessing.parent_process() is None
-    ):
+    if timeout_s is None or not hasattr(signal, "setitimer") or not hasattr(signal, "SIGALRM"):
         yield
         return
 
@@ -506,9 +503,24 @@ def execute_plan_layer(
         try:
             for name, future, payload in zip(layer, futures, payloads, strict=True):
                 try:
-                    # Deadline lives in the worker (POSIX SIGALRM). Waiting
-                    # without a parent timeout avoids SIGTERM of siblings.
-                    outcomes.append(future.result())
+                    # Worker SIGALRM is the preferred interrupt. Parent
+                    # wait is the backstop when a native call holds the
+                    # worker past the alarm (numpy/LAPACK). Do not cancel
+                    # the pool here — that SIGTERMs in-flight siblings.
+                    outcomes.append(future.result(timeout=step_timeout_s))
+                except FuturesTimeoutError:
+                    outcomes.append(
+                        StepExecution(
+                            skill=name,
+                            result=None,
+                            error=StepTimeoutError(
+                                _step_timeout_message(name, step_timeout_s or 0.0)
+                            ),
+                            duration_s=time.monotonic() - layer_start,
+                            fingerprint=payload.fingerprint,
+                            input_files=payload.input_files,
+                        )
+                    )
                 except Exception as exc:
                     outcomes.append(
                         StepExecution(
@@ -574,13 +586,12 @@ def run_skill_in_process(
     fingerprint: str | None = None,
     input_files: tuple[InputFile, ...] | None = None,
     pbc_warnings: Sequence[str] | None = None,
+    step_timeout_s: float | None = None,
 ) -> StepExecution:
     """In-process single-skill execution (no process pool).
 
-    Per-step timeouts (--step-timeout) cannot be enforced here: a running
-    ``skill.run()`` call is plain Python and cannot be interrupted cleanly.
-    Callers that set ``step_timeout_s`` route through ``execute_plan_layer``
-    instead, even for a single skill.
+    ``step_timeout_s`` uses the same POSIX SIGALRM helper as workers. Native
+    calls that release the GIL can overshoot until they return.
     """
     effective_ctx = SkillContext(
         backend=skill_ctx.backend,
@@ -608,7 +619,8 @@ def run_skill_in_process(
         if pbc_warnings is None:
             pbc_warnings = _pbc_warnings_before_run(skill, params, effective_ctx)
         pbc_warnings = list(pbc_warnings)
-        result = skill.run(effective_ctx, params)
+        with _worker_step_timeout(skill_cls.name, step_timeout_s):
+            result = skill.run(effective_ctx, params)
         result.warnings = [*pbc_warnings, *result.warnings]
         if result.input_files:
             input_files = tuple(result.input_files)
@@ -809,6 +821,7 @@ def _run_in_process_layer(
             fingerprint=state.computed_fingerprints[skill_name],
             input_files=state.computed_input_files[skill_name],
             pbc_warnings=pbc_warnings_by_skill[skill_name],
+            step_timeout_s=request.step_timeout_s,
         )
         state.absorb(step_outcome)
 
@@ -840,11 +853,7 @@ def _execute_execution_plan(request: PlanExecutionRequest) -> list[StepExecution
             )
             if not to_run:
                 continue
-            use_pool = (
-                request.force_process_pool
-                or (request.use_process_pool and len(to_run) > 1)
-                or (request.step_timeout_s is not None and len(to_run) >= 1)
-            )
+            use_pool = request.force_process_pool or (request.use_process_pool and len(to_run) > 1)
             if use_pool:
                 _run_pooled_layer(request, state, pool_life, to_run, pbc_warnings_by_skill)
             else:

@@ -25,7 +25,12 @@ def test_generate_posts_to_ollama_generate_endpoint_with_stream_false() -> None:
 
     assert text == "hello from model"
     assert captured["url"] == "http://127.0.0.1:11434/api/generate"
-    assert captured["body"] == {"model": "test-model", "prompt": "say hi", "stream": False}
+    assert captured["body"] == {
+        "model": "test-model",
+        "prompt": "say hi",
+        "stream": False,
+        "format": "json",
+    }
 
 
 def test_generate_raises_llm_error_on_non_success_status() -> None:

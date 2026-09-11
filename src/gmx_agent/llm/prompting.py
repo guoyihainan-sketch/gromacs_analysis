@@ -197,14 +197,25 @@ class _ReactHistoryRecord(Protocol):
     step: int
 
 
+def _clip(text: str | None, limit: int = 240) -> str:
+    if not text:
+        return ""
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3] + "..."
+
+
 def _history_line(record: _ReactHistoryRecord) -> str:
     if record.action == "finish":
-        return f"declared done ({record.summary or 'no summary given'})"
+        return f"declared done ({_clip(record.summary) or 'no summary given'})"
     if record.action in ("parse_error", "invalid_action"):
-        return f"action was rejected: {record.error}"
+        return f"action was rejected: {_clip(record.error)}"
     if record.status == "ok":
-        return f"ran skill '{record.skill}' with params {record.params} -> ok: {record.summary}"
-    return f"ran skill '{record.skill}' with params {record.params} -> failed: {record.error}"
+        return (
+            f"ran skill '{record.skill}' with params {record.params} -> ok: {_clip(record.summary)}"
+        )
+    clipped = _clip(record.error)
+    return f"ran skill '{record.skill}' with params {record.params} -> failed: {clipped}"
 
 
 def build_react_prompt(
@@ -246,13 +257,8 @@ def build_react_prompt(
     ]
     optional: list[list[str]] = []
     if history:
-        optional.append(
-            [
-                "",
-                "Steps taken so far:",
-                *[f"- step {record.step}: {_history_line(record)}" for record in history],
-            ]
-        )
+        optional.append(["", "Steps taken so far:"])
+        optional.extend([f"- step {record.step}: {_history_line(record)}"] for record in history)
     return _join_dropping_oversized_optional(required, optional)
 
 

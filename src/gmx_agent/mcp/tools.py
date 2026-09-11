@@ -6,6 +6,7 @@ in `gmx_agent.mcp.server` and calls `execute_skill_tool`.
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -33,6 +34,19 @@ from gmx_agent.core.run_lifecycle import (
 )
 from gmx_agent.core.tool_result import project_tool_result
 from gmx_agent.skills.registry import get_skill
+
+_PLOT_LOCK = threading.Lock()
+
+
+def _reject_paths_outside_cwd(arguments: dict[str, Any]) -> None:
+    sandbox = Path.cwd().resolve()
+    for key in ("trajectory", "topology"):
+        raw = arguments.get(key)
+        if raw in (None, ""):
+            continue
+        resolved = Path(str(raw)).expanduser().resolve()
+        if not resolved.is_relative_to(sandbox):
+            raise UserInputError(f"{key} path {raw!r} is outside the working directory ({sandbox})")
 
 
 def _failed_envelope(
@@ -78,6 +92,11 @@ def execute_skill_tool(
     set_trace_id(resolved_trace_id)
     max_bytes = resolved_settings.tool_result_max_bytes
     raw_arguments = dict(arguments or {})
+    if backend_choice is None:
+        raw_backend = raw_arguments.pop("backend", None)
+        if isinstance(raw_backend, str):
+            backend_choice = raw_backend
+    _reject_paths_outside_cwd(raw_arguments)
     start = time.monotonic()
     started: StartedRun | None = None
     outcome: RunOutcome | None = None
@@ -100,20 +119,21 @@ def execute_skill_tool(
             plan_step_records=plan_step_records(plan),
         )
         outcome = RunOutcome(executions=[], all_input_files=[])
-        execute_plan(
-            plan,
-            params_by_skill=params_by_skill,
-            trace_id=resolved_trace_id,
-            started=started,
-            strict_hash=False,
-            workers=None,
-            frame_parallel=False,
-            previous_trace=previous_trace,
-            use_process_pool=False,
-            outcome=outcome,
-            settings=resolved_settings,
-            step_timeout_s=resolved_settings.step_timeout_s,
-        )
+        with _PLOT_LOCK:
+            execute_plan(
+                plan,
+                params_by_skill=params_by_skill,
+                trace_id=resolved_trace_id,
+                started=started,
+                strict_hash=False,
+                workers=None,
+                frame_parallel=False,
+                previous_trace=previous_trace,
+                use_process_pool=False,
+                outcome=outcome,
+                settings=resolved_settings,
+                step_timeout_s=resolved_settings.step_timeout_s,
+            )
         outcome, trace_steps, deduped_inputs = finalize_successful_outcome(started, outcome)
         persist_run_metadata(
             started,

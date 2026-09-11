@@ -108,15 +108,10 @@ def benchmark_command(
             "`core.benchmark.default_benchmark_output_dir`)."
         ),
     ),
-    verbose: bool = typer.Option(
-        False,
-        "--verbose",
-        help="On error, print the full traceback instead of a one-line summary.",
-    ),
 ) -> None:
     """Measure real wall-clock speedup across the cross-task and frame-level parallel axes."""
     state: AppState = ctx.obj
-    effective_verbose = state.verbose or verbose
+    effective_verbose = state.verbose
     try:
         skill_names = parse_skill_list(skills)
         worker_values = parse_int_list(workers, flag="--workers")

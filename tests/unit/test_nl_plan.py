@@ -39,6 +39,18 @@ def test_extract_json_from_model_text_strips_markdown_fence() -> None:
     assert raw == {"thought": "x", "steps": []}
 
 
+def test_extract_json_from_model_text_tolerates_prose_and_trailing_comma() -> None:
+    raw = extract_json_from_model_text(
+        'Sure.\n{"thought": "x", "steps": [{"skill": "rmsd",},],}\nthanks'
+    )
+    assert raw == {"thought": "x", "steps": [{"skill": "rmsd"}]}
+
+
+def test_extract_json_from_model_text_tolerates_unclosed_fence() -> None:
+    raw = extract_json_from_model_text('```json\n{"thought": "x", "steps": []}')
+    assert raw == {"thought": "x", "steps": []}
+
+
 def test_generate_user_plan_succeeds_on_first_valid_response() -> None:
     calls: list[str] = []
 

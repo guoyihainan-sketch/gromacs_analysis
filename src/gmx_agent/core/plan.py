@@ -172,18 +172,38 @@ def rationales_by_skill(plan: UserPlan) -> dict[str, str]:
 
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+_TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
 
 
 def extract_json_from_model_text(text: str) -> Any:
-    """Parse JSON from raw model output, tolerating markdown fences."""
+    """Parse JSON from raw model output, tolerating fences and surrounding prose."""
     stripped = text.strip()
     fence_match = _JSON_FENCE_RE.search(stripped)
     if fence_match:
         stripped = fence_match.group(1).strip()
-    try:
-        return json.loads(stripped)
-    except json.JSONDecodeError as exc:
-        raise UserInputError(f"model output is not valid JSON: {exc.msg}") from exc
+    elif "```" in stripped:
+        after = stripped.split("```", 1)[1]
+        if after.lower().startswith("json"):
+            after = after[4:]
+        stripped = after.split("```", 1)[0].strip()
+    starts = [index for index in (stripped.find("{"), stripped.find("[")) if index >= 0]
+    if starts:
+        stripped = stripped[min(starts) :]
+    candidates = [stripped, _TRAILING_COMMA_RE.sub(r"\1", stripped)]
+    last_error: json.JSONDecodeError | None = None
+    for candidate in candidates:
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError as exc:
+            last_error = exc
+            try:
+                parsed, _end = json.JSONDecoder().raw_decode(candidate)
+            except json.JSONDecodeError as raw_exc:
+                last_error = raw_exc
+                continue
+            return parsed
+    assert last_error is not None
+    raise UserInputError(f"model output is not valid JSON: {last_error.msg}") from last_error
 
 
 def user_plan_from_model_dict(raw: dict[str, Any]) -> UserPlan:

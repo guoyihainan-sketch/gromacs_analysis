@@ -136,23 +136,25 @@ def _render_mermaid(preview_steps: list[_PreviewStep]) -> str:
     return "\n".join(lines)
 
 
-def _print_generation_trace(generation: PlanGenerationResult) -> None:
-    typer.echo("Plan generation trace:")
+def _print_generation_trace(generation: PlanGenerationResult, *, err: bool = False) -> None:
+    typer.echo("Plan generation trace:", err=err)
     for index, error in enumerate(generation.attempt_errors, start=1):
-        typer.echo(f"  attempt {index}: validation failed — {error}")
+        typer.echo(f"  attempt {index}: validation failed — {error}", err=err)
     if generation.degraded:
-        typer.echo(f"  degraded: {generation.degradation_message}")
+        typer.echo(f"  degraded: {generation.degradation_message}", err=err)
     else:
-        typer.echo(f"  succeeded on attempt {generation.attempt_count}")
+        typer.echo(f"  succeeded on attempt {generation.attempt_count}", err=err)
 
 
-def _print_dry_run(user_plan: UserPlan, preview_steps: list[_PreviewStep]) -> None:
+def _print_dry_run(
+    user_plan: UserPlan, preview_steps: list[_PreviewStep], *, err: bool = False
+) -> None:
     tree_text = _render_tree(preview_steps, thought=user_plan.thought)
-    typer.echo(tree_text.rstrip())
-    typer.echo("")
-    typer.echo("```mermaid")
-    typer.echo(_render_mermaid(preview_steps))
-    typer.echo("```")
+    typer.echo(tree_text.rstrip(), err=err)
+    typer.echo("", err=err)
+    typer.echo("```mermaid", err=err)
+    typer.echo(_render_mermaid(preview_steps), err=err)
+    typer.echo("```", err=err)
 
 
 def _execute_user_plan(
@@ -202,20 +204,20 @@ def _resolve_user_plan_from_nl(
     return generate_user_plan_from_nl(request, generate=_generate)
 
 
-def _print_react_result(result: ReactResult, run_dir: Path) -> None:
-    typer.echo(f"ReAct trace (request: {result.request}):")
+def _print_react_result(result: ReactResult, run_dir: Path, *, err: bool = False) -> None:
+    typer.echo(f"ReAct trace (request: {result.request}):", err=err)
     for record in result.steps:
         if record.action == "finish":
-            typer.echo(f"  step {record.step}: declared done — {record.summary}")
+            typer.echo(f"  step {record.step}: declared done — {record.summary}", err=err)
         elif record.status == "rejected":
-            typer.echo(f"  step {record.step}: rejected — {record.error}")
+            typer.echo(f"  step {record.step}: rejected — {record.error}", err=err)
         elif record.status == "ok":
-            typer.echo(f"  step {record.step}: ran '{record.skill}' — {record.summary}")
+            typer.echo(f"  step {record.step}: ran '{record.skill}' — {record.summary}", err=err)
         else:
-            typer.echo(f"  step {record.step}: '{record.skill}' failed — {record.error}")
-    typer.echo(f"Run directory: {run_dir}")
+            typer.echo(f"  step {record.step}: '{record.skill}' failed — {record.error}", err=err)
+    typer.echo(f"Run directory: {run_dir}", err=err)
     if result.step_limit_hit:
-        typer.echo(f"WARNING: {result.warning}")
+        typer.echo(f"WARNING: {result.warning}", err=err)
 
 
 def _run_react_mode(
@@ -224,6 +226,12 @@ def _run_react_mode(
     *,
     max_steps: int,
     backend_choice: str | None = None,
+    workers: int | None = None,
+    step_timeout: float | None = None,
+    frame_parallel: bool = False,
+    strict_hash: bool = False,
+    resume: Path | None = None,
+    output_format: str = "text",
 ) -> None:
     """Experimental `--react` path: autonomous step-by-step
     skill selection instead of a deterministic plan-then-execute graph.
@@ -251,6 +259,21 @@ def _run_react_mode(
         artifacts=ArtifactStore(),
     )
 
+    rejected: list[str] = []
+    if resume is not None:
+        rejected.append("--resume")
+    if workers is not None:
+        rejected.append("--workers")
+    if step_timeout is not None:
+        rejected.append("--step-timeout")
+    if frame_parallel:
+        rejected.append("--frame-parallel")
+    if strict_hash:
+        rejected.append("--strict-hash")
+    if rejected:
+        raise UserInputError(
+            "--react does not accept " + ", ".join(rejected) + "; generate a plan without --react"
+        )
     result = run_react_loop(
         request,
         generate=_generate,
@@ -260,7 +283,7 @@ def _run_react_mode(
         build_prompt=build_react_prompt,
     )
     write_react_trace(run_dir, result)
-    _print_react_result(result, run_dir)
+    _print_react_result(result, run_dir, err=output_format == "json")
 
 
 def _plan_unique_parameters() -> list[inspect.Parameter]:
@@ -356,6 +379,12 @@ def plan_command(
                 request or "",
                 max_steps=max_steps if max_steps is not None else DEFAULT_MAX_STEPS,
                 backend_choice=backend,
+                workers=workers,
+                step_timeout=step_timeout,
+                frame_parallel=frame_parallel,
+                strict_hash=strict_hash,
+                resume=resume,
+                output_format=output_format,
             )
             return
 
@@ -365,7 +394,7 @@ def plan_command(
             validate_user_plan(user_plan)
         else:
             generation = _resolve_user_plan_from_nl(request or "", settings=state.settings)
-            _print_generation_trace(generation)
+            _print_generation_trace(generation, err=output_format == "json")
             if generation.degraded or generation.plan is None:
                 degradation_message = generation.degradation_message or "plan generation failed"
                 run_dir, _created_at = create_run_directory(
@@ -379,7 +408,6 @@ def plan_command(
                     steps=[],
                     generation=generation.to_plan_json_metadata(),
                 )
-                typer.echo(degradation_message)
                 raise UserInputError(degradation_message)
             user_plan = generation.plan
 
@@ -395,7 +423,7 @@ def plan_command(
                 backend_name=resolution.backend.name,
                 params_by_skill=params_by_skill,
             )
-            _print_dry_run(user_plan, preview)
+            _print_dry_run(user_plan, preview, err=output_format == "json")
             return
 
         if generation is not None:

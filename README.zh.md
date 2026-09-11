@@ -194,7 +194,7 @@ graph TD
 
 这张表是被强制守护的，不只是写在文档里：`Skill.supports_frame_parallel` 的默认值是一个哨兵，`register()` 会拒绝从未声明 `True` 或 `False` 的技能，`tests/unit/test_frame_parallel_support_matrix.py` 会遍历每一个已注册的技能，属性若只是从基类继承而不是写在该类上就会失败。缺声明是硬错误，不会悄悄当成 `True`。
 
-`lang`（`GMXA_LANG`、`gmxa.toml`，或 `gmxa --set lang=zh`）**只本地化 `gmxa run`**。`plan`、`chat`、`skills`、`benchmark`、`config` 仍是英文。`--set` 挂在根 callback 上，是五层配置里最高的一层，对所有命令生效，不只是 `config show`。
+`lang`（`GMXA_LANG`、`gmxa.toml`，或 `gmxa --set lang=zh`）本地化 `gmxa run` 的终端文案，以及 `plan` / `chat` 共用的 run 路径（含中断提示）。合法值只有 `en` / `zh` / `auto`。环境变量按精确大小写匹配（`GMXA_LANG`，不是 `gmxa_lang`）。`--set` 挂在根 callback 上；`config show` 只汇报这次进程已经解析好的结果，不再自己吃一份 `--set`。
 
 ## 实测并行加速比
 

@@ -56,7 +56,7 @@ def fetch_ollama_tags(
         status, body = http_get(url, timeout)
     except HTTPError as exc:
         raise LLMError(f"Ollama API returned HTTP {exc.code}") from exc
-    except (URLError, TimeoutError, OSError) as exc:
+    except (URLError, TimeoutError, OSError, ValueError, HTTPException) as exc:
         raise LLMError(f"Cannot reach Ollama at {settings.llm_base_url}") from exc
 
     if status < 200 or status >= 300:

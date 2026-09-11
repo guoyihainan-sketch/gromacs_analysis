@@ -12,8 +12,9 @@ without this module; only an optional fifth section reads its output.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.orchestrator import StepExecution
@@ -21,7 +22,15 @@ from gmx_agent.core.report import ReportInterpretation
 from gmx_agent.core.skill import Metric
 from gmx_agent.llm.client import generate as default_generate
 
-GenerateFn = Callable[..., str]
+
+class GenerateFn(Protocol):
+    def __call__(
+        self,
+        prompt: str,
+        *,
+        settings: Settings,
+        timeout_s: float | None = None,
+    ) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -127,7 +136,6 @@ def build_report_interpretation(
     which case `write_report` adds neither a section nor a warning.
     """
     from gmx_agent.llm.availability import is_llm_available
-    from gmx_agent.llm.client import generate
 
     if not is_llm_available(settings):
         return None
@@ -148,7 +156,7 @@ def build_report_interpretation(
         text = _generate_interpretation_bounded(
             summaries,
             settings=settings,
-            generate=generate,
+            generate=default_generate,
             timeout_s=timeout_s,
         )
     except Exception as exc:

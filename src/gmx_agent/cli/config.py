@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-
 import typer
 
 from gmx_agent.cli.errors import report_and_exit
@@ -41,20 +39,11 @@ def parse_set_options(items: list[str]) -> dict[str, str]:
 @config_app.command("show")
 def config_show(
     ctx: typer.Context,
-    set_values: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--set",
-            help="Override a setting for this invocation as KEY=VALUE (repeatable).",
-        ),
-    ] = None,
 ) -> None:
     """Print each setting's effective value and which layer supplied it."""
     state: AppState = ctx.obj
     try:
-        overrides = dict(state.cli_overrides)
-        overrides.update(parse_set_options(set_values or []))
-        resolved = resolve_settings(cli_overrides=overrides)
+        resolved = resolve_settings(cli_overrides=state.cli_overrides)
     except typer.Exit:
         raise
     except Exception as exc:

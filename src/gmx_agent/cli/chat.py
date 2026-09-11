@@ -209,20 +209,20 @@ def execute_turn(
             settings=settings,
             step_timeout_s=step_timeout if step_timeout is not None else settings.step_timeout_s,
         )
-    except BaseException as exc:
-        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-            session.trace_steps.extend(interrupted_trace_steps(started, outcome))
-            session.save(started.run_dir / SESSION_FILENAME)
-            persist_interrupted_and_exit(
-                started=started,
-                trace_id=trace_id,
-                settings=settings,
-                locale=resolve_locale(settings),
-                trace_steps=list(session.trace_steps),
-                input_files=outcome.all_input_files,
-                output_format=output_format,
-                target=targets[-1],
-            )
+    except KeyboardInterrupt:
+        session.trace_steps.extend(interrupted_trace_steps(started, outcome))
+        session.save(started.run_dir / SESSION_FILENAME)
+        persist_interrupted_and_exit(
+            started=started,
+            trace_id=trace_id,
+            settings=settings,
+            locale=resolve_locale(settings),
+            trace_steps=list(session.trace_steps),
+            input_files=outcome.all_input_files,
+            output_format=output_format,
+            target=targets[-1],
+        )
+    except SystemExit:
         raise
     outcome, new_trace_steps, deduped_inputs = finalize_successful_outcome(started, outcome)
     _apply_turn_results(session, outcome)
@@ -344,16 +344,16 @@ def run_chat_loop(
     catalog = build_skill_catalog_text()
     text_generator = generate_text or (lambda prompt: generate(prompt, settings=state.settings))
 
-    typer.echo(_WELCOME_TEXT)
+    typer.echo(_WELCOME_TEXT, err=output_format == "json")
     any_turn_failed = False
     while True:
         try:
             message = read_input("gmxa> ").strip()
         except EOFError:
-            typer.echo("")
+            typer.echo("", err=output_format == "json")
             break
         except KeyboardInterrupt:
-            typer.echo("")
+            typer.echo("", err=output_format == "json")
             continue
         if not message:
             continue
@@ -361,10 +361,10 @@ def run_chat_loop(
         if lowered in _EXIT_COMMANDS:
             break
         if lowered == _STATUS_COMMAND:
-            typer.echo(render_status(session))
+            typer.echo(render_status(session), err=output_format == "json")
             continue
         if lowered == _HELP_COMMAND:
-            typer.echo(_WELCOME_TEXT)
+            typer.echo(_WELCOME_TEXT, err=output_format == "json")
             continue
 
         session.record_message("user", message)
@@ -384,21 +384,21 @@ def run_chat_loop(
             )
         except typer.Exit:
             raise
-        except BaseException as exc:
-            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-                raise typer.Exit(code=130) from exc
-            if not isinstance(exc, Exception):
-                raise
+        except KeyboardInterrupt:
+            raise typer.Exit(code=130) from None
+        except SystemExit:
+            raise
+        except Exception as exc:
             error = classify(exc)
-            typer.echo(f"error: {error.message}")
+            typer.echo(f"error: {error.message}", err=output_format == "json")
             session.record_message("assistant", f"error: {error.message}")
             any_turn_failed = True
             continue
 
         summary = _summarize_trace_steps(trace_steps)
-        typer.echo(summary)
+        typer.echo(summary, err=output_format == "json")
         session.record_message("assistant", summary)
-    if output_format == "json":
+    if output_format == "json" and not any_turn_failed:
         envelope_target = session.trace_steps[-1].skill if session.trace_steps else "<chat>"
         if session.run_dir is not None:
             _emit_tool_result_json_from_run_dir(
@@ -430,10 +430,11 @@ def chat_command(
     resume_session: Path | None = None,
 ) -> None:
     """Start an interactive analysis session."""
-    _ = resume
     state: AppState = ctx.obj
+    if resume is not None and resume_session is not None:
+        raise UserInputError("pass only one of --resume and --resume-session")
     if not is_llm_available(state.settings):
-        typer.echo(LLM_UNAVAILABLE_HINT)
+        typer.echo(LLM_UNAVAILABLE_HINT, err=output.value == "json")
         raise typer.Exit(code=1)
     try:
         run_chat_loop(
@@ -442,14 +443,16 @@ def chat_command(
             frame_parallel=frame_parallel,
             step_timeout=step_timeout,
             backend_choice=backend,
-            resume_session=resume_session,
+            resume_session=resume_session or resume,
             strict_hash=strict_hash,
             output_format=output.value,
         )
     except typer.Exit:
         raise
-    except (KeyboardInterrupt, SystemExit) as exc:
+    except KeyboardInterrupt as exc:
         raise typer.Exit(code=130) from exc
+    except SystemExit:
+        raise
     except Exception as exc:  # pragma: no cover -- defensive; turn errors are caught in-loop
         report_and_exit(exc, trace_id=state.trace_id, verbose=state.verbose)
 
