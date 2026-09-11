@@ -84,8 +84,9 @@ def benchmark_command(
         "--workers",
         help=(
             "Comma-separated parallelism degrees to measure, e.g. '1,2,4'. "
-            "The first value is the serial baseline every speedup is "
-            f"reported relative to. Default: '{_DEFAULT_WORKERS_CSV}'."
+            "Must include 1; every speedup is reported relative to that "
+            "1-worker serial baseline, not the first listed value. "
+            f"Default: '{_DEFAULT_WORKERS_CSV}'."
         ),
     ),
     repeats: int = typer.Option(

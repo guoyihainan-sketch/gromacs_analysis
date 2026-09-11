@@ -31,6 +31,9 @@ def test_benchmark_help_documents_its_options() -> None:
     assert result.exit_code == 0
     for flag in ("--skills", "--workers", "--repeats", "--output-dir"):
         assert flag in result.output
+    help_text = result.output
+    assert "1-worker" in help_text
+    assert "first value is the serial baseline" not in help_text
 
 
 def test_chat_without_llm_service_exits_one_with_install_hint(
