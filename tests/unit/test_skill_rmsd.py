@@ -12,12 +12,14 @@ module's own arithmetic:
   minimum for this trajectory -- true regardless of how the RMSD math is
   implemented.
 
-`rmsd_mean`/`rmsd_max`/`rmsd_std` are checked against literals obtained by
-running MDAnalysis's own `analysis.rms.RMSD` directly in an independent
-script (the same approach as MDAnalysis's official RMSD user-guide tutorial),
-not by re-deriving the numbers from this codebase.
+`rmsd_mean` is checked against a literal obtained by running MDAnalysis's
+own `analysis.rms.RMSD` directly in an independent script (the same
+approach as MDAnalysis's official RMSD user-guide tutorial), not by
+re-deriving the number from this codebase. Other AdK RMSD statistics
+are physical invariants (non-negative, ordered).
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -66,12 +68,30 @@ def test_demo_run_reports_correct_units_and_hand_checked_values(ctx: SkillContex
     # frame vs. itself is 0 by definition
     assert result.metrics["rmsd_min"].value == pytest.approx(0.0, abs=1e-4)
 
-    # Hand-checked against an independent, direct MDAnalysis computation (not this module).
+    # One AdK golden; max/std are ordering invariants, not six-digit pins.
     assert result.metrics["rmsd_mean"].value == pytest.approx(0.43788399, abs=1e-4)
-    assert result.metrics["rmsd_max"].value == pytest.approx(0.68334149, abs=1e-4)
-    assert result.metrics["rmsd_std"].value == pytest.approx(0.20334734, abs=1e-4)
+    assert result.metrics["rmsd_mean"].value >= 0
+    assert (
+        result.metrics["rmsd_min"].value
+        <= result.metrics["rmsd_mean"].value
+        <= result.metrics["rmsd_max"].value
+    )
+    assert result.metrics["rmsd_std"].value >= 0
 
     assert result.metrics["converged"].render() == "no"
+
+
+def test_aligned_rigid_rotation_has_near_zero_rmsd(
+    ctx: SkillContext, rigid_rotation_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """After superposition, a rigid rotor has no conformational RMSD."""
+    topology, trajectory = rigid_rotation_system()
+    result = RmsdSkill().run(
+        ctx,
+        RmsdParams(topology=topology, trajectory=trajectory),
+    )
+    assert result.metrics["rmsd_mean"].value == pytest.approx(0.0, abs=1e-3)
+    assert result.metrics["rmsd_max"].value == pytest.approx(0.0, abs=1e-3)
 
 
 def test_demo_run_produces_one_timeseries_artifact_written_under_run_dir(

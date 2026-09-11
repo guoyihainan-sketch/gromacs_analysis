@@ -60,16 +60,43 @@ def test_demo_run_reports_variance_fractions_and_cumulated_variance(ctx: SkillCo
     assert sum(fractions) == pytest.approx(cumulative[-1], abs=1e-9)
     assert fractions == sorted(fractions, reverse=True)
     assert cumulative == sorted(cumulative)
+    assert all(0.0 <= fraction <= 1.0 for fraction in fractions)
+    assert all(0.0 <= value <= 1.0 + 1e-9 for value in cumulative)
     assert cumulative[-1] <= 1.0 + 1e-9
 
-    # `variance_fraction` must be the true, full-spectrum contribution of
-    # each component (matching cumulated_variance's own normalization), not
-    # renormalized to sum to 1 over just the retained `n_components`. PC1
-    # has no earlier component, so its fraction equals its own cumulative
-    # value exactly. The literal is MDAnalysis's own `PCA(align=True)` figure
-    # on the bundled AdK trajectory, not a recomputation of this skill's path.
+    # One AdK golden. PC1's fraction equals its own cumulative by construction
+    # of differencing; that identity is an invariant, not a second golden.
     assert fractions[0] == pytest.approx(0.904496, abs=1e-4)
-    assert cumulative[0] == pytest.approx(0.904496, abs=1e-4)
+    assert fractions[0] == pytest.approx(cumulative[0], abs=1e-9)
+
+
+def test_full_rank_cumulative_variance_reaches_one(
+    ctx: SkillContext, rigid_rotation_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """Variance fractions lie in [0, 1]; a full-rank fit's last cumulative is 1.
+
+    Alignment is off so the rigid rotation supplies real covariance; 12 atoms
+    and 30 frames keep the rank small (n_frames - 1).
+    """
+    topology, trajectory = rigid_rotation_system()
+    result = PcaSkill().run(
+        ctx,
+        PcaParams(
+            topology=topology,
+            trajectory=trajectory,
+            align=False,
+            n_components=29,
+        ),
+    )
+    n_components = int(result.metrics["n_components"].value)
+    fractions = [
+        float(result.metrics[f"pc{index}_variance_fraction"].value)
+        for index in range(1, n_components + 1)
+    ]
+    last = float(result.metrics[f"pc{n_components}_cumulated_variance"].value)
+    # Near-singular covariance (one rotation axis) yields ~1e-10 negatives.
+    assert all(-1e-8 <= fraction <= 1.0 + 1e-8 for fraction in fractions)
+    assert last == pytest.approx(1.0, abs=1e-6)
 
 
 def test_variance_fraction_is_independent_of_n_components(ctx: SkillContext) -> None:

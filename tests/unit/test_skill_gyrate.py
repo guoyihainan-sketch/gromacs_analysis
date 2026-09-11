@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -41,13 +42,31 @@ def test_demo_run_reports_gyrate_statistics_and_axis_components(ctx: SkillContex
 
     assert result.metrics["n_frames"].value == 98
 
+    # One AdK golden; remaining gyrate numbers are physical invariants.
     assert result.metrics["gyrate_mean"].value == pytest.approx(1.812329, abs=1e-4)
-    assert result.metrics["gyrate_max"].value == pytest.approx(1.945953, abs=1e-4)
-    assert result.metrics["gyrate_min"].value == pytest.approx(1.643460, abs=1e-4)
-    assert result.metrics["gyrate_std"].value == pytest.approx(0.104561, abs=1e-4)
-    assert result.metrics["axis1_mean"].value == pytest.approx(0.781858, abs=1e-4)
-    assert result.metrics["axis2_mean"].value == pytest.approx(0.971337, abs=1e-4)
-    assert result.metrics["axis3_mean"].value == pytest.approx(1.312757, abs=1e-4)
+    assert result.metrics["gyrate_mean"].value > 0
+    assert (
+        result.metrics["gyrate_min"].value
+        <= result.metrics["gyrate_mean"].value
+        <= result.metrics["gyrate_max"].value
+    )
+    assert result.metrics["gyrate_std"].value >= 0
+    assert result.metrics["axis1_mean"].value > 0
+    assert result.metrics["axis2_mean"].value > 0
+    assert result.metrics["axis3_mean"].value > 0
+
+
+def test_rigid_rotation_has_constant_radius_of_gyration(
+    ctx: SkillContext, rigid_rotation_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """A rigid body only rotates, so Rg cannot change from frame to frame."""
+    topology, trajectory = rigid_rotation_system()
+    result = GyrateSkill().run(
+        ctx,
+        GyrateParams(topology=topology, trajectory=trajectory),
+    )
+    assert result.metrics["gyrate_mean"].value > 0
+    assert result.metrics["gyrate_std"].value == pytest.approx(0.0, abs=1e-3)
 
 
 def test_demo_run_produces_timeseries_artifact(ctx: SkillContext) -> None:

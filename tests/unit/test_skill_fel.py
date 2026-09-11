@@ -76,9 +76,18 @@ def test_demo_run_with_pca_artifact_produces_free_energy_grid(ctx: SkillContext)
     assert result.skill == "fel"
     assert result.status == SkillStatus.OK
     assert "min_free_energy_kj_mol" not in result.metrics
+    # One AdK golden. Grid energies are non-negative after min-normalization.
     assert result.metrics["max_free_energy_kj_mol"].value == pytest.approx(5.186832)
+    assert result.metrics["max_free_energy_kj_mol"].value > 0
     assert result.metrics["n_frames"].value == 98
     assert result.metrics["n_basins"].value >= 1
+
+
+def test_free_energy_is_nonnegative_after_min_normalization(ctx: SkillContext) -> None:
+    """Occupancy is normalized to the most populated cell, so ΔF ≥ 0."""
+    PcaSkill().run(ctx, PcaParams(demo=True))
+    result = FelSkill().run(ctx, FelParams(demo=True))
+    assert result.metrics["max_free_energy_kj_mol"].value >= 0
 
     assert len(result.artifacts) == 3
     kinds = {artifact.kind for artifact in result.artifacts}

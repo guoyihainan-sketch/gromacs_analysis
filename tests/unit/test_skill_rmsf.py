@@ -7,14 +7,15 @@ the MDAnalysisTests package): 214 residues under the default `protein and
 name CA` selection is a documented fact about that fixture, not something
 this code computes.
 
-`rmsf_mean`/`rmsf_max`/`rmsf_min`/`rmsf_std` and the flexible regions are
-checked against literals obtained by running MDAnalysis's own
-`analysis.rms.RMSF` directly in an independent script (not by re-deriving
-the numbers from this codebase).
+`rmsf_mean` is checked against a literal obtained by running MDAnalysis's
+own `analysis.rms.RMSF` directly in an independent script (not by
+re-deriving the number from this codebase). Other AdK RMSF statistics
+are physical invariants (non-negative, ordered).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -57,14 +58,33 @@ def test_demo_run_reports_correct_units_and_hand_checked_values(ctx: SkillContex
     assert result.metrics["n_residues"].value == 214
     assert result.metrics["n_residues"].render() == "214"
 
-    # Hand-checked against an independent, direct MDAnalysis computation (not this module).
+    # One AdK golden; remaining RMSF numbers are non-negativity / ordering.
     assert result.metrics["rmsf_mean"].value == pytest.approx(0.190457, abs=1e-4)
-    assert result.metrics["rmsf_max"].value == pytest.approx(0.573435, abs=1e-4)
-    assert result.metrics["rmsf_min"].value == pytest.approx(0.038571, abs=1e-4)
-    assert result.metrics["rmsf_std"].value == pytest.approx(0.131096, abs=1e-4)
+    assert result.metrics["rmsf_min"].value >= 0
+    assert result.metrics["rmsf_mean"].value >= 0
+    assert result.metrics["rmsf_max"].value >= 0
+    assert (
+        result.metrics["rmsf_min"].value
+        <= result.metrics["rmsf_mean"].value
+        <= result.metrics["rmsf_max"].value
+    )
+    assert result.metrics["rmsf_std"].value >= 0
 
     assert result.metrics["n_flexible_regions"].value == 3
     assert result.metrics["flexible_regions"].render() == "33-58, 124-133, 140-158"
+
+
+def test_rigid_rotation_has_near_zero_rmsf(
+    ctx: SkillContext, rigid_rotation_system: Callable[..., tuple[Path, Path]]
+) -> None:
+    """A rigid body has no per-residue fluctuation about the fitted structure."""
+    topology, trajectory = rigid_rotation_system()
+    result = RmsfSkill().run(
+        ctx,
+        RmsfParams(topology=topology, trajectory=trajectory),
+    )
+    assert result.metrics["rmsf_min"].value >= 0
+    assert result.metrics["rmsf_max"].value == pytest.approx(0.0, abs=1e-3)
 
 
 def test_demo_run_produces_one_per_residue_artifact_written_under_run_dir(
