@@ -1,4 +1,4 @@
-"""Unit tests for `core.session.ChatSession` (ticket 24)."""
+"""Unit tests for `core.session.ChatSession`."""
 
 from __future__ import annotations
 

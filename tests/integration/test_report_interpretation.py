@@ -1,5 +1,5 @@
 """Integration: `report.md`'s optional model-generated Interpretation
-section (ticket 26, FR-RPT-4).
+section (FR-RPT-4).
 
 Follows the injectable-LLM convention already used by `cli/plan.py`'s tests
 (`gmx_agent.llm.availability.is_llm_available` / `gmx_agent.llm.client.generate`

@@ -1,4 +1,4 @@
-"""Unit tests for the `cli.chat` turn-resolution and execution seams (ticket 24)."""
+"""Unit tests for the `cli.chat` turn-resolution and execution seams."""
 
 from __future__ import annotations
 

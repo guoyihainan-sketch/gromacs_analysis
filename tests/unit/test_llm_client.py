@@ -1,4 +1,4 @@
-"""LLM generate client seam (ticket 23)."""
+"""LLM generate client seam."""
 
 from __future__ import annotations
 

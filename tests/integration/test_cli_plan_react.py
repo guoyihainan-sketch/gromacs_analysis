@@ -1,4 +1,4 @@
-"""Integration: ``gmxa plan "<request>" --react`` (ticket 25).
+"""Integration: ``gmxa plan "<request>" --react``.
 
 Experimental autonomous mode, off by default -- see `core/react.py`.
 """
@@ -173,7 +173,7 @@ def test_react_max_steps_is_configurable_via_cli(
 def test_default_plan_path_never_enters_react_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Regression anchor: without --react, plan_command must not touch the
     react machinery at all -- the deterministic plan-then-execute path is
-    the repository default and must be unaffected by this ticket."""
+    the repository default and must stay that way."""
 
     def _fail_if_called(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("run_react_loop must not be called without --react")

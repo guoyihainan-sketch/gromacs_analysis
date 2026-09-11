@@ -1,4 +1,4 @@
-"""Natural-language plan generation with self-correction (ticket 23)."""
+"""Natural-language plan generation with self-correction."""
 
 from __future__ import annotations
 

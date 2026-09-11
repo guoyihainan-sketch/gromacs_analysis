@@ -1,4 +1,4 @@
-"""Unit tests for `llm.prompting.build_chat_prompt` (ticket 24)."""
+"""Unit tests for `llm.prompting.build_chat_prompt`."""
 
 from __future__ import annotations
 

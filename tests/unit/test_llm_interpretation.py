@@ -1,4 +1,4 @@
-"""Model-generated report interpretation seam (ticket 26).
+"""Model-generated report interpretation seam.
 
 Layering under test: the model receives only already-computed `Metric`
 values and warning strings -- never a trajectory/topology path, and never

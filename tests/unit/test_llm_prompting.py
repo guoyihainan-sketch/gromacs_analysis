@@ -1,4 +1,4 @@
-"""Skill catalog text for NL planning prompts (ticket 23)."""
+"""Skill catalog text for NL planning prompts."""
 
 from __future__ import annotations
 

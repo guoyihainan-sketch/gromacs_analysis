@@ -1,4 +1,4 @@
-"""Integration: ``gmxa plan "<nl request>"`` with injectable LLM (ticket 23)."""
+"""Integration: ``gmxa plan "<nl request>"`` with injectable LLM."""
 
 from __future__ import annotations
 
