@@ -129,8 +129,23 @@ def test_plan_nl_dry_run_degraded_lists_candidate_skills(monkeypatch: pytest.Mon
     result = runner.invoke(app, ["plan", "do analysis", "--dry-run"])
 
     assert result.exit_code != 0, result.output
-    assert "rmsd" in result.stdout
-    assert "degrad" in result.stdout.lower() or "candidate" in result.stdout.lower()
+    assert "rmsd" in result.output
+    assert "degrad" in result.output.lower() or "Could not produce a valid plan" in result.output
+
+
+def test_plan_nl_degraded_reports_failure_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("gmx_agent.cli.plan.is_llm_available", lambda _settings: True)
+
+    def always_invalid(_prompt: str, **_kwargs: object) -> str:
+        return _valid_plan_response(skill="always-invalid-skill-name")
+
+    monkeypatch.setattr("gmx_agent.cli.plan.generate", always_invalid)
+
+    result = runner.invoke(app, ["plan", "do analysis", "--dry-run"])
+
+    assert result.exit_code != 0, result.output
+    degradation = "Could not produce a valid plan after 4 attempts"
+    assert result.output.count(degradation) == 1
 
 
 def test_plan_nl_degraded_writes_run_directory_with_plan_json(

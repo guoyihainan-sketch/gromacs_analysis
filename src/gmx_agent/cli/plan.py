@@ -141,9 +141,26 @@ def _print_generation_trace(generation: PlanGenerationResult, *, err: bool = Fal
     for index, error in enumerate(generation.attempt_errors, start=1):
         typer.echo(f"  attempt {index}: validation failed — {error}", err=err)
     if generation.degraded:
-        typer.echo(f"  degraded: {generation.degradation_message}", err=err)
-    else:
-        typer.echo(f"  succeeded on attempt {generation.attempt_count}", err=err)
+        # UserInputError carries the same degradation sentence; do not echo it again.
+        return
+    typer.echo(f"  succeeded on attempt {generation.attempt_count}", err=err)
+
+
+def _write_degraded_plan_json(
+    generation: PlanGenerationResult,
+    *,
+    settings: Settings,
+    trace_id: str,
+) -> None:
+    run_dir, _created_at = create_run_directory(settings.run_root, trace_id=trace_id)
+    write_plan(
+        run_dir,
+        trace_id=trace_id,
+        targets=[],
+        layers=[],
+        steps=[],
+        generation=generation.to_plan_json_metadata(),
+    )
 
 
 def _print_dry_run(
@@ -161,7 +178,7 @@ def _execute_user_plan(
     ctx: typer.Context,
     user_plan: UserPlan,
     *,
-    generation: PlanGenerationResult,
+    generation: PlanGenerationResult | None = None,
     backend_choice: str | None = None,
     workers: int | None = None,
     step_timeout: float | None = None,
@@ -178,7 +195,7 @@ def _execute_user_plan(
         thought=user_plan.thought,
         rationales=rationales_by_skill(user_plan),
         use_process_pool=len(targets) > 1,
-        generation=generation.to_plan_json_metadata(),
+        generation=generation.to_plan_json_metadata() if generation is not None else None,
         params_by_skill=params_for_execution_plan(user_plan, execution_plan),
         backend_choice=backend_choice,
         workers=workers,
@@ -286,6 +303,67 @@ def _run_react_mode(
     _print_react_result(result, run_dir, err=output_format == "json")
 
 
+def _validate_plan_channel_flags(
+    *,
+    request: str | None,
+    from_file: Path | None,
+    dry_run: bool,
+    react: bool,
+    max_steps: int | None,
+) -> None:
+    if from_file is not None and request is not None:
+        raise UserInputError("provide either --from-file or a natural language request, not both")
+    if from_file is None and request is None:
+        raise UserInputError("provide --from-file or a natural language request")
+    if max_steps is not None and not react:
+        raise UserInputError("--max-steps requires --react")
+    if react and from_file is not None:
+        raise UserInputError("--react is not compatible with --from-file")
+    if react and dry_run:
+        raise UserInputError("--react is not compatible with --dry-run")
+
+
+def _load_or_generate_user_plan(
+    *,
+    request: str | None,
+    from_file: Path | None,
+    settings: Settings,
+    trace_id: str,
+    output_format: str,
+) -> tuple[UserPlan, PlanGenerationResult | None]:
+    if from_file is not None:
+        user_plan = load_user_plan(from_file)
+        validate_user_plan(user_plan)
+        return user_plan, None
+
+    generation = _resolve_user_plan_from_nl(request or "", settings=settings)
+    _print_generation_trace(generation, err=output_format == "json")
+    if generation.degraded or generation.plan is None:
+        _write_degraded_plan_json(generation, settings=settings, trace_id=trace_id)
+        raise UserInputError(generation.degradation_message or "plan generation failed")
+    return generation.plan, generation
+
+
+def _dry_run_user_plan(
+    user_plan: UserPlan,
+    *,
+    settings: Settings,
+    backend_choice: str | None,
+    output_format: str,
+) -> None:
+    targets = [step.skill for step in user_plan.steps]
+    execution_plan = build_execution_plan(targets, get_skill=get_skill)
+    params_by_skill = params_for_execution_plan(user_plan, execution_plan)
+    resolution = resolve_backend_for_plan(execution_plan, settings, backend_choice)
+    preview = _build_preview_steps(
+        user_plan,
+        execution_plan,
+        backend_name=resolution.backend.name,
+        params_by_skill=params_by_skill,
+    )
+    _print_dry_run(user_plan, preview, err=output_format == "json")
+
+
 def _plan_unique_parameters() -> list[inspect.Parameter]:
     return [
         inspect.Parameter("ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context),
@@ -360,20 +438,14 @@ def plan_command(
     state: AppState = ctx.obj
     output_format = output.value
     try:
-        if from_file is not None and request is not None:
-            raise UserInputError(
-                "provide either --from-file or a natural language request, not both"
-            )
-        if from_file is None and request is None:
-            raise UserInputError("provide --from-file or a natural language request")
-        if max_steps is not None and not react:
-            raise UserInputError("--max-steps requires --react")
-
+        _validate_plan_channel_flags(
+            request=request,
+            from_file=from_file,
+            dry_run=dry_run,
+            react=react,
+            max_steps=max_steps,
+        )
         if react:
-            if from_file is not None:
-                raise UserInputError("--react is not compatible with --from-file")
-            if dry_run:
-                raise UserInputError("--react is not compatible with --dry-run")
             _run_react_mode(
                 ctx,
                 request or "",
@@ -388,66 +460,26 @@ def plan_command(
             )
             return
 
-        generation: PlanGenerationResult | None = None
-        if from_file is not None:
-            user_plan = load_user_plan(from_file)
-            validate_user_plan(user_plan)
-        else:
-            generation = _resolve_user_plan_from_nl(request or "", settings=state.settings)
-            _print_generation_trace(generation, err=output_format == "json")
-            if generation.degraded or generation.plan is None:
-                degradation_message = generation.degradation_message or "plan generation failed"
-                run_dir, _created_at = create_run_directory(
-                    state.settings.run_root, trace_id=state.trace_id
-                )
-                write_plan(
-                    run_dir,
-                    trace_id=state.trace_id,
-                    targets=[],
-                    layers=[],
-                    steps=[],
-                    generation=generation.to_plan_json_metadata(),
-                )
-                raise UserInputError(degradation_message)
-            user_plan = generation.plan
-
-        targets = [step.skill for step in user_plan.steps]
-        execution_plan = build_execution_plan(targets, get_skill=get_skill)
-        params_by_skill = params_for_execution_plan(user_plan, execution_plan)
-
+        user_plan, generation = _load_or_generate_user_plan(
+            request=request,
+            from_file=from_file,
+            settings=state.settings,
+            trace_id=state.trace_id,
+            output_format=output_format,
+        )
         if dry_run:
-            resolution = resolve_backend_for_plan(execution_plan, state.settings, backend)
-            preview = _build_preview_steps(
+            _dry_run_user_plan(
                 user_plan,
-                execution_plan,
-                backend_name=resolution.backend.name,
-                params_by_skill=params_by_skill,
-            )
-            _print_dry_run(user_plan, preview, err=output_format == "json")
-            return
-
-        if generation is not None:
-            _execute_user_plan(
-                ctx,
-                user_plan,
-                generation=generation,
+                settings=state.settings,
                 backend_choice=backend,
-                workers=workers,
-                step_timeout=step_timeout,
-                frame_parallel=frame_parallel,
-                strict_hash=strict_hash,
-                resume=resume,
                 output_format=output_format,
             )
             return
 
-        run_from_targets(
+        _execute_user_plan(
             ctx,
-            targets,
-            thought=user_plan.thought,
-            rationales=rationales_by_skill(user_plan),
-            use_process_pool=len(targets) > 1,
-            params_by_skill=params_by_skill,
+            user_plan,
+            generation=generation,
             backend_choice=backend,
             workers=workers,
             step_timeout=step_timeout,
