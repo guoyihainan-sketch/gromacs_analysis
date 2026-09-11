@@ -11,6 +11,7 @@ from gmx_agent.core.errors import (
     GmxAgentError,
     InternalError,
     LLMError,
+    ProcessPoolBrokenError,
     RetryPolicy,
     UserInputError,
     classify,
@@ -69,6 +70,7 @@ def test_broken_process_pool_classifies_as_retriable_backend_error_with_actionab
     """
     error = classify(BrokenProcessPool("A process in the process pool was terminated"))
 
+    assert isinstance(error, ProcessPoolBrokenError)
     assert isinstance(error, BackendError)
     assert error.retry_policy == RetryPolicy.RETRIABLE
     assert "--workers 1" in str(error)

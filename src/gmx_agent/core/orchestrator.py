@@ -21,7 +21,13 @@ from gmx_agent.backends.registry import resolve_backend
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact, ArtifactStore, InputFile
 from gmx_agent.core.dag import ExecutionPlan
-from gmx_agent.core.errors import GmxAgentError, InternalError, StepTimeoutError, classify
+from gmx_agent.core.errors import (
+    GmxAgentError,
+    InternalError,
+    ProcessPoolBrokenError,
+    StepTimeoutError,
+    classify,
+)
 from gmx_agent.core.fingerprint import fingerprint_for_skill_step
 from gmx_agent.core.logging_setup import configure_logging, get_trace_id, set_trace_id
 from gmx_agent.core.skill import Skill, SkillContext, SkillResult, SkillStatus
@@ -72,7 +78,6 @@ class StepExecution:
     worker_trace_id: str | None = None
     blocked: bool = False
     worker_pid: int | None = None
-    pool_poisoned: bool = False
 
 
 @dataclass(frozen=True)
@@ -267,15 +272,14 @@ def _worker_step_timeout(skill_name: str, timeout_s: float | None) -> Iterator[N
 
 
 def _step_broke_process_pool(outcome: StepExecution) -> bool:
-    """True when this step left the shared ProcessPoolExecutor unusable."""
-    if outcome.pool_poisoned:
-        return True
-    if outcome.error is None:
-        return False
-    # SIGALRM timeouts stay in-process; they do not poison the pool.
-    if isinstance(outcome.error, StepTimeoutError):
-        return False
-    return isinstance(outcome.error.__cause__, BrokenProcessPool)
+    """True when this step left the shared ProcessPoolExecutor unusable.
+
+    SIGALRM timeouts stay in-process as ``StepTimeoutError`` and do not
+    poison the pool. ``BrokenProcessPool`` is classified as
+    ``ProcessPoolBrokenError`` in the parent; do not read ``__cause__``
+    (pickle drops it).
+    """
+    return isinstance(outcome.error, ProcessPoolBrokenError)
 
 
 def default_worker_count(*, step_count: int, workers_override: int | None) -> int:

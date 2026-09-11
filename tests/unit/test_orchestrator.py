@@ -17,7 +17,13 @@ from pydantic import BaseModel
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.dag import ExecutionPlan, PlanStep
-from gmx_agent.core.errors import BackendError, RetryPolicy, StepTimeoutError
+from gmx_agent.core.errors import (
+    BackendError,
+    ProcessPoolBrokenError,
+    RetryPolicy,
+    StepTimeoutError,
+    classify,
+)
 from gmx_agent.core.logging_setup import get_trace_id, set_trace_id
 from gmx_agent.core.orchestrator import (
     LayerInterrupted,
@@ -482,9 +488,11 @@ def test_execute_plan_layer_survives_a_worker_that_dies_without_returning(
 
     crashed_outcome = by_skill[suicide_name]
     assert crashed_outcome.result is None
+    assert isinstance(crashed_outcome.error, ProcessPoolBrokenError)
     assert isinstance(crashed_outcome.error, BackendError)
     assert crashed_outcome.error.retry_policy == RetryPolicy.RETRIABLE
     assert "--workers 1" in str(crashed_outcome.error)
+    assert _step_broke_process_pool(crashed_outcome) is True
 
 
 def test_execute_plan_layer_times_out_slow_step_and_preserves_fast_sibling(
@@ -583,8 +591,31 @@ def test_error_message_mentioning_step_timeout_does_not_poison_pool() -> None:
     assert outcome.error is not None
     assert "--step-timeout" in outcome.error.message
     assert not isinstance(outcome.error, StepTimeoutError)
-    assert outcome.pool_poisoned is False
     assert _step_broke_process_pool(outcome) is False
+
+
+def test_broken_process_pool_is_detected_after_cause_is_stripped() -> None:
+    """Parent-side pool-poison detection must not depend on ``__cause__``.
+
+    ``classify(BrokenProcessPool)`` attaches the raw exception as cause, but
+    pickle does not preserve ``__cause__`` across the worker boundary. Detection
+    has to stay true after that link is gone.
+    """
+    from concurrent.futures.process import BrokenProcessPool
+
+    error = classify(BrokenProcessPool("A process in the process pool was terminated"))
+    error.__cause__ = None
+    outcome = StepExecution(
+        skill="rmsd",
+        result=None,
+        error=error,
+        duration_s=0.1,
+        fingerprint="poison-fp",
+        input_files=(),
+    )
+    assert isinstance(outcome.error, BackendError)
+    assert not isinstance(outcome.error, StepTimeoutError)
+    assert _step_broke_process_pool(outcome) is True
 
 
 def test_timed_out_step_records_the_computed_fingerprint(

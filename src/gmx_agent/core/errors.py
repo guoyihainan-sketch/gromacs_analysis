@@ -53,6 +53,10 @@ class StepTimeoutError(BackendError):
     """This worker exceeded ``--step-timeout`` (POSIX SIGALRM / setitimer)."""
 
 
+class ProcessPoolBrokenError(BackendError):
+    """A worker exited without returning; the shared process pool is unusable."""
+
+
 class LLMError(GmxAgentError):
     """The LLM orchestration layer failed against a reachable inference service."""
 
@@ -74,7 +78,7 @@ def classify(exc: BaseException) -> GmxAgentError:
     # real cause is the OOM killer terminating a worker -- retriable and
     # user-actionable, not a framework invariant violation.
     if isinstance(exc, BrokenProcessPool):
-        return BackendError(
+        return ProcessPoolBrokenError(
             "A worker process exited abnormally without returning a result "
             "(most commonly the OOM killer terminating it due to insufficient "
             "memory). Retry with --workers 1, or reduce the trajectory size to "
