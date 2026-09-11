@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
+import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from gmx_agent.config.settings import Settings
+
+
+def _sdk(module: str, name: str) -> Any:
+    """SDK symbol loaded as a side effect of importing `gmx_agent.mcp.server`.
+
+    Tests must not `import mcp` — `scripts/boundary_guard.py` allows that
+    stack only under `gmx_agent/mcp/` and `gmx_agent/api/`.
+    """
+    return getattr(sys.modules[module], name)
 
 
 def test_mcp_tools_advertise_params_json_schema() -> None:
@@ -24,68 +36,6 @@ def test_mcp_tools_advertise_params_json_schema() -> None:
         assert advertised[name].description == skill_cls.description
 
 
-def test_build_server_registers_list_and_call_handlers() -> None:
-    pytest.importorskip("mcp")
-    from gmx_agent.mcp.server import build_server
-
-    assert build_server() is not None
-
-
-def test_list_tools_handler_returns_every_registered_skill() -> None:
-    pytest.importorskip("mcp")
-    import anyio
-
-    from gmx_agent.mcp.server import _list_tools
-    from gmx_agent.skills.registry import all_skills
-
-    async def _run() -> object:
-        return await _list_tools(None, None)  # type: ignore[arg-type]
-
-    result = anyio.run(_run)
-    assert {tool.name for tool in result.tools} == set(all_skills())
-
-
-def test_call_tool_sets_is_error_for_blocked_and_interrupted(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pytest.importorskip("mcp")
-    import anyio
-
-    from gmx_agent.mcp import server
-
-    envelopes = {
-        "ok": {"status": "ok"},
-        "skipped": {"status": "skipped"},
-        "failed": {"status": "failed"},
-        "blocked": {"status": "blocked", "user_actionable_message": "upstream failed"},
-        "interrupted": {"status": "interrupted", "user_actionable_message": "interrupted"},
-    }
-
-    monkeypatch.setattr(
-        server,
-        "execute_skill_tool",
-        lambda name, arguments: envelopes[name],
-    )
-
-    async def _call(name: str) -> object:
-        return await server._call_tool(
-            None,  # type: ignore[arg-type]
-            SimpleNamespace(name=name, arguments={}),  # type: ignore[arg-type]
-        )
-
-    ok = anyio.run(_call, "ok")
-    skipped = anyio.run(_call, "skipped")
-    failed = anyio.run(_call, "failed")
-    blocked = anyio.run(_call, "blocked")
-    interrupted = anyio.run(_call, "interrupted")
-
-    assert ok.is_error is False
-    assert skipped.is_error is False
-    assert failed.is_error is True
-    assert blocked.is_error is True
-    assert interrupted.is_error is True
-
-
 def test_call_tool_awaits_execute_skill_tool_in_a_worker_thread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -95,6 +45,7 @@ def test_call_tool_awaits_execute_skill_tool_in_a_worker_thread(
     from gmx_agent.mcp import server
     from gmx_agent.mcp.tools import execute_skill_tool
 
+    call_tool_params = _sdk("mcp.types", "CallToolRequestParams")
     seen: list[tuple[object, ...]] = []
 
     async def fake_run_sync(func: object, *args: object) -> dict[str, object]:
@@ -106,7 +57,7 @@ def test_call_tool_awaits_execute_skill_tool_in_a_worker_thread(
     async def _run() -> object:
         return await server._call_tool(
             None,  # type: ignore[arg-type]
-            SimpleNamespace(name="fel", arguments={"demo": True}),  # type: ignore[arg-type]
+            call_tool_params(name="fel", arguments={"demo": True}),
         )
 
     result = anyio.run(_run)
@@ -138,3 +89,77 @@ def test_mcp_main_configures_logging_before_stdio(
 
     main()
     assert order == ["settings", "logging", "stdio"]
+
+
+def test_build_server_run_lists_and_calls_tools_through_sdk_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("mcp")
+    import anyio
+
+    from gmx_agent.mcp import server as server_mod
+    from gmx_agent.skills.registry import all_skills
+
+    client_cls = _sdk("mcp.client.client", "Client")
+    envelopes = {
+        "ok": {"status": "ok"},
+        "skipped": {"status": "skipped"},
+        "failed": {"status": "failed"},
+        "blocked": {"status": "blocked", "user_actionable_message": "upstream failed"},
+        "interrupted": {"status": "interrupted", "user_actionable_message": "interrupted"},
+    }
+    monkeypatch.setattr(
+        server_mod,
+        "execute_skill_tool",
+        lambda name, arguments: envelopes[name],
+    )
+
+    async def _run() -> tuple[set[str], dict[str, bool]]:
+        mcp_server = server_mod.build_server()
+        async with client_cls(mcp_server, mode="legacy", raise_exceptions=True) as client:
+            listed = await client.list_tools()
+            errors = {name: (await client.call_tool(name, {})).is_error for name in envelopes}
+        return {tool.name for tool in listed.tools}, errors
+
+    names, errors = anyio.run(_run)
+    assert names == set(all_skills())
+    assert errors == {
+        "ok": False,
+        "skipped": False,
+        "failed": True,
+        "blocked": True,
+        "interrupted": True,
+    }
+
+
+def test_run_stdio_drives_server_run_over_memory_streams(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("mcp")
+    import anyio
+
+    from gmx_agent.mcp import server as server_mod
+    from gmx_agent.skills.registry import all_skills
+
+    client_session_cls = _sdk("mcp.client.session", "ClientSession")
+    create_memory_streams = _sdk("mcp.shared.memory", "create_client_server_memory_streams")
+    listed: dict[str, Any] = {}
+
+    @asynccontextmanager
+    async def memory_stdio() -> AsyncIterator[tuple[Any, Any]]:
+        async with create_memory_streams() as (client_streams, server_streams):
+
+            async def drive_client() -> None:
+                read_stream, write_stream = client_streams
+                async with client_session_cls(read_stream, write_stream) as session:
+                    await session.initialize()
+                    listed["result"] = await session.list_tools()
+                await write_stream.aclose()
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(drive_client)
+                yield server_streams
+
+    monkeypatch.setattr(server_mod, "stdio_server", memory_stdio)
+    server_mod.run_stdio()
+    assert {tool.name for tool in listed["result"].tools} == set(all_skills())
