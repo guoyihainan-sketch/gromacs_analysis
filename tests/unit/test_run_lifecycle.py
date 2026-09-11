@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import InputFile
 from gmx_agent.core.dag import ExecutionPlan, PlanStep
 from gmx_agent.core.errors import BackendError
-from gmx_agent.core.orchestrator import StepExecution
+from gmx_agent.core.orchestrator import PlanExecutionHooks, StepExecution
 from gmx_agent.core.run_directory import MANIFEST_FILENAME, TRACE_FILENAME
 from gmx_agent.core.run_lifecycle import (
     RunOutcome,
@@ -20,6 +21,17 @@ from gmx_agent.core.run_lifecycle import (
     persist_exception_failure,
 )
 from gmx_agent.core.skill import SkillResult, SkillStatus
+
+
+def test_execute_plan_hooks_are_typed_like_plan_execution_hooks() -> None:
+    """Public hooks must match PlanExecutionHooks; Any is a mypy-strict hole."""
+    execute_params = inspect.signature(execute_plan).parameters
+    hook_params = inspect.signature(PlanExecutionHooks).parameters
+    for name in ("on_step_cached", "on_step_start", "on_step_done"):
+        annotation = execute_params[name].annotation
+        text = annotation if isinstance(annotation, str) else str(annotation)
+        assert "Any" not in text
+        assert annotation == hook_params[name].annotation
 
 
 def test_persist_exception_failure_records_parsed_input_files(tmp_path: Path) -> None:

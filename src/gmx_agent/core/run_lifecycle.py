@@ -7,10 +7,9 @@ rendering callbacks for terminal/JSON output.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 from pydantic import BaseModel
 
@@ -293,9 +292,9 @@ def execute_plan(
     outcome: RunOutcome,
     settings: Settings,
     step_timeout_s: float | None = None,
-    on_step_cached: Any | None = None,
-    on_step_start: Any | None = None,
-    on_step_done: Any | None = None,
+    on_step_cached: Callable[[StepExecution], None] | None = None,
+    on_step_start: Callable[[str], None] | None = None,
+    on_step_done: Callable[[StepExecution], None] | None = None,
 ) -> None:
     """Runs `plan` layer by layer, appending into `outcome` as steps finish.
 
