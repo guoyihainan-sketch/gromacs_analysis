@@ -18,27 +18,9 @@ pytest.importorskip("mcp")
 from gmx_agent.mcp.tools import execute_skill_tool  # noqa: E402
 
 runner = CliRunner()
+pytestmark = pytest.mark.usefixtures("isolate_config_file_layers")
 
 _EXCLUDED = frozenset({"trace_id", "duration_s", "run_dir"})
-
-
-@pytest.fixture(autouse=True)
-def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(Path, "home", lambda: home)
-    for key in (
-        "GMXA_LOG_LEVEL",
-        "GMXA_LOG_FILE",
-        "GMXA_DEFAULT_BACKEND",
-        "GMXA_RUN_ROOT",
-        "GMXA_LLM_BASE_URL",
-        "GMXA_LLM_MODEL",
-        "GMXA_LLM_PROBE_TIMEOUT_S",
-        "GMXA_TOOL_RESULT_MAX_BYTES",
-    ):
-        monkeypatch.delenv(key, raising=False)
 
 
 def _comparable(envelope: dict[str, Any]) -> dict[str, Any]:

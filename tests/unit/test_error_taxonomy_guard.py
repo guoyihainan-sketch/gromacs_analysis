@@ -36,13 +36,7 @@ from gmx_agent.skills.pca.skill import PcaParams, PcaSkill
 from gmx_agent.skills.registry import get_skill
 from gmx_agent.skills.rmsd.skill import RmsdParams, RmsdSkill
 
-
-@pytest.fixture(autouse=True)
-def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(Path, "home", lambda: home)
+pytestmark = pytest.mark.usefixtures("isolate_config_file_layers")
 
 
 def _ctx(tmp_path: Path) -> SkillContext:

@@ -12,25 +12,7 @@ from gmx_agent.cli.main import app
 from gmx_agent.llm.availability import LLM_UNAVAILABLE_HINT
 
 runner = CliRunner()
-
-
-@pytest.fixture(autouse=True)
-def _isolate_config_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(Path, "home", lambda: home)
-    for key in (
-        "GMXA_LOG_LEVEL",
-        "GMXA_LOG_FILE",
-        "GMXA_DEFAULT_BACKEND",
-        "GMXA_RUN_ROOT",
-        "GMXA_LLM_BASE_URL",
-        "GMXA_LLM_MODEL",
-        "GMXA_LLM_PROBE_TIMEOUT_S",
-    ):
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("GMXA_RUN_ROOT", str(tmp_path / "runs"))
+pytestmark = pytest.mark.usefixtures("isolate_config_file_layers")
 
 
 def test_chat_exits_one_with_install_hint_when_llm_unavailable(

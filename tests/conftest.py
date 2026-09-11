@@ -15,6 +15,8 @@ import MDAnalysis as mda  # noqa: N813
 import numpy as np
 import pytest
 
+from gmx_agent.config.settings import Settings, _env_var_name
+
 SOLVATED_N_FRAMES = 4
 SOLVATED_N_PROTEIN_RESIDUES = 40
 SOLVATED_N_WATER_MOLECULES = 500
@@ -374,6 +376,27 @@ def solvated_system(tmp_path: Path) -> Callable[..., tuple[Path, Path]]:
         )
 
     return build
+
+
+@pytest.fixture(autouse=True)
+def isolate_gmxa_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop every Settings-backed ``GMXA_*`` inherited from the developer shell.
+
+    Tests that need an override call ``monkeypatch.setenv`` in the test body
+    (after this fixture). File layers (cwd / ``Path.home``) are a separate
+    fixture: a suite-wide ``chdir`` breaks process-pool tests.
+    """
+    for field_name in Settings.model_fields:
+        monkeypatch.delenv(_env_var_name(field_name), raising=False)
+
+
+@pytest.fixture
+def isolate_config_file_layers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Point project and user TOML layers at an empty tmp home and cwd."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: home)
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
