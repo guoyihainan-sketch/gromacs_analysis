@@ -343,6 +343,89 @@ def memoized_pbc_warnings(
     return list(cached)
 
 
+def _failed_step_execution(
+    skill: str,
+    *,
+    duration_s: float,
+    error: GmxAgentError | None = None,
+    fingerprint: str = "",
+    input_files: tuple[InputFile, ...] = (),
+    interrupted: bool = False,
+    worker_trace_id: str | None = None,
+    worker_pid: int | None = None,
+) -> StepExecution:
+    """Failed or interrupted ``StepExecution``.
+
+    Callers supply the distinguishing piece: timeout, ``classify``, or INTERRUPTED.
+    """
+    result: SkillResult | None = None
+    if interrupted:
+        result = SkillResult(skill=skill, status=SkillStatus.INTERRUPTED, metrics={})
+    return StepExecution(
+        skill=skill,
+        result=result,
+        error=error,
+        duration_s=duration_s,
+        fingerprint=fingerprint,
+        input_files=input_files,
+        worker_trace_id=worker_trace_id,
+        worker_pid=worker_pid,
+    )
+
+
+def _run_skill_to_step_execution(
+    skill: Skill[Any],
+    params: BaseModel,
+    ctx: SkillContext,
+    *,
+    skill_name: str,
+    fingerprint: str,
+    input_files: tuple[InputFile, ...],
+    pbc_warnings: Sequence[str] | None,
+    step_timeout_s: float | None,
+    start: float,
+    worker_trace_id: str | None,
+    worker_pid: int | None,
+) -> StepExecution:
+    """Run one skill and wrap the outcome as ``StepExecution``.
+
+    Shared by the process-pool worker and ``run_skill_in_process``.
+    ``KeyboardInterrupt`` is left to the caller: workers record INTERRUPTED,
+    the in-process path lets it propagate.
+    """
+    try:
+        resolved_pbc = (
+            list(pbc_warnings)
+            if pbc_warnings is not None
+            else _pbc_warnings_before_run(skill, params, ctx)
+        )
+        with _worker_step_timeout(skill_name, step_timeout_s):
+            result = skill.run(ctx, params)
+        result.warnings = [*resolved_pbc, *result.warnings]
+        if result.input_files:
+            input_files = tuple(result.input_files)
+        return StepExecution(
+            skill=skill_name,
+            result=result,
+            error=None,
+            duration_s=time.monotonic() - start,
+            fingerprint=fingerprint,
+            input_files=input_files,
+            worker_trace_id=worker_trace_id,
+            worker_pid=worker_pid,
+        )
+    except Exception as exc:
+        return _failed_step_execution(
+            skill_name,
+            duration_s=time.monotonic() - start,
+            error=classify(exc),
+            fingerprint=fingerprint,
+            input_files=input_files,
+            worker_trace_id=worker_trace_id,
+            worker_pid=worker_pid,
+        )
+
+
 def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
     set_trace_id(payload.trace_id)
     worker_trace_id = get_trace_id()
@@ -366,53 +449,28 @@ def _run_skill_worker(payload: _WorkerPayload) -> StepExecution:
         frame_parallel=payload.frame_parallel,
         n_workers=payload.n_workers,
     )
-    skill = skill_cls()
-    fingerprint = payload.fingerprint
-    input_files = payload.input_files
     worker_pid = os.getpid()
     try:
-        with _worker_step_timeout(payload.skill_name, payload.step_timeout_s):
-            if payload.pbc_warnings is not None:
-                pbc_warnings = list(payload.pbc_warnings)
-            else:
-                pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
-            result = skill.run(skill_ctx, params)
-        result.warnings = [*pbc_warnings, *result.warnings]
-        if result.input_files:
-            input_files = tuple(result.input_files)
-        return StepExecution(
-            skill=payload.skill_name,
-            result=result,
-            error=None,
-            duration_s=time.monotonic() - start,
-            fingerprint=fingerprint,
-            input_files=input_files,
+        return _run_skill_to_step_execution(
+            skill_cls(),
+            params,
+            skill_ctx,
+            skill_name=payload.skill_name,
+            fingerprint=payload.fingerprint,
+            input_files=payload.input_files,
+            pbc_warnings=payload.pbc_warnings,
+            step_timeout_s=payload.step_timeout_s,
+            start=start,
             worker_trace_id=worker_trace_id,
             worker_pid=worker_pid,
         )
     except KeyboardInterrupt:
-        return StepExecution(
-            skill=payload.skill_name,
-            result=SkillResult(
-                skill=payload.skill_name,
-                status=SkillStatus.INTERRUPTED,
-                metrics={},
-            ),
-            error=None,
+        return _failed_step_execution(
+            payload.skill_name,
             duration_s=time.monotonic() - start,
-            fingerprint=fingerprint,
-            input_files=input_files,
-            worker_trace_id=worker_trace_id,
-            worker_pid=worker_pid,
-        )
-    except Exception as exc:
-        return StepExecution(
-            skill=payload.skill_name,
-            result=None,
-            error=classify(exc),
-            duration_s=time.monotonic() - start,
-            fingerprint=fingerprint,
-            input_files=input_files,
+            fingerprint=payload.fingerprint,
+            input_files=payload.input_files,
+            interrupted=True,
             worker_trace_id=worker_trace_id,
             worker_pid=worker_pid,
         )
@@ -489,24 +547,22 @@ def execute_plan_layer(
                     outcomes.append(future.result(timeout=step_timeout_s))
                 except FuturesTimeoutError:
                     outcomes.append(
-                        StepExecution(
-                            skill=name,
-                            result=None,
+                        _failed_step_execution(
+                            name,
+                            duration_s=time.monotonic() - layer_start,
                             error=StepTimeoutError(
                                 _step_timeout_message(name, step_timeout_s or 0.0)
                             ),
-                            duration_s=time.monotonic() - layer_start,
                             fingerprint=payload.fingerprint,
                             input_files=payload.input_files,
                         )
                     )
                 except Exception as exc:
                     outcomes.append(
-                        StepExecution(
-                            skill=name,
-                            result=None,
-                            error=classify(exc),
+                        _failed_step_execution(
+                            name,
                             duration_s=time.monotonic() - layer_start,
+                            error=classify(exc),
                             fingerprint=payload.fingerprint,
                             input_files=payload.input_files,
                         )
@@ -521,28 +577,18 @@ def execute_plan_layer(
                         outcomes.append(future.result(timeout=0))
                     except Exception as sibling_exc:
                         outcomes.append(
-                            StepExecution(
-                                skill=name,
-                                result=None,
-                                error=classify(sibling_exc),
+                            _failed_step_execution(
+                                name,
                                 duration_s=time.monotonic() - layer_start,
-                                fingerprint="",
-                                input_files=(),
+                                error=classify(sibling_exc),
                             )
                         )
                 else:
                     outcomes.append(
-                        StepExecution(
-                            skill=name,
-                            result=SkillResult(
-                                skill=name,
-                                status=SkillStatus.INTERRUPTED,
-                                metrics={},
-                            ),
-                            error=None,
+                        _failed_step_execution(
+                            name,
                             duration_s=time.monotonic() - layer_start,
-                            fingerprint="",
-                            input_files=(),
+                            interrupted=True,
                         )
                     )
             raise LayerInterrupted(outcomes) from exc
@@ -569,46 +615,33 @@ def run_skill_in_process(
     """
     start = time.monotonic()
     skill = skill_cls()
+    step_fingerprint: str
+    step_input_files: tuple[InputFile, ...]
     if fingerprint is None or input_files is None:
-        fingerprint, input_files_list = fingerprint_for_skill_step(
+        step_fingerprint, input_files_list = fingerprint_for_skill_step(
             skill_cls,
             params,
             backend_name=skill_ctx.backend.name,
             strict_hash=skill_ctx.strict_hash,
             upstream_fingerprints=upstream_fingerprints,
         )
-        input_files = tuple(input_files_list)
-    worker_pid = os.getpid()
-    try:
-        if pbc_warnings is None:
-            pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
-        pbc_warnings = list(pbc_warnings)
-        with _worker_step_timeout(skill_cls.name, step_timeout_s):
-            result = skill.run(skill_ctx, params)
-        result.warnings = [*pbc_warnings, *result.warnings]
-        if result.input_files:
-            input_files = tuple(result.input_files)
-        return StepExecution(
-            skill=skill_cls.name,
-            result=result,
-            error=None,
-            duration_s=time.monotonic() - start,
-            fingerprint=fingerprint,
-            input_files=input_files,
-            worker_trace_id=get_trace_id(),
-            worker_pid=worker_pid,
-        )
-    except Exception as exc:
-        return StepExecution(
-            skill=skill_cls.name,
-            result=None,
-            error=classify(exc),
-            duration_s=time.monotonic() - start,
-            fingerprint=fingerprint,
-            input_files=input_files,
-            worker_trace_id=get_trace_id(),
-            worker_pid=worker_pid,
-        )
+        step_input_files = tuple(input_files_list)
+    else:
+        step_fingerprint = fingerprint
+        step_input_files = input_files
+    return _run_skill_to_step_execution(
+        skill,
+        params,
+        skill_ctx,
+        skill_name=skill_cls.name,
+        fingerprint=step_fingerprint,
+        input_files=step_input_files,
+        pbc_warnings=pbc_warnings,
+        step_timeout_s=step_timeout_s,
+        start=start,
+        worker_trace_id=get_trace_id(),
+        worker_pid=os.getpid(),
+    )
 
 
 def _default_executor_factory(workers: int) -> ProcessPoolExecutor:
@@ -665,14 +698,7 @@ def _partition_layer(
         if cached is not None:
             if hooks is not None and hooks.on_step_cached is not None:
                 hooks.on_step_cached(cached)
-            state.sink.append(cached)
-            if state.all_input_files is not None:
-                state.all_input_files.extend(input_files)
-            if cached.result is not None:
-                for artifact in cached.result.artifacts:
-                    state.artifact_store.add(artifact)
-            if hooks is not None and hooks.on_step_done is not None:
-                hooks.on_step_done(cached)
+            state.absorb(cached)
             continue
 
         if backend is None or pbc_cache is None or pbc_warnings_by_skill is None:
@@ -685,15 +711,15 @@ def _partition_layer(
                 pbc_cache,
             )
         except Exception as exc:
-            failed = StepExecution(
-                skill=name,
-                result=None,
-                error=classify(exc),
-                duration_s=0.0,
-                fingerprint=fingerprint,
-                input_files=input_files,
+            state.absorb(
+                _failed_step_execution(
+                    name,
+                    duration_s=0.0,
+                    error=classify(exc),
+                    fingerprint=fingerprint,
+                    input_files=input_files,
+                )
             )
-            state.absorb(failed)
             continue
 
         to_run.append(name)
