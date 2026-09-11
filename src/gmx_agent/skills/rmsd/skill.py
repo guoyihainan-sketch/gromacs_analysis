@@ -44,10 +44,6 @@ _CONVERGENCE_NOT_ASSESSED_WARNING = (
 
 
 class RmsdParams(TrajectorySelectionParams):
-    selection: str = Field(
-        default="protein and name CA",
-        description="MDAnalysis atom selection. Default: protein and name CA.",
-    )
     convergence_cv_threshold: float = Field(
         default=0.1,
         gt=0.0,

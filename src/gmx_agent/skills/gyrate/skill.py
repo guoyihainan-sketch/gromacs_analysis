@@ -11,8 +11,6 @@ from __future__ import annotations
 import statistics
 from typing import ClassVar
 
-from pydantic import Field
-
 from gmx_agent.core.artifact import Artifact
 from gmx_agent.core.capability import Capability
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
@@ -24,10 +22,7 @@ from gmx_agent.skills.registry import register
 
 
 class GyrateParams(TrajectorySelectionParams):
-    selection: str = Field(
-        default="protein and name CA",
-        description="MDAnalysis atom selection. Default: protein and name CA.",
-    )
+    pass
 
 
 @register

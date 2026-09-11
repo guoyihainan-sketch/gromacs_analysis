@@ -26,10 +26,6 @@ from gmx_agent.skills.registry import register
 
 
 class RmsfParams(TrajectorySelectionParams):
-    selection: str = Field(
-        default="protein and name CA",
-        description="MDAnalysis atom selection. Default: protein and name CA.",
-    )
     threshold_percentile: float = Field(
         default=75.0,
         description="RMSF percentile for flexible regions. Default: 75.0.",

@@ -23,7 +23,11 @@ from gmx_agent.core.plotting import plot_end2end_timeseries
 from gmx_agent.core.skill import Metric, SkillContext
 from gmx_agent.core.units import angstrom_to_nm
 from gmx_agent.skills.base import TrajectorySkill
-from gmx_agent.skills.params import TrajectorySelectionParams, sliced_frame_indices
+from gmx_agent.skills.params import (
+    TrajectorySelectionParams,
+    selection_field,
+    sliced_frame_indices,
+)
 from gmx_agent.skills.registry import register
 
 _NO_BOX_WARNING = (
@@ -47,8 +51,7 @@ _MULTI_SEGID_TERMINI_WARNING = (
 
 
 class End2EndParams(TrajectorySelectionParams):
-    selection: str = Field(
-        default="protein and name CA",
+    selection: str = selection_field(
         description="Atom selection for the two endpoints. Default: protein CA.",
     )
     mode: Literal["selection_endpoints", "termini"] = Field(

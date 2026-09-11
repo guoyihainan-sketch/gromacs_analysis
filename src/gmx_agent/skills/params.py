@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -11,6 +12,11 @@ from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.input_resolution import resolve_trajectory_input_paths as _resolve_input_paths
 from gmx_agent.core.pbc import WHOLE_SYSTEM_SELECTION
 from gmx_agent.core.skill import PbcCheckInputs
+
+
+def selection_field(*, description: str) -> Any:
+    return Field(default="protein and name CA", description=description)
+
 
 _TRAJECTORY_FIELD = Field(
     default=None,
@@ -24,8 +30,7 @@ _DEMO_FIELD = Field(
     default=False,
     description="Use bundled MDAnalysis AdK test trajectory. Default: False.",
 )
-_SELECTION_FIELD = Field(
-    default="protein and name CA",
+_SELECTION_FIELD = selection_field(
     description="MDAnalysis atom selection. Default: protein and name CA.",
 )
 _START_FIELD = Field(

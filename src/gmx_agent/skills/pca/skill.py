@@ -44,10 +44,6 @@ _PROJECTION_COMPONENTS = 2
 
 
 class PcaParams(TrajectorySelectionParams):
-    selection: str = Field(
-        default="protein and name CA",
-        description="MDAnalysis atom selection. Default: protein and name CA.",
-    )
     n_components: int = Field(
         default=10,
         ge=1,
