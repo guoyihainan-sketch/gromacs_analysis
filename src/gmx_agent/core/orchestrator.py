@@ -556,8 +556,6 @@ def run_skill_in_process(
     params: BaseModel,
     *,
     skill_ctx: SkillContext,
-    strict_hash: bool,
-    frame_parallel: bool = False,
     upstream_fingerprints: Mapping[str, str] | None = None,
     fingerprint: str | None = None,
     input_files: tuple[InputFile, ...] | None = None,
@@ -569,34 +567,24 @@ def run_skill_in_process(
     ``step_timeout_s`` uses the same POSIX SIGALRM helper as workers. Native
     calls that release the GIL can overshoot until they return.
     """
-    effective_ctx = SkillContext(
-        backend=skill_ctx.backend,
-        settings=skill_ctx.settings,
-        trace_id=skill_ctx.trace_id,
-        run_dir=skill_ctx.run_dir,
-        artifacts=skill_ctx.artifacts,
-        strict_hash=skill_ctx.strict_hash,
-        frame_parallel=frame_parallel,
-        n_workers=skill_ctx.n_workers,
-    )
     start = time.monotonic()
     skill = skill_cls()
     if fingerprint is None or input_files is None:
         fingerprint, input_files_list = fingerprint_for_skill_step(
             skill_cls,
             params,
-            backend_name=effective_ctx.backend.name,
-            strict_hash=strict_hash,
+            backend_name=skill_ctx.backend.name,
+            strict_hash=skill_ctx.strict_hash,
             upstream_fingerprints=upstream_fingerprints,
         )
         input_files = tuple(input_files_list)
     worker_pid = os.getpid()
     try:
         if pbc_warnings is None:
-            pbc_warnings = _pbc_warnings_before_run(skill, params, effective_ctx)
+            pbc_warnings = _pbc_warnings_before_run(skill, params, skill_ctx)
         pbc_warnings = list(pbc_warnings)
         with _worker_step_timeout(skill_cls.name, step_timeout_s):
-            result = skill.run(effective_ctx, params)
+            result = skill.run(skill_ctx, params)
         result.warnings = [*pbc_warnings, *result.warnings]
         if result.input_files:
             input_files = tuple(result.input_files)
@@ -786,8 +774,6 @@ def _run_in_process_layer(
             skill_cls,
             request.params_by_skill[skill_name],
             skill_ctx=skill_ctx,
-            strict_hash=request.strict_hash,
-            frame_parallel=request.frame_parallel,
             upstream_fingerprints=state.computed_fingerprints,
             fingerprint=state.computed_fingerprints[skill_name],
             input_files=state.computed_input_files[skill_name],

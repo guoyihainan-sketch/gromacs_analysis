@@ -329,8 +329,6 @@ def run_react_loop(
             skill_cls,
             params,
             skill_ctx=skill_ctx,
-            strict_hash=skill_ctx.strict_hash,
-            frame_parallel=skill_ctx.frame_parallel,
         )
 
         if execution.error is not None:

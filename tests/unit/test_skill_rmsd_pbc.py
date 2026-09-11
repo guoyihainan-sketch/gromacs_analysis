@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from pathlib import Path
 
@@ -17,6 +18,12 @@ from gmx_agent.core.skill import SkillContext, SkillStatus
 from gmx_agent.skills.rmsd.skill import RmsdParams, RmsdSkill
 
 runner = CliRunner()
+
+
+def test_run_skill_in_process_takes_hash_and_parallel_from_skill_context() -> None:
+    params = inspect.signature(run_skill_in_process).parameters
+    assert "frame_parallel" not in params
+    assert "strict_hash" not in params
 
 
 @pytest.fixture
@@ -64,6 +71,7 @@ def test_rmsd_skill_emits_pbc_warning_without_failing(
         trace_id="pbc-test",
         run_dir=tmp_path,
         artifacts=ArtifactStore(),
+        strict_hash=False,
     )
 
     # The PBC pre-check now happens in the orchestrator (the single choke
@@ -74,7 +82,6 @@ def test_rmsd_skill_emits_pbc_warning_without_failing(
         RmsdSkill,
         RmsdParams(topology=topology, trajectory=trajectory, selection="all"),
         skill_ctx=ctx,
-        strict_hash=False,
     )
 
     assert execution.result is not None
@@ -101,13 +108,13 @@ def test_clean_solvated_trajectory_reaches_the_skill_with_no_pbc_warning(
         trace_id="pbc-selection-test",
         run_dir=tmp_path,
         artifacts=ArtifactStore(),
+        strict_hash=False,
     )
 
     execution = run_skill_in_process(
         RmsdSkill,
         RmsdParams(topology=topology, trajectory=trajectory),
         skill_ctx=ctx,
-        strict_hash=False,
     )
 
     assert execution.result is not None
