@@ -22,8 +22,10 @@ from gmx_agent.cli.state import AppState
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.artifact import ArtifactStore
 from gmx_agent.core.dag import ExecutionPlan, build_execution_plan
+from gmx_agent.core.data_discovery import DiscoveredInputs, discover_inputs_from_data_dir
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.fingerprint import fingerprint_for_skill_step
+from gmx_agent.core.input_resolution import require_existing_trajectory_files
 from gmx_agent.core.plan import (
     PlanGenerationResult,
     UserPlan,
@@ -208,10 +210,31 @@ def _execute_user_plan(
     )
 
 
+def _resolve_plan_discovered_inputs(
+    *,
+    data_dir: Path | None,
+    topology: Path | None,
+    trajectory: Path | None,
+) -> DiscoveredInputs | None:
+    if topology is not None and trajectory is not None:
+        require_existing_trajectory_files(topology, trajectory)
+        return DiscoveredInputs(
+            topology=topology.resolve(),
+            trajectory=trajectory.resolve(),
+            index=None,
+        )
+    if topology is not None or trajectory is not None:
+        raise UserInputError("Pass both --topology and --trajectory, or use --data-dir.")
+    if data_dir is not None:
+        return discover_inputs_from_data_dir(data_dir)
+    return None
+
+
 def _resolve_user_plan_from_nl(
     request: str,
     *,
     settings: Settings,
+    discovered: DiscoveredInputs | None = None,
 ) -> PlanGenerationResult:
     if not is_llm_available(settings):
         raise UserInputError(LLM_UNAVAILABLE_HINT)
@@ -219,7 +242,7 @@ def _resolve_user_plan_from_nl(
     def _generate(prompt: str) -> str:
         return generate(prompt, settings=settings)
 
-    return generate_user_plan_from_nl(request, generate=_generate)
+    return generate_user_plan_from_nl(request, generate=_generate, discovered=discovered)
 
 
 def _print_react_result(result: ReactResult, run_dir: Path, *, err: bool = False) -> None:
@@ -311,11 +334,16 @@ def _validate_plan_channel_flags(
     dry_run: bool,
     react: bool,
     max_steps: int | None,
+    data_dir: Path | None = None,
 ) -> None:
     if from_file is not None and request is not None:
         raise UserInputError("provide either --from-file or a natural language request, not both")
     if from_file is None and request is None:
         raise UserInputError("provide --from-file or a natural language request")
+    if from_file is not None and data_dir is not None:
+        raise UserInputError(
+            "--data-dir is a natural-language-only flag and cannot be used with --from-file"
+        )
     if max_steps is not None and not react:
         raise UserInputError("--max-steps requires --react")
     if react and from_file is not None:
@@ -331,13 +359,14 @@ def _load_or_generate_user_plan(
     settings: Settings,
     trace_id: str,
     output_format: str,
+    discovered: DiscoveredInputs | None = None,
 ) -> tuple[UserPlan, PlanGenerationResult | None]:
     if from_file is not None:
         user_plan = load_user_plan(from_file)
         validate_user_plan(user_plan)
         return user_plan, None
 
-    generation = _resolve_user_plan_from_nl(request or "", settings=settings)
+    generation = _resolve_user_plan_from_nl(request or "", settings=settings, discovered=discovered)
     _print_generation_trace(generation, err=output_format == "json")
     if generation.degraded or generation.plan is None:
         _write_degraded_plan_json(generation, settings=settings, trace_id=trace_id)
@@ -378,6 +407,39 @@ def _plan_unique_parameters() -> list[inspect.Parameter]:
             "from_file",
             inspect.Parameter.KEYWORD_ONLY,
             default=typer.Option(None, "--from-file", help="Path to a YAML plan file."),
+            annotation=Path | None,
+        ),
+        inspect.Parameter(
+            "data_dir",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                None,
+                "--data-dir",
+                help=(
+                    "Directory of MD outputs used to discover topology and "
+                    "trajectory files before planning."
+                ),
+            ),
+            annotation=Path | None,
+        ),
+        inspect.Parameter(
+            "topology",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                None,
+                "--topology",
+                help="Explicit topology file. Must be paired with --trajectory.",
+            ),
+            annotation=Path | None,
+        ),
+        inspect.Parameter(
+            "trajectory",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=typer.Option(
+                None,
+                "--trajectory",
+                help="Explicit trajectory file. Must be paired with --topology.",
+            ),
             annotation=Path | None,
         ),
         inspect.Parameter(
@@ -425,6 +487,9 @@ def plan_command(ctx: typer.Context, **kwargs: Any) -> None:
     state: AppState = ctx.obj
     request: str | None = kwargs.get("request")
     from_file: Path | None = kwargs.get("from_file")
+    data_dir: Path | None = kwargs.get("data_dir")
+    topology: Path | None = kwargs.get("topology")
+    trajectory: Path | None = kwargs.get("trajectory")
     dry_run: bool = kwargs["dry_run"]
     react: bool = kwargs["react"]
     max_steps: int | None = kwargs.get("max_steps")
@@ -443,7 +508,15 @@ def plan_command(ctx: typer.Context, **kwargs: Any) -> None:
             dry_run=dry_run,
             react=react,
             max_steps=max_steps,
+            data_dir=data_dir,
         )
+        discovered = None
+        if from_file is None:
+            discovered = _resolve_plan_discovered_inputs(
+                data_dir=data_dir,
+                topology=topology,
+                trajectory=trajectory,
+            )
         if react:
             _run_react_mode(
                 ctx,
@@ -465,6 +538,7 @@ def plan_command(ctx: typer.Context, **kwargs: Any) -> None:
             settings=state.settings,
             trace_id=state.trace_id,
             output_format=output_format,
+            discovered=discovered,
         )
         if dry_run:
             _dry_run_user_plan(
