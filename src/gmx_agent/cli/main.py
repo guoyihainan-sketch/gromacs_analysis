@@ -12,6 +12,7 @@ import gmx_agent.skills  # noqa: F401  -- import side effect: registers built-in
 from gmx_agent.cli.benchmark import benchmark_command
 from gmx_agent.cli.chat import chat_command
 from gmx_agent.cli.config import config_app, parse_set_options
+from gmx_agent.cli.doctor import doctor_command
 from gmx_agent.cli.errors import report_and_exit
 from gmx_agent.cli.plan import plan_command
 from gmx_agent.cli.run_commands import register_skill_commands, run_app
@@ -94,3 +95,4 @@ def main(
 app.command(name="plan")(plan_command)
 app.command(name="chat")(chat_command)
 app.command(name="benchmark")(benchmark_command)
+app.command(name="doctor")(doctor_command)

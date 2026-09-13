@@ -21,7 +21,7 @@ def test_help_lists_all_placeholder_subcommands() -> None:
     result = runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
-    for subcommand in ("run", "plan", "chat", "skills", "benchmark", "config"):
+    for subcommand in ("run", "plan", "chat", "skills", "benchmark", "config", "doctor"):
         assert subcommand in result.stdout
 
 
