@@ -20,7 +20,6 @@ from gmx_agent.config.settings import Settings
 from gmx_agent.core.orchestrator import StepExecution
 from gmx_agent.core.report import ReportInterpretation
 from gmx_agent.core.skill import Metric
-from gmx_agent.llm.client import generate as default_generate
 
 
 class GenerateFn(Protocol):
@@ -31,6 +30,13 @@ class GenerateFn(Protocol):
         settings: Settings,
         timeout_s: float | None = None,
     ) -> str: ...
+
+
+def _lookup_generate() -> GenerateFn:
+    """Bind `client.generate` at the call, not at module import."""
+    from gmx_agent.llm.client import generate
+
+    return generate
 
 
 @dataclass(frozen=True)
@@ -67,7 +73,7 @@ def generate_report_interpretation(
     steps: Sequence[StepMetricsSummary],
     *,
     settings: Settings,
-    generate: GenerateFn = default_generate,
+    generate: GenerateFn | None = None,
     timeout_s: float | None = None,
 ) -> str:
     """Call the local model to interpret already-computed metrics and warnings.
@@ -78,7 +84,8 @@ def generate_report_interpretation(
     `build_report_interpretation` in this module).
     """
     prompt = build_interpretation_prompt(steps)
-    text = generate(prompt, settings=settings, timeout_s=timeout_s)
+    resolved = generate if generate is not None else _lookup_generate()
+    text = resolved(prompt, settings=settings, timeout_s=timeout_s)
     return text.strip()
 
 
@@ -156,7 +163,7 @@ def build_report_interpretation(
         text = _generate_interpretation_bounded(
             summaries,
             settings=settings,
-            generate=default_generate,
+            generate=_lookup_generate(),
             timeout_s=timeout_s,
         )
     except Exception as exc:
