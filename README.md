@@ -14,7 +14,25 @@ running LLM.
 
 ## Quick start
 
-No GROMACS install, no inference service, no external data. This is the whole setup:
+This is a **goal-driven agent**, not a natural-language-to-shell wrapper: it
+discovers inputs, maps a goal onto a fixed skill catalog, validates a schema, and
+executes through a deterministic orchestrator.
+
+**1. Server trial** (data directory + GROMACS + Ollama):
+
+```bash
+uv sync
+uv run gmxa doctor --data-dir /path/to/md_outputs
+uv run gmxa plan "check protein stability and flexible regions" --data-dir /path/to/md_outputs
+```
+
+`uv run gmxa doctor` (no `--data-dir`) is the offline preflight. Missing
+GROMACS or Ollama may warn; the command still exits 0 unless you pass `--strict`.
+Ollama is optional and never installed automatically
+(`bash scripts/setup_ollama.sh`). OpenAI-compatible providers, a `sasa` skill,
+and full GROMACS backend parity are out of scope for this delivery (next stage).
+
+**2. Offline demo** (no GROMACS, no LLM, no external data):
 
 ```bash
 uv sync
@@ -117,7 +135,7 @@ Default `pytest` measures **branch** coverage of `gmx_agent` (`[tool.coverage.ru
 
 ```mermaid
 graph TD
-    CLI["CLI (Typer)<br/>gmxa run / plan / chat / skills / benchmark / config"]
+    CLI["CLI (Typer)<br/>gmxa run / plan / chat / skills / benchmark / config / doctor"]
     MCP["MCP (optional extra)<br/>gmxa-mcp / python -m gmx_agent.mcp"]
     DAG["DAG orchestration<br/>core/dag.py, core/orchestrator.py<br/>topological sort · auto-dependency completion · process-pool parallelism"]
     Skill["Skill<br/>skills/{rmsd,rmsf,hbond,gyrate,pca,fel,end2end}/skill.py<br/>declares requires / produces / Params"]

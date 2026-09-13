@@ -10,7 +10,23 @@ CLI 优先的 GROMACS 分子动力学轨迹分析智能体框架。
 
 ## 快速开始
 
-不装 GROMACS，不装推理服务，不需要外部数据。全部步骤就是：
+这是一个**目标驱动的智能体**，不是「自然语言 → shell」的薄包装：它发现输入、
+把目标映射到固定技能目录、校验 schema，再交给确定性编排器执行。
+
+**1. 服务器试用**（数据目录 + GROMACS + Ollama）：
+
+```bash
+uv sync
+uv run gmxa doctor --data-dir /path/to/md_outputs
+uv run gmxa plan "check protein stability and flexible regions" --data-dir /path/to/md_outputs
+```
+
+`uv run gmxa doctor`（不带 `--data-dir`）是离线预检。GROMACS 或 Ollama 缺失时可以只警告，
+命令仍以 0 退出，除非传入 `--strict`。Ollama 是可选项，绝不会被自动安装
+（`bash scripts/setup_ollama.sh`）。OpenAI 兼容接口、`sasa` 技能、以及全部技能的
+GROMACS 后端对等实现，不在本交付范围内（下一阶段）。
+
+**2. 离线演示**（不装 GROMACS、不装 LLM、不需要外部数据）：
 
 ```bash
 uv sync
@@ -101,7 +117,7 @@ bash scripts/setup_ollama.sh   # 可选，绝不会被自动执行
 
 ```mermaid
 graph TD
-    CLI["CLI (Typer)<br/>gmxa run / plan / chat / skills / benchmark / config"]
+    CLI["CLI (Typer)<br/>gmxa run / plan / chat / skills / benchmark / config / doctor"]
     MCP["MCP（可选 extra）<br/>gmxa-mcp / python -m gmx_agent.mcp"]
     DAG["DAG 编排<br/>core/dag.py, core/orchestrator.py<br/>拓扑排序 · 依赖自动补全 · 进程池并行"]
     Skill["Skill<br/>skills/{rmsd,rmsf,hbond,gyrate,pca,fel,end2end}/skill.py<br/>声明 requires / produces / Params"]
