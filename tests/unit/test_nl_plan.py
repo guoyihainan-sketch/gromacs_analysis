@@ -7,13 +7,26 @@ from pathlib import Path
 
 import pytest
 
+from gmx_agent.core.data_discovery import DiscoveredInputs
 from gmx_agent.core.errors import UserInputError
 from gmx_agent.core.plan import (
     PlanGenerationResult,
+    UserPlan,
+    UserPlanStep,
     extract_json_from_model_text,
 )
-from gmx_agent.llm.plan_gen import MAX_NL_PLAN_ATTEMPTS, generate_user_plan_from_nl
+from gmx_agent.llm.plan_gen import (
+    MAX_NL_PLAN_ATTEMPTS,
+    MAX_NL_PLAN_REPAIRS,
+    apply_discovered_inputs,
+    generate_user_plan_from_nl,
+)
 from gmx_agent.skills.registry import all_skills
+
+
+def test_nl_plan_attempt_budget_matches_prd() -> None:
+    assert MAX_NL_PLAN_ATTEMPTS == 3
+    assert MAX_NL_PLAN_REPAIRS == 2
 
 
 def _valid_plan_json(*, skill: str = "rmsd") -> str:
@@ -91,7 +104,7 @@ def test_generate_user_plan_retries_on_invalid_skill_then_succeeds() -> None:
     assert "not-real" in result.attempt_errors[0]
 
 
-def test_generate_user_plan_calls_stub_exactly_four_times_then_degrades() -> None:
+def test_generate_user_plan_calls_stub_exactly_three_times_then_degrades() -> None:
     calls: list[str] = []
 
     def always_invalid(_prompt: str) -> str:
@@ -110,6 +123,8 @@ def test_generate_user_plan_calls_stub_exactly_four_times_then_degrades() -> Non
     assert len(result.attempt_errors) == MAX_NL_PLAN_ATTEMPTS
     known = ", ".join(sorted(all_skills()))
     assert known in (result.degradation_message or "")
+    assert "3 attempts" in (result.degradation_message or "")
+    assert "rmsd" in (result.degradation_message or "")
 
 
 def test_generate_user_plan_feeds_structured_errors_back_into_prompt() -> None:
@@ -185,3 +200,88 @@ def test_user_plan_from_model_requires_steps() -> None:
                 "steps": [],
             }
         )
+
+
+def test_generate_user_plan_overwrites_invented_paths_with_discovered() -> None:
+    discovered = DiscoveredInputs(
+        topology=Path("data/system.gro"),
+        trajectory=Path("data/prod.xtc"),
+    )
+
+    def invent_paths(_prompt: str) -> str:
+        payload = {
+            "thought": "Check stability.",
+            "trajectory": "invented/wrong.dcd",
+            "topology": "invented/wrong.psf",
+            "steps": [
+                {
+                    "skill": "rmsd",
+                    "params": {"demo": True},
+                    "rationale": "Measure backbone deviation.",
+                }
+            ],
+        }
+        return json.dumps(payload)
+
+    result = generate_user_plan_from_nl(
+        "check trajectory stability",
+        generate=invent_paths,
+        discovered=discovered,
+    )
+
+    assert result.plan is not None
+    assert result.plan.topology == Path("data/system.gro")
+    assert result.plan.trajectory == Path("data/prod.xtc")
+
+
+def test_apply_discovered_inputs_overwrites_paths_and_strips_step_params() -> None:
+    plan = UserPlan(
+        thought="Check stability.",
+        topology=Path("invented/wrong.psf"),
+        trajectory=Path("invented/wrong.dcd"),
+        steps=[
+            UserPlanStep(
+                skill="rmsd",
+                params={
+                    "demo": True,
+                    "topology": "step/invented.psf",
+                    "trajectory": "step/invented.dcd",
+                },
+                rationale="Measure backbone deviation.",
+            )
+        ],
+    )
+    discovered = DiscoveredInputs(
+        topology=Path("data/system.gro"),
+        trajectory=Path("data/prod.xtc"),
+    )
+
+    updated = apply_discovered_inputs(plan, discovered)
+
+    assert updated.topology == Path("data/system.gro")
+    assert updated.trajectory == Path("data/prod.xtc")
+    assert "topology" not in updated.steps[0].params
+    assert "trajectory" not in updated.steps[0].params
+    assert updated.steps[0].params["demo"] is True
+
+
+def test_generate_user_plan_first_prompt_contains_discovered_paths() -> None:
+    discovered = DiscoveredInputs(
+        topology=Path("data/system.gro"),
+        trajectory=Path("data/prod.xtc"),
+    )
+    prompts: list[str] = []
+
+    def generate(prompt: str) -> str:
+        prompts.append(prompt)
+        return _valid_plan_json()
+
+    generate_user_plan_from_nl(
+        "check trajectory stability",
+        generate=generate,
+        discovered=discovered,
+    )
+
+    assert prompts
+    assert "data/system.gro" in prompts[0]
+    assert "data/prod.xtc" in prompts[0]

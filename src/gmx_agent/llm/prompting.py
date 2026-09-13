@@ -98,10 +98,16 @@ def build_planning_prompt(
     skill_catalog: str,
     correction: str | None = None,
     previous_raw_output: str | None = None,
+    data_context: str | None = None,
 ) -> str:
     """Compose the NL planning prompt sent to the model."""
     required = [
-        "You are a molecular dynamics analysis planner.",
+        "You are an agent planner for users who do not know GROMACS.",
+        "Map the user's goal onto registered skills only. Never emit shell commands.",
+        "Prefer acceptance skills rmsd, rmsf, gyrate, and hbond.",
+        "Use pca or fel only when the user asks about PCA or free-energy basins.",
+        "On validation failure, repair only skill names and params inside the schema "
+        "(at most 2 repairs).",
         "Return ONLY valid JSON (no prose) matching this schema:",
         "{",
         '  "thought": "brief reasoning",',
@@ -121,6 +127,8 @@ def build_planning_prompt(
         "",
         f"User request: {request}",
     ]
+    if data_context:
+        required.extend(["", data_context])
     optional: list[list[str]] = []
     if previous_raw_output:
         optional.append(["", "Your previous raw output was:", previous_raw_output])

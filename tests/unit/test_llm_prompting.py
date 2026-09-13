@@ -65,6 +65,25 @@ def test_build_planning_prompt_omits_previous_raw_output_without_correction() ->
     assert "previous" not in prompt.lower()
 
 
+def test_build_planning_prompt_includes_data_context() -> None:
+    prompt = build_planning_prompt(
+        "analyze trajectory",
+        skill_catalog="- rmsd: ...",
+        data_context="topology: /tmp/a.gro",
+    )
+
+    assert "topology: /tmp/a.gro" in prompt
+
+
+def test_build_planning_prompt_mentions_two_repairs() -> None:
+    prompt = build_planning_prompt(
+        "analyze trajectory",
+        skill_catalog="- rmsd: ...",
+    )
+
+    assert "2 repairs" in prompt
+
+
 def test_build_chat_prompt_truncates_recent_messages_to_token_budget() -> None:
     huge = "x" * (SKILL_CATALOG_TOKEN_BUDGET * 4)
     prompt = build_chat_prompt(

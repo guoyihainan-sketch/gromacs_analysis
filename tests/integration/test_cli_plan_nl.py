@@ -144,7 +144,7 @@ def test_plan_nl_degraded_reports_failure_once(monkeypatch: pytest.MonkeyPatch) 
     result = runner.invoke(app, ["plan", "do analysis", "--dry-run"])
 
     assert result.exit_code != 0, result.output
-    degradation = "Could not produce a valid plan after 4 attempts"
+    degradation = "Could not produce a valid plan after 3 attempts"
     assert result.output.count(degradation) == 1
 
 
@@ -166,7 +166,7 @@ def test_plan_nl_degraded_writes_run_directory_with_plan_json(
     plan_json = json.loads((run_dirs[0] / "plan.json").read_text())
     assert plan_json["generation"]["mode"] == "natural_language"
     assert plan_json["generation"]["degraded"] is True
-    assert plan_json["generation"]["attempt_count"] == 4
+    assert plan_json["generation"]["attempt_count"] == 3
     assert plan_json["steps"] == []
 
 
