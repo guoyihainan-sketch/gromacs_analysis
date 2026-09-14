@@ -5,6 +5,7 @@ from __future__ import annotations
 import locale
 
 import pytest
+from pydantic import ValidationError
 
 from gmx_agent.config.settings import Settings
 from gmx_agent.core.errors import InternalError
@@ -45,9 +46,11 @@ def test_resolve_locale_explicit_zh() -> None:
     assert resolve_locale(Settings(lang="zh")) is Locale.ZH
 
 
-def test_resolve_locale_case_insensitive() -> None:
-    assert resolve_locale(Settings(lang="EN")) is Locale.EN
-    assert resolve_locale(Settings(lang="ZH")) is Locale.ZH
+def test_settings_lang_rejects_uppercase_at_construction() -> None:
+    with pytest.raises(ValidationError):
+        Settings.model_validate({"lang": "EN"})
+    with pytest.raises(ValidationError):
+        Settings.model_validate({"lang": "ZH"})
 
 
 def test_resolve_locale_auto_detects_zh(monkeypatch: pytest.MonkeyPatch) -> None:
